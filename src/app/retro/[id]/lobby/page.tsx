@@ -69,7 +69,8 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         <p className="text-muted-foreground mt-2">Waiting for everyone to join...</p>
       </motion.div>
 
-      <Card className="w-full max-w-2xl">
+      {/* min-h-0 lets the card shrink to the screen, so a long participant list scrolls inside it. */}
+      <Card className="w-full max-w-2xl min-h-0">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle>Participants ({participants.filter(p => p.online).length})</CardTitle>
@@ -110,7 +111,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
             )}
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="min-h-0 overflow-y-auto thin-scrollbar">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
             {participants.filter(p => p.online).map((p) => (
               <motion.div
