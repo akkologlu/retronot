@@ -95,7 +95,7 @@ async function loadPreviousActionReview(
 
   const { data: prevRetro, error: retroError } = await supabase
     .from("retros")
-    .select("id, name")
+    .select("id, name, config")
     .eq("team_id", retro.team_id)
     .eq("phase", "summary")
     .neq("id", retro.id)
@@ -110,7 +110,7 @@ async function loadPreviousActionReview(
   const { data: items, error: itemsError } = await supabase
     .from("action_items")
     .select(
-      "id, content, users!action_items_assigned_to_user_id_fkey(full_name, email), retro_cards(content)",
+      "id, content, carried_over_from, users!action_items_assigned_to_user_id_fkey(full_name, email), retro_cards(content)",
     )
     .eq("retro_id", prevRetro.id)
     .eq("completed", false)
@@ -118,6 +118,14 @@ async function loadPreviousActionReview(
 
   if (itemsError) return { review: null, error: itemsError.message };
   if (!items || items.length === 0) return { review: null };
+
+  // A carried copy has no card of its own, so its card comes from the review
+  // the previous retro made of the original. Each review keeps it, so it
+  // survives an item being carried again and again.
+  const prevReviewItems =
+    parseRetroConfig(prevRetro.config).previousActionReview?.items ?? [];
+  const carriedCardContent = (originalId: string) =>
+    prevReviewItems.find((i) => i.id === originalId)?.cardContent ?? null;
 
   return {
     review: {
@@ -133,7 +141,11 @@ async function loadPreviousActionReview(
           id: item.id,
           content: item.content,
           assignedToName: assignee?.full_name || assignee?.email || null,
-          cardContent: card?.content || null,
+          cardContent:
+            card?.content ||
+            (item.carried_over_from
+              ? carriedCardContent(item.carried_over_from)
+              : null),
           status: "pending" as const,
         };
       }),
