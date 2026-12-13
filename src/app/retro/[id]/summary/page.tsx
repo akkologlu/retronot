@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 
 import { TEMPLATE_COLUMNS, COLUMN_COLORS } from '@/lib/constants'
+import { parseRetroConfig } from '@/lib/schemas'
 
 export default function SummaryPage() {
   const { retro, cards, votes, actionItems, groups } = useRetroStore()
@@ -37,6 +38,13 @@ export default function SummaryPage() {
   }, [retro])
 
   const carriedItems = actionItems.filter(item => item.carried_over_from)
+
+  // A carried copy has no card of its own; the review snapshot remembers which
+  // card the original item was written for, keyed by the original's id.
+  const carriedSourceCard = useMemo(() => {
+    const review = parseRetroConfig(retro?.config).previousActionReview
+    return new Map((review?.items ?? []).map(item => [item.id, item.cardContent]))
+  }, [retro?.config])
 
   const processedItems = useMemo(() => {
     const items: { type: 'single' | 'group', id: string, cards: typeof cards, voteCount: number, column: string }[] = []
@@ -190,14 +198,30 @@ export default function SummaryPage() {
               <div className="font-semibold mb-4 px-2 py-1 rounded w-fit bg-blue-500/10 text-blue-600 dark:text-blue-400">
                 Carried over
               </div>
-              <ul className={`flex-1 space-y-2 overflow-x-hidden pr-2 ${isCapturing ? 'overflow-visible h-auto' : 'overflow-y-auto thin-scrollbar'}`}>
-                {carriedItems.map(item => (
-                  <li key={item.id} className="text-xs bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-100 p-2 rounded border border-green-100 dark:border-green-900 break-words">
-                    {item.content}
-                    {item.due_date && <span className="block mt-1 opacity-70">Due {item.due_date}</span>}
-                  </li>
-                ))}
-              </ul>
+              <div className={`flex-1 space-y-4 overflow-x-hidden pr-2 ${isCapturing ? 'overflow-visible h-auto' : 'overflow-y-auto thin-scrollbar'}`}>
+                {carriedItems.map(item => {
+                  const sourceCard = item.carried_over_from ? carriedSourceCard.get(item.carried_over_from) : null
+                  return (
+                    <Card key={item.id} data-testid="carried-summary-item" className="shadow-sm mt-2">
+                      <CardContent className="p-4 space-y-3">
+                        {sourceCard && (
+                          <p className="text-sm leading-relaxed break-words">{sourceCard}</p>
+                        )}
+                        <div className={sourceCard ? 'pt-3 border-t space-y-2' : 'space-y-2'}>
+                          <div className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Action Item
+                          </div>
+                          <div className="text-xs bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-100 p-2 rounded border border-green-100 dark:border-green-900 break-words">
+                            {item.content}
+                            {item.due_date && <span className="block mt-1 opacity-70">Due {item.due_date}</span>}
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
             </div>
           )}
           {columns.map((column) => {

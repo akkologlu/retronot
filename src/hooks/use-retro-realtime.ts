@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRetroStore } from "@/lib/store/retro-store";
 import { autoTransferModerator } from "@/app/actions/retro";
+import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import type { Database } from "@/types/supabase";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
@@ -29,9 +30,6 @@ function getOnlineUserIds(channel: RealtimeChannel | null) {
   return online;
 }
 
-// Server-side heartbeat for claim_moderator, which treats a moderator as gone
-// once their last beat is older than 90s (migration 058).
-const HEARTBEAT_MS = 20_000;
 // Time a departed moderator gets to reconnect before someone claims the role.
 const MODERATOR_GRACE_MS = 10_000;
 // The server refuses a claim until the moderator's heartbeat expires.
@@ -376,10 +374,12 @@ export function useRetroRealtime(retroId: string, userId?: string) {
   // page drops the heartbeat at once, so a handover need not wait for it to expire.
   useEffect(() => {
     if (!userId) return;
+    // A new beat replaces any retries still pending from the last one.
+    let cancelRetries: (() => void) | null = null;
     const beat = () => {
-      supabase.rpc("touch_participant", { p_retro_id: retroId }).then(
-        () => {},
-        () => {},
+      cancelRetries?.();
+      cancelRetries = sendHeartbeat(() =>
+        supabase.rpc("touch_participant", { p_retro_id: retroId }),
       );
     };
     const markAway = () => {
@@ -394,6 +394,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     window.addEventListener("pageshow", beat);
     return () => {
       clearInterval(interval);
+      cancelRetries?.();
       window.removeEventListener("pagehide", markAway);
       window.removeEventListener("pageshow", beat);
       pendingAway.set(

@@ -1,4 +1,11 @@
+import { existsSync } from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
+
+// Test accounts (E2E_*) and the Supabase project the specs talk to. Loaded here
+// so every spec sees them; variables already set in the shell win.
+for (const file of ['.env.local', '.env.e2e.local']) {
+  if (existsSync(file)) process.loadEnvFile(file)
+}
 
 export default defineConfig({
   testDir: './e2e',

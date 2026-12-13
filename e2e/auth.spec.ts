@@ -1,7 +1,5 @@
 import { test, expect } from '@playwright/test'
-
-const TEST_EMAIL = process.env.E2E_TEST_EMAIL || 'test@example.com'
-const TEST_PASSWORD = process.env.E2E_TEST_PASSWORD || 'testpassword123'
+import { loginAsTestUser, NO_TEST_ACCOUNT, NO_TEST_ACCOUNT_REASON } from './test-account'
 
 test.describe('Auth flow', () => {
   test('login page renders all tabs', async ({ page }) => {
@@ -38,23 +36,18 @@ test.describe('Auth flow', () => {
   })
 
   test('successful login redirects to dashboard', async ({ page }) => {
-    await page.goto('/login')
-    await page.getByLabel('Email').fill(TEST_EMAIL)
-    await page.getByLabel('Password').fill(TEST_PASSWORD)
-    await page.getByRole('button', { name: 'Sign In' }).click()
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 10000 })
-    await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible()
+    test.skip(NO_TEST_ACCOUNT, NO_TEST_ACCOUNT_REASON)
+    // Checks the redirect and that the dashboard renders.
+    await loginAsTestUser(page)
   })
 
   test('sign out returns to login', async ({ page }) => {
-    await page.goto('/login')
-    await page.getByLabel('Email').fill(TEST_EMAIL)
-    await page.getByLabel('Password').fill(TEST_PASSWORD)
-    await page.getByRole('button', { name: 'Sign In' }).click()
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 10000 })
+    test.skip(NO_TEST_ACCOUNT, NO_TEST_ACCOUNT_REASON)
+    await loginAsTestUser(page)
 
     await page.getByRole('button', { name: 'Sign Out' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Sign Out' }).click()
-    await expect(page).toHaveURL(/\/login/, { timeout: 5000 })
+    // Signing out waits on Supabase, which can take several seconds.
+    await expect(page).toHaveURL(/\/login/, { timeout: 15000 })
   })
 })

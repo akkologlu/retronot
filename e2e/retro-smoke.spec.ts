@@ -1,12 +1,9 @@
-import { existsSync } from 'node:fs'
 import { test, expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-// Multi-user smoke test. Needs real test accounts in .env.e2e.local (see E2E_* below)
-// and writes real data to the configured Supabase project, all prefixed "E2E Smoke".
-for (const file of ['.env.local', '.env.e2e.local']) {
-  if (existsSync(file)) process.loadEnvFile(file)
-}
+// Multi-user smoke test. Needs real test accounts in .env.e2e.local (see E2E_* below;
+// playwright.config.ts loads the file) and writes real data to the configured
+// Supabase project, all prefixed "E2E Smoke".
 
 const env = process.env
 const CREDENTIALS = {
@@ -514,7 +511,11 @@ test.describe.serial('Retro smoke (3 users)', () => {
 
     await expect(proceed).toBeDisabled()
     await rowOf(pages.mod, ITEMS.carry).getByRole('button', { name: 'Carry', exact: true }).click()
-    for (const page of everyone) await expect(resolvedRow(page, 'carried')).toBeVisible({ timeout: 10000 })
+    for (const page of everyone) {
+      await expect(resolvedRow(page, 'carried')).toBeVisible({ timeout: 10000 })
+      // The carried copy is listed right away, so the moderator can date it in this phase.
+      await expect(page.getByText('Carried over (1)')).toBeVisible({ timeout: 10000 })
+    }
     await expect(proceed).toBeDisabled()
 
     await rowOf(pages.mod, ITEMS.drop).getByRole('button', { name: /^Drop/ }).click()
@@ -531,28 +532,9 @@ test.describe.serial('Retro smoke (3 users)', () => {
 
     const { data: carried } = await clients.mod.from('action_items').select('content, carried_over_from').eq('retro_id', retroB)
     expect(carried).toEqual([{ content: ITEMS.carry, carried_over_from: idOf(ITEMS.carry) }])
-
-    await confirmPhaseMove(pages.mod, 'Continue to Writing')
-    for (const page of everyone) {
-      await expect(page.getByRole('heading', { name: 'Write Phase' })).toBeVisible({ timeout: 20000 })
-    }
   })
 
-  test('carried items stay visible in discussion, without the old due date', async () => {
-    const draft = pages.mod.getByPlaceholder('Type your thought...')
-    await pages.mod.getByRole('button', { name: 'Add Card' }).first().click()
-    await draft.fill(`Smoke card B ${RUN}`)
-    await draft.press('Enter')
-    await expect(pages.mod.getByText(`Smoke card B ${RUN}`)).toBeVisible()
-    for (const heading of ['Grouping Phase', 'Voting Phase', 'Discussion Phase']) {
-      await confirmPhaseMove(pages.mod, 'Next Phase')
-      await expect(pages.mod.getByRole('heading', { name: heading })).toBeVisible({ timeout: 20000 })
-    }
-
-    for (const page of Object.values(pages)) {
-      await expect(page.getByText('Carried over (1)')).toBeVisible({ timeout: 20000 })
-      await expect(page.getByText(ITEMS.carry)).toBeVisible()
-    }
+  test('carried items are dated during review, without the old due date', async () => {
     const dueDate = (await clients.mod.from('action_items').select('due_date').eq('retro_id', retroB).single()).data
     expect(dueDate?.due_date).toBeNull()
 
@@ -566,6 +548,30 @@ test.describe.serial('Retro smoke (3 users)', () => {
     await expect(pages.u3.getByText('2030-01-15')).toBeVisible({ timeout: 10000 })
     const saved = (await clients.mod.from('action_items').select('due_date').eq('retro_id', retroB).single()).data
     expect(saved?.due_date).toBe('2030-01-15')
+
+    await confirmPhaseMove(pages.mod, 'Continue to Writing')
+    for (const page of Object.values(pages)) {
+      await expect(page.getByRole('heading', { name: 'Write Phase' })).toBeVisible({ timeout: 20000 })
+    }
+  })
+
+  test('carried items are not listed under the discussed cards', async () => {
+    const draft = pages.mod.getByPlaceholder('Type your thought...')
+    await pages.mod.getByRole('button', { name: 'Add Card' }).first().click()
+    await draft.fill(`Smoke card B ${RUN}`)
+    await draft.press('Enter')
+    await expect(pages.mod.getByText(`Smoke card B ${RUN}`)).toBeVisible()
+    for (const heading of ['Grouping Phase', 'Voting Phase', 'Discussion Phase']) {
+      await confirmPhaseMove(pages.mod, 'Next Phase')
+      await expect(pages.mod.getByRole('heading', { name: heading })).toBeVisible({ timeout: 20000 })
+    }
+
+    for (const page of Object.values(pages)) {
+      await expect(page.getByRole('heading', { name: 'Discussion Phase' })).toBeVisible({ timeout: 20000 })
+      await expect(page.getByText(`Smoke card B ${RUN}`)).toBeVisible()
+      await expect(page.getByText('Carried over')).toHaveCount(0)
+      await expect(page.getByText(ITEMS.carry)).toHaveCount(0)
+    }
   })
 
   test('anyone can leave the session, and a leaving moderator hands over', async () => {
@@ -592,10 +598,22 @@ test.describe.serial('Retro smoke (3 users)', () => {
     await expect(pages.u2).toHaveURL(/\/summary/, { timeout: 20000 })
   })
 
-  test('carried items appear on the summary and once on the team page', async () => {
+  test('carried items appear on the summary with their card, and once on the team page', async () => {
     await expect(pages.u2.getByText('Carried over')).toBeVisible({ timeout: 15000 })
     await expect(pages.u2.getByText(ITEMS.carry)).toBeVisible()
     await expect(pages.u2.getByText('Due 2030-01-15')).toBeVisible()
+
+    // The copy has no card of its own; the summary shows the card the original was written for.
+    const { data: original } = await clients.mod
+      .from('action_items')
+      .select('retro_cards(content)')
+      .eq('retro_id', retroA)
+      .eq('content', ITEMS.carry)
+      .single()
+    // Untyped client: a to-one embed is typed as an array but arrives as one row.
+    const sourceCard = (original?.retro_cards as unknown as { content: string } | null)?.content
+    expect(sourceCard).toBeTruthy()
+    await expect(pages.u2.getByTestId('carried-summary-item').filter({ hasText: ITEMS.carry })).toContainText(sourceCard!)
     await expect(pages.u2.getByRole('button', { name: 'Leave session' })).toHaveCount(0)
 
     await pages.mod.goto(`/teams/${teamId}`)

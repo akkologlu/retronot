@@ -52,13 +52,17 @@ export async function updateCardContent(cardId: string, content: string) {
   const parsed = CardContentSchema.safeParse(content);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from("retro_cards")
     .update({ content: parsed.data })
     .eq("id", cardId)
-    .eq("author_id", user.id);
+    .eq("author_id", user.id)
+    .select("id");
 
   if (error) return { error: error.message };
+  // No row matched: not the caller's card, or no longer there. Saying so lets
+  // the client undo its optimistic edit instead of showing text that was never saved.
+  if (!updated || updated.length === 0) return { error: "Card not found" };
   return { success: true };
 }
 
