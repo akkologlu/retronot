@@ -33,6 +33,9 @@ export default function WritePhase() {
   const [activeColumn, setActiveColumn] = useState<string | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
+  // Cards shown before the server has saved them. They still carry a temporary
+  // id, so an edit or delete would miss the saved row and be undone when it lands.
+  const [unsavedCardIds, setUnsavedCardIds] = useState<ReadonlySet<string>>(new Set())
   const [user, setUser] = useState<{ id: string } | null>(null)
 
   const supabase = createClient()
@@ -80,6 +83,7 @@ export default function WritePhase() {
     }
 
     useRetroStore.getState().addCard(optimisticCard)
+    setUnsavedCardIds(ids => new Set(ids).add(tempId))
     setNewCardContent('')
     setActiveColumn(null)
     handleTyping(null)
@@ -93,6 +97,11 @@ export default function WritePhase() {
     })
 
     const result = await createCard(retro.id, parsed.data, column)
+    setUnsavedCardIds(ids => {
+      const next = new Set(ids)
+      next.delete(tempId)
+      return next
+    })
 
     if (result.error) {
       toast.error(result.error)
@@ -191,6 +200,7 @@ export default function WritePhase() {
                   .filter((c) => c.column_name === column)
                   .map((card) => {
                     const isMyCard = user && card.author_id === user.id
+                    const canChange = isMyCard && !unsavedCardIds.has(card.id)
                     const isEditing = editingCardId === card.id
                     return (
                       <motion.div
@@ -231,7 +241,7 @@ export default function WritePhase() {
                                 <div
                                   className={isMyCard ? 'cursor-pointer' : 'blur-sm select-none'}
                                   onDoubleClick={() => {
-                                    if (isMyCard) {
+                                    if (canChange) {
                                       setEditingCardId(card.id)
                                       setEditContent(card.content)
                                     }
@@ -239,7 +249,7 @@ export default function WritePhase() {
                                 >
                                   {isMyCard ? card.content : 'Hidden Content'}
                                 </div>
-                                {isMyCard && (
+                                {canChange && (
                                   <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
                                     <button
                                       className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted"
