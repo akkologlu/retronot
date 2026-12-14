@@ -1,0 +1,1115 @@
+-- ============================================================================
+-- 995_verify_production_readiness.sql
+--
+-- Read-only schema readiness check for the RetroNot database.
+-- See docs/database-readiness.md for how to run it and read the results.
+--
+-- What it does
+--   * One SELECT statement that inspects catalog metadata (pg_catalog) and
+--     returns one result table:
+--       check_id, category, check_name, requirement, status, expected, actual,
+--       recommendation
+--   * status is PASS, FAIL, WARN or UNKNOWN; requirement is "required" or
+--     "informational". SUM-00 summarizes the required checks only.
+--   * A missing object produces a FAIL row; it does not stop the script.
+--     Objects are looked up in pg_class / pg_proc / pg_namespace directly, not
+--     through to_regclass() or to_regprocedure(), which raise an error when the
+--     current role lacks USAGE on the schema.
+--
+-- What it does not do
+--   * It changes nothing: no DDL, no DML, no grants, no NOTIFY, no helper
+--     objects. It calls no application function.
+--   * It reads no application rows (users, cards, sessions, tokens, ...).
+--     The only rows it reads are configuration: whether a public avatars
+--     bucket exists (storage.buckets) and which migration versions are
+--     recorded (supabase_migrations.schema_migrations). Both are read through
+--     query_to_xml() as counts, and only after the catalog shows that the
+--     current role can read the needed columns and that row level security
+--     cannot hide rows from it. Otherwise the check is UNKNOWN.
+--   * It prints no policy or function bodies.
+--   * It cannot prove that authorization or realtime delivery works at
+--     runtime. Checks marked "heuristic" compare definition text; the others
+--     compare catalog structure.
+--
+-- Expected state: the 029 baseline (or 001-028) followed by 030-058.
+-- Keep this file in step with new migrations.
+-- ============================================================================
+
+WITH
+me AS (
+  SELECT r.rolsuper, r.rolbypassrls
+  FROM pg_roles r
+  WHERE r.rolname = current_user
+),
+
+roles AS (
+  SELECT
+    (SELECT oid FROM pg_roles WHERE rolname = 'authenticated') AS authenticated_oid,
+    (SELECT oid FROM pg_roles WHERE rolname = 'anon')          AS anon_oid
+),
+
+rel AS (
+  SELECT n.nspname, n.oid AS nsp_oid, c.relname, c.oid, c.relkind, c.relowner,
+         c.relrowsecurity, c.relforcerowsecurity, c.relreplident
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+),
+
+pub AS (
+  SELECT relname AS tbl, oid FROM rel WHERE nspname = 'public'
+),
+
+attnum AS (
+  SELECT a.attrelid, a.attname, a.attnum
+  FROM pg_attribute a
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+),
+
+fn AS (
+  SELECT p.oid, n.nspname, p.proname, oidvectortypes(p.proargtypes) AS argtypes
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+),
+
+-- ---------------------------------------------------------------------------
+-- Expectations derived from the migrations and from src/types/supabase.ts
+-- ---------------------------------------------------------------------------
+expected_tables (ord, tbl, source) AS (
+  VALUES
+    (1,  'users',              '001 / 029'),
+    (2,  'teams',              '001 / 029'),
+    (3,  'team_members',       '001 / 029'),
+    (4,  'retros',             '001 / 029'),
+    (5,  'retro_participants', '001 / 029'),
+    (6,  'retro_cards',        '001 / 029'),
+    (7,  'retro_groups',       '001 / 029'),
+    (8,  'retro_votes',        '001 / 029'),
+    (9,  'action_items',       '001 / 029'),
+    (10, 'invite_links',       '001 / 029'),
+    (11, 'retro_templates',    '040'),
+    (12, 'retro_presence',     '058')
+),
+
+-- nn: the application relies on NOT NULL. A nullable column is a WARN.
+expected_columns (tbl, col, typ, nn) AS (
+  VALUES
+    ('users', 'id', 'uuid', true),
+    ('users', 'email', 'text', true),
+    ('users', 'full_name', 'text', false),
+    ('users', 'avatar_url', 'text', false),
+    ('users', 'created_at', 'timestamp with time zone', true),
+    ('teams', 'id', 'uuid', true),
+    ('teams', 'name', 'text', true),
+    ('teams', 'owner_id', 'uuid', true),
+    ('teams', 'created_at', 'timestamp with time zone', true),
+    ('team_members', 'team_id', 'uuid', true),
+    ('team_members', 'user_id', 'uuid', true),
+    ('team_members', 'role', 'text', false),
+    ('team_members', 'joined_at', 'timestamp with time zone', true),
+    ('retros', 'id', 'uuid', true),
+    ('retros', 'team_id', 'uuid', false),
+    ('retros', 'name', 'text', true),
+    ('retros', 'template_type', 'text', true),
+    ('retros', 'config', 'jsonb', false),
+    ('retros', 'phase', 'text', false),
+    ('retros', 'created_by', 'uuid', false),
+    ('retros', 'moderator_id', 'uuid', false),
+    ('retros', 'current_discussion_card_id', 'uuid', false),
+    ('retros', 'archived_at', 'timestamp with time zone', false),
+    ('retros', 'phase_started_at', 'timestamp with time zone', false),
+    ('retros', 'created_at', 'timestamp with time zone', true),
+    ('retro_participants', 'id', 'uuid', true),
+    ('retro_participants', 'retro_id', 'uuid', false),
+    ('retro_participants', 'user_id', 'uuid', false),
+    ('retro_participants', 'guest_name', 'text', false),
+    ('retro_participants', 'guest_id', 'uuid', false),
+    ('retro_participants', 'online', 'boolean', false),
+    ('retro_participants', 'joined_at', 'timestamp with time zone', true),
+    ('retro_cards', 'id', 'uuid', true),
+    ('retro_cards', 'retro_id', 'uuid', false),
+    ('retro_cards', 'author_id', 'uuid', false),
+    ('retro_cards', 'participant_id', 'uuid', false),
+    ('retro_cards', 'content', 'text', true),
+    ('retro_cards', 'column_name', 'text', true),
+    ('retro_cards', 'group_id', 'uuid', false),
+    ('retro_cards', 'author_revealed', 'boolean', true),
+    ('retro_cards', 'created_at', 'timestamp with time zone', true),
+    ('retro_groups', 'id', 'uuid', true),
+    ('retro_groups', 'retro_id', 'uuid', false),
+    ('retro_groups', 'name', 'text', true),
+    ('retro_groups', 'created_at', 'timestamp with time zone', true),
+    ('retro_votes', 'id', 'uuid', true),
+    ('retro_votes', 'retro_id', 'uuid', false),
+    ('retro_votes', 'card_id', 'uuid', false),
+    ('retro_votes', 'participant_id', 'uuid', false),
+    ('retro_votes', 'created_at', 'timestamp with time zone', true),
+    ('action_items', 'id', 'uuid', true),
+    ('action_items', 'retro_id', 'uuid', false),
+    ('action_items', 'card_id', 'uuid', false),
+    ('action_items', 'content', 'text', true),
+    ('action_items', 'completed', 'boolean', false),
+    ('action_items', 'assigned_to_user_id', 'uuid', false),
+    ('action_items', 'due_date', 'date', false),
+    ('action_items', 'created_by', 'uuid', false),
+    ('action_items', 'carried_over_from', 'uuid', false),
+    ('action_items', 'created_at', 'timestamp with time zone', true),
+    ('invite_links', 'id', 'uuid', true),
+    ('invite_links', 'team_id', 'uuid', false),
+    ('invite_links', 'token', 'text', true),
+    ('invite_links', 'expires_at', 'timestamp with time zone', false),
+    ('invite_links', 'created_by', 'uuid', false),
+    ('invite_links', 'created_at', 'timestamp with time zone', true),
+    ('retro_templates', 'id', 'uuid', true),
+    ('retro_templates', 'team_id', 'uuid', false),
+    ('retro_templates', 'name', 'text', true),
+    ('retro_templates', 'columns', 'jsonb', true),
+    ('retro_templates', 'created_by', 'uuid', false),
+    ('retro_templates', 'created_at', 'timestamp with time zone', true),
+    ('retro_presence', 'retro_id', 'uuid', true),
+    ('retro_presence', 'user_id', 'uuid', true),
+    ('retro_presence', 'last_seen_at', 'timestamp with time zone', true)
+),
+
+-- Unique keys the application or the migrations rely on.
+-- on_conflict: used as an ON CONFLICT arbiter, so it must also be immediate
+-- (PostgreSQL rejects deferrable arbiters) and valid and ready (otherwise it
+-- is not considered at all).
+expected_keys (id, tbl, cols, primary_only, on_conflict, name, used_by) AS (
+  VALUES
+    ('KEY-01', 'team_members', ARRAY['team_id', 'user_id'], true, true,
+       'Primary key of public.team_members', 'ON CONFLICT in join_team_via_invite / join_team_via_retro'),
+    ('KEY-02', 'retro_presence', ARRAY['retro_id', 'user_id'], true, true,
+       'Primary key of public.retro_presence', 'ON CONFLICT in touch_participant (058)'),
+    ('KEY-03', 'retro_participants', ARRAY['retro_id', 'user_id'], false, true,
+       'Unique (retro_id, user_id) on public.retro_participants', 'upsert onConflict ''retro_id,user_id'' and join_team_via_retro'),
+    ('KEY-04', 'invite_links', ARRAY['token'], false, false,
+       'Unique token on public.invite_links', 'invite lookup by token')
+),
+
+-- Matched by columns, not by constraint name: names differ between the
+-- incremental history (001-028) and the 029 baseline.
+-- on_delete: c = CASCADE, n = SET NULL, NULL = not checked.
+expected_fks (id, tbl, col, ref_tbl, ref_col, on_delete, source) AS (
+  VALUES
+    ('FK-01', 'teams', 'owner_id', 'users', 'id', NULL, '001 / 029'),
+    ('FK-02', 'team_members', 'team_id', 'teams', 'id', 'c', '001 / 029'),
+    ('FK-03', 'team_members', 'user_id', 'users', 'id', 'c', '001 / 029'),
+    ('FK-04', 'retros', 'team_id', 'teams', 'id', 'c', '001 / 029'),
+    ('FK-05', 'retros', 'created_by', 'users', 'id', NULL, '001 / 029'),
+    ('FK-06', 'retros', 'moderator_id', 'users', 'id', 'n', '039'),
+    ('FK-07', 'retros', 'current_discussion_card_id', 'retro_cards', 'id', 'n', '025 / 029 / 051'),
+    ('FK-08', 'retro_participants', 'retro_id', 'retros', 'id', 'c', '001 / 029'),
+    ('FK-09', 'retro_participants', 'user_id', 'users', 'id', NULL, '001 / 029'),
+    ('FK-10', 'retro_cards', 'retro_id', 'retros', 'id', 'c', '001 / 029'),
+    ('FK-11', 'retro_cards', 'group_id', 'retro_groups', 'id', 'n', '015 / 029'),
+    ('FK-12', 'retro_groups', 'retro_id', 'retros', 'id', 'c', '001 / 029'),
+    ('FK-13', 'retro_votes', 'retro_id', 'retros', 'id', 'c', '001 / 029'),
+    ('FK-14', 'retro_votes', 'card_id', 'retro_cards', 'id', 'c', '001 / 029'),
+    ('FK-15', 'action_items', 'retro_id', 'retros', 'id', 'c', '001 / 029'),
+    ('FK-16', 'action_items', 'card_id', 'retro_cards', 'id', NULL, '026 / 029'),
+    ('FK-17', 'action_items', 'assigned_to_user_id', 'users', 'id', 'n', '033'),
+    ('FK-18', 'action_items', 'created_by', 'users', 'id', 'n', '033'),
+    ('FK-19', 'action_items', 'carried_over_from', 'action_items', 'id', 'n', '049'),
+    ('FK-20', 'invite_links', 'team_id', 'teams', 'id', 'c', '001 / 029'),
+    ('FK-21', 'retro_templates', 'team_id', 'teams', 'id', 'c', '040'),
+    ('FK-22', 'retro_presence', 'retro_id', 'retros', 'id', 'c', '058'),
+    ('FK-23', 'retro_presence', 'user_id', 'users', 'id', 'c', '058')
+),
+
+-- Functions the application calls through PostgREST (named arguments, so the
+-- argument names are part of the contract) and functions the schema relies on.
+-- security: 'definer' or 'invoker' when the migration requires it, NULL when
+-- the mode does not matter for the function's behaviour.
+-- fingerprint: text fragments the current definition contains and older
+-- definitions with the same name do not (a heuristic, see the docs).
+expected_functions (id, name, argtypes, identity_args, result, security, search_path,
+                    fingerprint, called_by_app, revoke_anon, source) AS (
+  VALUES
+    ('FN-01', 'touch_participant', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
+       ARRAY['retro_presence', 'on conflict'], true, true, '058'),
+    ('FN-02', 'mark_participant_away', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
+       ARRAY['retro_presence', 'delete'], true, true, '058'),
+    ('FN-03', 'claim_moderator', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
+       ARRAY['retro_presence', '90 seconds', 'for update'], true, true, '058 (replaces 042 / 054)'),
+    ('FN-04', 'transfer_moderator', 'uuid, uuid', 'p_retro_id uuid, p_new_user_id uuid', 'void', 'definer', true,
+       ARRAY['for update', 'retro_participants'], true, true, '058'),
+    -- Must run as the caller: it compares current_user with the API roles.
+    ('FN-05', 'guard_moderator_id', '', '', 'trigger', 'invoker', false,
+       ARRAY['moderator_id', 'current_user'], false, false, '058'),
+    ('FN-06', 'check_retro_access', 'uuid', 'p_retro_id uuid',
+       'TABLE(team_id uuid, team_name text, retro_name text, is_team_member boolean)', 'definer', true,
+       ARRAY['team_members'], true, false, '055'),
+    ('FN-07', 'join_team_via_invite', 'text', 'p_token text', 'void', 'definer', true,
+       ARRAY['invite_links', 'expires_at', 'auth.uid()'], true, false, '055'),
+    ('FN-08', 'join_team_via_retro', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
+       ARRAY['team_members', 'retro_participants'], true, false, '055'),
+    ('FN-09', 'dissolve_group_if_empty', 'uuid', 'p_group_id uuid', 'void', 'definer', false,
+       ARRAY['retro_participants', 'retro_groups'], true, false, '051'),
+    ('FN-10', 'is_team_member', 'uuid', NULL, 'boolean', 'definer', false,
+       ARRAY['team_members'], false, false, '021 / 029'),
+    ('FN-11', 'can_create_retro', 'uuid', NULL, 'boolean', 'definer', false,
+       ARRAY['team_members'], false, false, '022 / 029'),
+    ('FN-12', 'check_vote_limit', '', '', 'trigger', 'definer', false,
+       ARRAY['greatest', 'voteLimit'], false, false, '051 (replaces 034)'),
+    ('FN-13', 'prevent_card_content_overwrite', '', '', 'trigger', NULL, false,
+       ARRAY['author_id'], false, false, '051'),
+    ('FN-14', 'prevent_unrevealing_card', '', '', 'trigger', NULL, false,
+       ARRAY['author_revealed'], false, false, '051'),
+    ('FN-15', 'cleanup_retro_participants_on_leave', '', '', 'trigger', 'definer', true,
+       ARRAY['retro_participants'], false, false, '046'),
+    ('FN-16', 'handle_new_user', '', '', 'trigger', 'definer', false,
+       ARRAY['public.users'], false, false, '003 / 029')
+),
+
+-- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
+-- update_of: the exact UPDATE OF column list; NULL means "any column".
+expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, source) AS (
+  VALUES
+    ('TRG-01', 'public', 'retros', 'guard_moderator_id', 'guard_moderator_id', true, 16, 'moderator_id', '058'),
+    ('TRG-02', 'public', 'retro_votes', 'enforce_vote_limit', 'check_vote_limit', true, 4, NULL, '034'),
+    ('TRG-03', 'public', 'retro_cards', 'no_content_overwrite', 'prevent_card_content_overwrite', true, 16, NULL, '051'),
+    ('TRG-04', 'public', 'retro_cards', 'no_unreveal', 'prevent_unrevealing_card', true, 16, NULL, '051'),
+    ('TRG-05', 'public', 'team_members', 'trg_cleanup_retro_participants_on_leave', 'cleanup_retro_participants_on_leave', false, 8, NULL, '046'),
+    ('TRG-06', 'auth', 'users', 'on_auth_user_created', 'handle_new_user', false, 4, NULL, '003 / 029')
+),
+
+-- Table privileges the application needs as "authenticated" (via PostgREST).
+expected_table_privileges (tbl, privs) AS (
+  VALUES
+    ('users',              ARRAY['SELECT', 'UPDATE']),
+    ('teams',              ARRAY['SELECT', 'INSERT', 'DELETE']),
+    ('team_members',       ARRAY['SELECT', 'INSERT', 'DELETE']),
+    ('retros',             ARRAY['SELECT', 'INSERT', 'UPDATE']),
+    ('retro_participants', ARRAY['SELECT', 'INSERT']),
+    ('retro_cards',        ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
+    ('retro_groups',       ARRAY['SELECT', 'INSERT', 'UPDATE']),
+    ('retro_votes',        ARRAY['SELECT', 'INSERT', 'DELETE']),
+    ('action_items',       ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
+    ('invite_links',       ARRAY['SELECT', 'INSERT']),
+    ('retro_templates',    ARRAY['SELECT', 'INSERT', 'DELETE'])
+),
+
+-- Tables subscribed with postgres_changes in src/hooks/use-retro-realtime.ts.
+expected_realtime (tbl) AS (
+  VALUES ('retros'), ('retro_participants'), ('retro_cards'), ('retro_groups'),
+         ('retro_votes'), ('action_items')
+),
+
+-- ---------------------------------------------------------------------------
+-- Catalog facts
+-- ---------------------------------------------------------------------------
+tables AS (
+  SELECT e.ord, e.tbl, e.source, r.oid, r.relkind, r.relrowsecurity, r.relreplident
+  FROM expected_tables e
+  LEFT JOIN rel r ON r.nspname = 'public' AND r.relname = e.tbl
+),
+
+columns AS (
+  SELECT e.tbl, e.col, e.typ, e.nn,
+         a.attnum IS NOT NULL AS present,
+         format_type(a.atttypid, a.atttypmod) AS actual_type,
+         a.attnotnull AS actual_nn
+  FROM expected_columns e
+  LEFT JOIN pub t ON t.tbl = e.tbl
+  LEFT JOIN pg_attribute a
+    ON a.attrelid = t.oid AND a.attname = e.col AND a.attnum > 0 AND NOT a.attisdropped
+),
+
+-- The best matching index per expected key, evaluated once.
+keys AS (
+  SELECT k.*, t.oid AS rel_oid, ix.*
+  FROM expected_keys k
+  LEFT JOIN pub t ON t.tbl = k.tbl
+  LEFT JOIN LATERAL (
+    SELECT i.indisvalid, i.indisready, i.indislive, i.indimmediate,
+           (i.indisvalid AND i.indisready AND i.indislive
+            AND (i.indimmediate OR NOT k.on_conflict)) AS operational
+    FROM pg_index i
+    WHERE i.indrelid = t.oid
+      AND i.indisunique
+      AND (i.indisprimary OR NOT k.primary_only)
+      AND i.indpred IS NULL
+      AND i.indexprs IS NULL
+      AND i.indnkeyatts = cardinality(k.cols)
+      AND (SELECT array_agg(a.attname::text ORDER BY a.attname)
+             FROM unnest(i.indkey::int2[]) WITH ORDINALITY u(attnum, n)
+             JOIN attnum a ON a.attrelid = i.indrelid AND a.attnum = u.attnum
+            WHERE u.n <= i.indnkeyatts)
+          = (SELECT array_agg(x ORDER BY x) FROM unnest(k.cols) x)
+    ORDER BY 5 DESC, i.indisprimary DESC
+    LIMIT 1
+  ) ix ON true
+),
+
+fks AS (
+  SELECT e.*, src.oid AS src_oid, dst.oid AS dst_oid,
+         (SELECT count(*)
+            FROM pg_constraint c
+            JOIN attnum s ON s.attrelid = c.conrelid AND s.attname = e.col
+            JOIN attnum t ON t.attrelid = c.confrelid AND t.attname = e.ref_col
+           WHERE c.contype = 'f' AND c.conrelid = src.oid AND c.confrelid = dst.oid
+             AND c.conkey = ARRAY[s.attnum] AND c.confkey = ARRAY[t.attnum]) AS matches,
+         (SELECT string_agg(DISTINCT c.confdeltype::text, ',')
+            FROM pg_constraint c
+            JOIN attnum s ON s.attrelid = c.conrelid AND s.attname = e.col
+           WHERE c.contype = 'f' AND c.conrelid = src.oid AND c.confrelid = dst.oid
+             AND c.conkey = ARRAY[s.attnum]) AS delete_actions,
+         (SELECT string_agg(DISTINCT CASE c.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL'
+                                       WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'd' THEN 'SET DEFAULT' END, ', ')
+            FROM pg_constraint c
+            JOIN attnum s ON s.attrelid = c.conrelid AND s.attname = e.col
+           WHERE c.contype = 'f' AND c.conrelid = src.oid AND c.confrelid = dst.oid
+             AND c.conkey = ARRAY[s.attnum]) AS delete_names
+  FROM expected_fks e
+  LEFT JOIN pub src ON src.tbl = e.tbl
+  LEFT JOIN pub dst ON dst.tbl = e.ref_tbl
+),
+
+phase_checks AS (
+  SELECT c.oid, pg_get_constraintdef(c.oid) AS def
+  FROM pg_constraint c
+  JOIN pub t ON t.oid = c.conrelid AND t.tbl = 'retros'
+  JOIN attnum a ON a.attrelid = c.conrelid AND a.attname = 'phase'
+  WHERE c.contype = 'c' AND a.attnum = ANY (c.conkey)
+),
+
+phase_values (val, ord) AS (
+  VALUES ('lobby', 1), ('review', 2), ('write', 3), ('group', 4), ('vote', 5),
+         ('discuss', 6), ('summary', 7)
+),
+
+auth_uid AS (
+  SELECT oid FROM fn WHERE nspname = 'auth' AND proname = 'uid' AND argtypes = ''
+),
+
+policies AS (
+  SELECT p.oid, c.relname AS tbl, p.polname, p.polcmd, p.polpermissive
+  FROM pg_policy p
+  JOIN pg_class c ON c.oid = p.polrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+),
+
+-- What each policy expression references, as recorded by PostgreSQL in
+-- pg_depend: tables, columns (refobjsubid > 0) and functions.
+policy_refs AS (
+  SELECT d.objid AS policy_oid,
+         array_agg(DISTINCT r.relname::text) FILTER (WHERE d.refclassid = 'pg_class'::regclass AND r.nspname = 'public') AS tables,
+         array_agg(DISTINCT r.relname || '.' || a.attname) FILTER (WHERE d.refclassid = 'pg_class'::regclass AND d.refobjsubid > 0) AS columns,
+         bool_or(d.refclassid = 'pg_proc'::regclass AND d.refobjid = (SELECT oid FROM auth_uid)) AS uses_auth_uid
+  FROM pg_depend d
+  LEFT JOIN rel r ON d.refclassid = 'pg_class'::regclass AND r.oid = d.refobjid
+  LEFT JOIN attnum a ON d.refclassid = 'pg_class'::regclass AND a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+  WHERE d.classid = 'pg_policy'::regclass
+  GROUP BY d.objid
+),
+
+functions AS (
+  SELECT e.*, p.oid,
+         pg_get_function_identity_arguments(p.oid) AS actual_args,
+         pg_get_function_result(p.oid) AS actual_result,
+         CASE WHEN p.prosecdef THEN 'definer' WHEN p.oid IS NOT NULL THEN 'invoker' END AS actual_security,
+         coalesce('search_path=public' = ANY (p.proconfig), false) AS has_search_path,
+         (SELECT count(*) FROM unnest(e.fingerprint) m WHERE p.prosrc ILIKE '%' || m || '%') AS fingerprint_found,
+         (SELECT count(*) FROM fn o WHERE o.nspname = 'public' AND o.proname = e.name) AS overloads,
+         has_function_privilege((SELECT authenticated_oid FROM roles), p.oid, 'EXECUTE') AS auth_exec,
+         has_function_privilege((SELECT anon_oid FROM roles), p.oid, 'EXECUTE') AS anon_exec
+  FROM expected_functions e
+  LEFT JOIN fn f ON f.nspname = 'public' AND f.proname = e.name AND f.argtypes = e.argtypes
+  LEFT JOIN pg_proc p ON p.oid = f.oid
+),
+
+triggers AS (
+  SELECT e.*, r.oid AS rel_oid, t.tgtype, t.tgenabled,
+         t.tgfoid = ef.oid AS expected_function,
+         fn_actual.nspname || '.' || fn_actual.proname || '(' || fn_actual.argtypes || ')' AS actual_function,
+         (SELECT array_agg(a.attname::text ORDER BY a.attname)
+            FROM unnest(t.tgattr::int2[]) u(attnum)
+            JOIN attnum a ON a.attrelid = t.tgrelid AND a.attnum = u.attnum) AS actual_update_of,
+         CASE t.tgenabled WHEN 'O' THEN 'enabled' WHEN 'A' THEN 'enabled always'
+                          WHEN 'R' THEN 'replica only' WHEN 'D' THEN 'disabled' END AS mode
+  FROM expected_triggers e
+  LEFT JOIN rel r ON r.nspname = e.nsp AND r.relname = e.tbl
+  LEFT JOIN pg_trigger t ON t.tgrelid = r.oid AND t.tgname = e.tgname AND NOT t.tgisinternal
+  LEFT JOIN fn ef ON ef.nspname = 'public' AND ef.proname = e.fn_name AND ef.argtypes = ''
+  LEFT JOIN fn fn_actual ON fn_actual.oid = t.tgfoid
+),
+
+publication AS (
+  SELECT p.oid, p.puballtables, p.pubinsert, p.pubupdate, p.pubdelete
+  FROM pg_publication p
+  WHERE p.pubname = 'supabase_realtime'
+),
+
+-- Whether a configuration table can be read reliably by the current role:
+-- the table exists, the role has USAGE on its schema and SELECT on the needed
+-- columns, and row level security cannot hide rows from it.
+config_tables (key, nsp, tbl, cols) AS (
+  VALUES ('buckets', 'storage', 'buckets', ARRAY['id', 'public']),
+         ('history', 'supabase_migrations', 'schema_migrations', ARRAY['version'])
+),
+
+config_access AS (
+  SELECT ct.key, r.oid,
+         CASE
+           WHEN r.oid IS NULL THEN 'table not found'
+           WHEN NOT has_schema_privilege(r.nsp_oid, 'USAGE') THEN 'no USAGE on schema ' || ct.nsp
+           WHEN EXISTS (SELECT 1 FROM unnest(ct.cols) c
+                         WHERE NOT EXISTS (SELECT 1 FROM attnum a WHERE a.attrelid = r.oid AND a.attname = c))
+             THEN 'expected columns missing'
+           WHEN EXISTS (SELECT 1 FROM unnest(ct.cols) c JOIN attnum a ON a.attrelid = r.oid AND a.attname = c
+                         WHERE NOT has_column_privilege(r.oid, a.attnum, 'SELECT'))
+             THEN 'no SELECT privilege'
+           WHEN r.relrowsecurity
+                AND NOT coalesce((SELECT rolsuper OR rolbypassrls FROM me), false)
+                AND (r.relforcerowsecurity OR NOT pg_has_role(r.relowner, 'USAGE'))
+             THEN 'row level security may hide rows from ' || current_user
+         END AS blocked_reason
+  FROM config_tables ct
+  LEFT JOIN rel r ON r.nspname = ct.nsp AND r.relname = ct.tbl
+),
+
+-- Configuration rows, read only when config_access found no obstacle.
+dynamic AS (
+  SELECT
+    (SELECT blocked_reason FROM config_access WHERE key = 'buckets') AS buckets_blocked,
+    CASE WHEN (SELECT oid IS NOT NULL AND blocked_reason IS NULL FROM config_access WHERE key = 'buckets') THEN
+      (xpath('/row/n/text()', query_to_xml(
+        'SELECT count(*) AS n FROM storage.buckets WHERE id = ''avatars'' AND public',
+        false, true, '')))[1]::text
+    END AS avatars_public_bucket,
+    (SELECT blocked_reason FROM config_access WHERE key = 'history') AS history_blocked,
+    CASE WHEN (SELECT oid IS NOT NULL AND blocked_reason IS NULL FROM config_access WHERE key = 'history') THEN
+      query_to_xml(
+        'SELECT count(*) AS total,
+                count(*) FILTER (WHERE version ~ ''^0*56(_|$)'') AS v056,
+                count(*) FILTER (WHERE version ~ ''^0*57(_|$)'') AS v057,
+                count(*) FILTER (WHERE version ~ ''^0*58(_|$)'') AS v058
+           FROM supabase_migrations.schema_migrations',
+        false, true, '')
+    END AS history
+),
+
+-- ---------------------------------------------------------------------------
+-- Checks
+-- ---------------------------------------------------------------------------
+checks (check_id, category, check_name, requirement, status, expected, actual, recommendation) AS (
+
+  -- Environment ---------------------------------------------------------------
+  SELECT 'ENV-01', 'environment', 'Supabase API roles exist', 'required',
+    CASE WHEN r.authenticated_oid IS NOT NULL AND r.anon_oid IS NOT NULL THEN 'PASS' ELSE 'FAIL' END,
+    'roles anon and authenticated',
+    concat_ws(', ',
+      CASE WHEN r.authenticated_oid IS NULL THEN 'authenticated missing' END,
+      CASE WHEN r.anon_oid IS NULL THEN 'anon missing' END,
+      CASE WHEN r.authenticated_oid IS NOT NULL AND r.anon_oid IS NOT NULL THEN 'both present' END),
+    'Run this script against a Supabase database. Privilege checks are UNKNOWN without these roles.'
+  FROM roles r
+
+  UNION ALL
+  SELECT 'ENV-02', 'environment', 'auth.uid() and auth.users are available', 'required',
+    CASE WHEN EXISTS (SELECT 1 FROM auth_uid)
+          AND EXISTS (SELECT 1 FROM rel WHERE nspname = 'auth' AND relname = 'users') THEN 'PASS' ELSE 'FAIL' END,
+    'function auth.uid() and table auth.users',
+    concat_ws(', ',
+      CASE WHEN EXISTS (SELECT 1 FROM auth_uid) THEN 'auth.uid() present' ELSE 'auth.uid() missing' END,
+      CASE WHEN EXISTS (SELECT 1 FROM rel WHERE nspname = 'auth' AND relname = 'users')
+           THEN 'auth.users present' ELSE 'auth.users missing' END),
+    'Policies and functions depend on Supabase Auth. Check that this is the right database.'
+
+  UNION ALL
+  SELECT 'ENV-03', 'environment', 'uuid-ossp extension is installed', 'required',
+    CASE WHEN EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'uuid-ossp') THEN 'PASS' ELSE 'FAIL' END,
+    'extension uuid-ossp (id defaults use uuid_generate_v4())',
+    CASE WHEN EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'uuid-ossp') THEN 'installed' ELSE 'not installed' END,
+    'Required by 001 / 029. Enable it through the Supabase dashboard.'
+
+  UNION ALL
+  SELECT 'ENV-04', 'environment', 'PostgreSQL version', 'required',
+    CASE WHEN current_setting('server_version_num')::int >= 150000 THEN 'PASS' ELSE 'WARN' END,
+    'PostgreSQL 15 or later',
+    'server_version_num ' || current_setting('server_version_num'),
+    'The migrations were written for Supabase on PostgreSQL 15+.'
+
+  -- Tables --------------------------------------------------------------------
+  UNION ALL
+  SELECT 'TBL-' || lpad(t.ord::text, 2, '0'), 'tables', 'Table public.' || t.tbl, 'required',
+    CASE WHEN t.oid IS NULL THEN 'FAIL' WHEN t.relkind NOT IN ('r', 'p') THEN 'FAIL' ELSE 'PASS' END,
+    'ordinary table (migration ' || t.source || ')',
+    CASE WHEN t.oid IS NULL THEN 'missing'
+         WHEN t.relkind NOT IN ('r', 'p') THEN 'exists with relkind ' || t.relkind::text
+         ELSE 'present' END,
+    CASE WHEN t.oid IS NULL
+         THEN 'Created by migration ' || t.source || '. See docs/database-readiness.md, section 7, before applying anything.'
+         ELSE '' END
+  FROM tables t
+
+  -- Columns -------------------------------------------------------------------
+  UNION ALL
+  SELECT 'COL-' || lpad(t.ord::text, 2, '0'), 'columns', 'Columns of public.' || c.tbl, 'required',
+    CASE WHEN t.oid IS NULL THEN 'FAIL'
+         WHEN bool_or(NOT c.present) OR bool_or(c.present AND c.actual_type <> c.typ) THEN 'FAIL'
+         WHEN bool_or(c.present AND c.nn AND NOT c.actual_nn) THEN 'WARN'
+         ELSE 'PASS' END,
+    count(*) || ' columns with expected types',
+    CASE WHEN t.oid IS NULL THEN 'table missing'
+         ELSE coalesce(nullif(concat_ws('; ',
+           'missing: ' || string_agg(c.col, ', ' ORDER BY c.col) FILTER (WHERE NOT c.present),
+           'type differs: ' || string_agg(c.col || ' is ' || c.actual_type || ', expected ' || c.typ, ', ' ORDER BY c.col)
+             FILTER (WHERE c.present AND c.actual_type <> c.typ),
+           'nullable, expected NOT NULL: ' || string_agg(c.col, ', ' ORDER BY c.col)
+             FILTER (WHERE c.present AND c.nn AND NOT c.actual_nn)), ''),
+           'all ' || count(*) || ' present and matching') END,
+    CASE WHEN t.oid IS NULL OR bool_or(NOT c.present) OR bool_or(c.present AND c.actual_type <> c.typ)
+         THEN 'Find the migration that adds the column (032, 033, 038, 039, 049, 050, 058) and follow docs/database-readiness.md, section 7.'
+         WHEN bool_or(c.present AND c.nn AND NOT c.actual_nn)
+         THEN 'Review: the migrations create this column as NOT NULL.'
+         ELSE '' END
+  FROM columns c
+  JOIN tables t ON t.tbl = c.tbl
+  GROUP BY t.ord, c.tbl, t.oid
+
+  -- Keys ----------------------------------------------------------------------
+  UNION ALL
+  SELECT k.id, 'keys', k.name, 'required',
+    CASE WHEN k.rel_oid IS NULL THEN 'FAIL'
+         WHEN k.operational IS NULL THEN 'FAIL'
+         WHEN NOT k.operational THEN 'FAIL'
+         ELSE 'PASS' END,
+    CASE WHEN k.primary_only THEN 'primary key' ELSE 'unique index' END
+      || ' on (' || array_to_string(k.cols, ', ') || '): non-partial, valid, ready, live'
+      || CASE WHEN k.on_conflict THEN ', not deferrable' ELSE '' END,
+    CASE WHEN k.rel_oid IS NULL THEN 'table missing'
+         WHEN k.operational IS NULL THEN 'no matching non-partial unique index'
+         ELSE concat_ws(', ',
+                CASE WHEN k.indisvalid THEN 'valid' ELSE 'NOT VALID' END,
+                CASE WHEN k.indisready THEN 'ready' ELSE 'NOT READY' END,
+                CASE WHEN k.indislive THEN 'live' ELSE 'BEING DROPPED' END,
+                CASE WHEN k.indimmediate THEN 'immediate' ELSE 'DEFERRABLE' END) END,
+    CASE WHEN k.operational THEN ''
+         WHEN k.on_conflict AND k.indimmediate IS FALSE
+         THEN 'Used by ' || k.used_by || '. PostgreSQL rejects deferrable constraints as ON CONFLICT arbiters, so these statements fail.'
+         WHEN k.operational IS NOT NULL
+         THEN 'Used by ' || k.used_by || '. An index that is not valid or not ready is ignored as an arbiter and may not enforce uniqueness; rebuild it in a reviewed change.'
+         ELSE 'Used by ' || k.used_by || '. Without it those statements fail.' END
+  FROM keys k
+
+  -- Foreign keys ----------------------------------------------------------------
+  UNION ALL
+  SELECT f.id, 'foreign_keys', f.tbl || '.' || f.col || ' -> ' || f.ref_tbl || '.' || f.ref_col, 'required',
+    CASE WHEN f.matches = 0 THEN 'FAIL'
+         WHEN f.on_delete IS NOT NULL AND f.delete_actions IS DISTINCT FROM f.on_delete THEN 'WARN'
+         WHEN f.matches > 1 THEN 'WARN'
+         ELSE 'PASS' END,
+    'foreign key' || CASE f.on_delete WHEN 'c' THEN ' ON DELETE CASCADE' WHEN 'n' THEN ' ON DELETE SET NULL' ELSE '' END
+      || ' (migration ' || f.source || ')',
+    CASE WHEN f.matches = 0 THEN 'missing'
+         ELSE f.matches || ' matching constraint(s); on delete: ' || f.delete_names END,
+    CASE WHEN f.matches = 0 THEN 'Created by migration ' || f.source || '. See docs/database-readiness.md, section 7.'
+         WHEN f.matches > 1 THEN 'Duplicate foreign keys on the same column. Review before removing one.'
+         WHEN f.on_delete IS NOT NULL AND f.delete_actions IS DISTINCT FROM f.on_delete
+         THEN 'Delete behaviour differs from the migrations. Review.'
+         ELSE '' END
+  FROM fks f
+
+  UNION ALL
+  SELECT 'FK-24', 'foreign_keys', 'Constraint name action_items_assigned_to_user_id_fkey', 'required',
+    CASE WHEN EXISTS (
+      SELECT 1 FROM fks f
+      JOIN pg_constraint c ON c.conrelid = f.src_oid AND c.confrelid = f.dst_oid
+      JOIN attnum s ON s.attrelid = c.conrelid AND s.attname = f.col
+      WHERE f.id = 'FK-17' AND c.contype = 'f' AND c.conname = 'action_items_assigned_to_user_id_fkey'
+        AND c.conkey = ARRAY[s.attnum]) THEN 'PASS' ELSE 'FAIL' END,
+    'foreign key named action_items_assigned_to_user_id_fkey on assigned_to_user_id',
+    CASE WHEN EXISTS (SELECT 1 FROM pg_constraint c JOIN pub t ON t.oid = c.conrelid AND t.tbl = 'action_items'
+                       WHERE c.conname = 'action_items_assigned_to_user_id_fkey')
+         THEN 'found' ELSE 'not found' END,
+    'actions/retro.ts embeds users!action_items_assigned_to_user_id_fkey by name; with another name that query fails.'
+
+  UNION ALL
+  SELECT e.id, 'foreign_keys', 'Unambiguous PostgREST embed ' || e.a || ' <-> ' || e.b, 'required',
+    CASE WHEN ta.oid IS NULL OR tb.oid IS NULL THEN 'FAIL'
+         WHEN n.cnt = 1 THEN 'PASS'
+         WHEN n.cnt = 0 THEN 'FAIL'
+         ELSE 'WARN' END,
+    'exactly one foreign key between the tables',
+    n.cnt || ' foreign key(s)',
+    CASE WHEN n.cnt = 1 THEN ''
+         ELSE 'Used as ' || e.usage || '. PostgREST needs exactly one relationship to embed without a hint.' END
+  FROM (VALUES
+    ('FK-25', 'retro_participants', 'users', 'retro_participants.select(''*, users(*)'')'),
+    ('FK-26', 'action_items', 'retro_cards', 'action_items.select(''..., retro_cards(content)'')'),
+    ('FK-27', 'invite_links', 'teams', 'invite_links.select(''*, teams(name)'')'),
+    ('FK-28', 'team_members', 'teams', 'teams.select(''*, team_members(count)'')')
+  ) AS e (id, a, b, usage)
+  LEFT JOIN pub ta ON ta.tbl = e.a
+  LEFT JOIN pub tb ON tb.tbl = e.b
+  CROSS JOIN LATERAL (
+    SELECT count(*) AS cnt FROM pg_constraint c
+    WHERE c.contype = 'f'
+      AND ((c.conrelid = ta.oid AND c.confrelid = tb.oid) OR (c.conrelid = tb.oid AND c.confrelid = ta.oid))
+  ) n
+
+  -- Check constraints and the review phase ------------------------------------
+  UNION ALL
+  SELECT 'CHK-01', 'review_phase', 'retros.phase allows every application phase (heuristic)', 'required',
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pub WHERE tbl = 'retros') THEN 'FAIL'
+         WHEN NOT EXISTS (SELECT 1 FROM phase_checks) THEN 'WARN'
+         WHEN EXISTS (SELECT 1 FROM phase_checks pc, phase_values v
+                       WHERE pc.def NOT LIKE '%''' || v.val || '''%') THEN 'FAIL'
+         ELSE 'PASS' END,
+    'every CHECK on retros.phase lists lobby, review, write, group, vote, discuss, summary (057); compared as text',
+    (SELECT count(*) FROM phase_checks) || ' check constraint(s) on phase'
+      || coalesce('; values not listed by at least one: ' ||
+           (SELECT string_agg(DISTINCT v.val, ', ') FROM phase_checks pc, phase_values v
+             WHERE pc.def NOT LIKE '%''' || v.val || '''%'), ''),
+    CASE WHEN EXISTS (SELECT 1 FROM phase_checks pc WHERE pc.def NOT LIKE '%''review''%')
+         THEN 'A constraint does not list ''review''. If so, moving to the review phase fails with a check violation. Compare with migration 057.'
+         WHEN NOT EXISTS (SELECT 1 FROM phase_checks)
+         THEN 'No constraint limits retros.phase. Invalid phases are not rejected.'
+         ELSE '' END
+
+  UNION ALL
+  SELECT 'CHK-02', 'review_phase', 'retros.phase defaults to lobby', 'informational',
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pub WHERE tbl = 'retros') THEN 'UNKNOWN'
+         WHEN d.def LIKE '''lobby''%' THEN 'PASS' ELSE 'WARN' END,
+    'DEFAULT ''lobby''',
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pub WHERE tbl = 'retros') THEN 'table missing'
+         ELSE coalesce('default ' || d.def, 'no default') END,
+    'The application always sets the phase on insert.'
+  FROM (SELECT (SELECT pg_get_expr(ad.adbin, ad.adrelid)
+                  FROM pg_attrdef ad
+                  JOIN pub t ON t.oid = ad.adrelid AND t.tbl = 'retros'
+                  JOIN attnum a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
+                 WHERE a.attname = 'phase') AS def) d
+
+  UNION ALL
+  SELECT 'CHK-03', 'constraints', 'team_members.role allows owner and member (heuristic)', 'required',
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pub WHERE tbl = 'team_members') THEN 'FAIL'
+         WHEN rc.n = 0 THEN 'WARN'
+         WHEN rc.bad > 0 THEN 'FAIL'
+         ELSE 'PASS' END,
+    'CHECK (role IN (''owner'', ''member'')); compared as text',
+    rc.n || ' check constraint(s) on role' || CASE WHEN rc.bad > 0 THEN ', ' || rc.bad || ' not listing owner or member' ELSE '' END,
+    CASE WHEN rc.bad > 0 THEN 'Creating a team inserts role = ''owner''. Check whether this constraint rejects it.'
+         WHEN rc.n = 0 THEN 'No constraint limits the role. Invalid roles are not rejected.'
+         ELSE '' END
+  FROM (SELECT count(*) AS n,
+               count(*) FILTER (WHERE pg_get_constraintdef(c.oid) NOT LIKE '%''owner''%'
+                                   OR pg_get_constraintdef(c.oid) NOT LIKE '%''member''%') AS bad
+          FROM pg_constraint c
+          JOIN pub t ON t.oid = c.conrelid AND t.tbl = 'team_members'
+          JOIN attnum a ON a.attrelid = c.conrelid AND a.attname = 'role'
+         WHERE c.contype = 'c' AND a.attnum = ANY (c.conkey)) rc
+
+  -- Action item carryover -------------------------------------------------------
+  UNION ALL
+  SELECT 'CAR-01', 'carryover', 'Carryover column, foreign key and lookup index', 'required',
+    CASE WHEN NOT col.present THEN 'FAIL'
+         WHEN f.matches = 0 THEN 'FAIL'
+         WHEN NOT idx.usable THEN 'WARN'
+         ELSE 'PASS' END,
+    'action_items.carried_over_from uuid -> action_items.id ON DELETE SET NULL (049); an index leading with it that is valid, ready and live',
+    concat_ws('; ',
+      'column ' || CASE WHEN col.present THEN 'present' ELSE 'missing' END,
+      'foreign key ' || CASE WHEN f.matches > 0 THEN 'present' ELSE 'missing' END,
+      'index ' || CASE WHEN idx.usable THEN 'usable'
+                       WHEN idx.found THEN 'present but not valid, ready and live'
+                       ELSE 'missing' END),
+    CASE WHEN NOT col.present OR f.matches = 0 THEN 'Created by migration 049; carrying an action item over fails without it. See docs/database-readiness.md, section 7.'
+         WHEN NOT idx.usable THEN 'Lookups of carried items work but cannot use the index. Rebuild it in a reviewed change.'
+         ELSE '' END
+  FROM (SELECT bool_or(present) AS present FROM columns WHERE tbl = 'action_items' AND col = 'carried_over_from') col,
+       (SELECT matches FROM fks WHERE id = 'FK-19') f,
+       (SELECT count(*) > 0 AS found,
+               coalesce(bool_or(i.indisvalid AND i.indisready AND i.indislive), false) AS usable
+          FROM pg_index i
+          JOIN pub t ON t.oid = i.indrelid AND t.tbl = 'action_items'
+          JOIN attnum a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+         WHERE a.attname = 'carried_over_from') idx
+
+  -- Moderator ---------------------------------------------------------------------
+  UNION ALL
+  SELECT 'MOD-01', 'moderator', 'Moderator column on retros', 'required',
+    CASE WHEN NOT col.present THEN 'FAIL' WHEN f.matches = 0 THEN 'FAIL'
+         WHEN f.delete_actions IS DISTINCT FROM 'n' THEN 'WARN' ELSE 'PASS' END,
+    'retros.moderator_id uuid -> users.id ON DELETE SET NULL (039)',
+    concat_ws('; ',
+      'column ' || CASE WHEN col.present THEN 'present' ELSE 'missing' END,
+      'foreign key ' || CASE WHEN f.matches > 0 THEN 'present' ELSE 'missing' END),
+    CASE WHEN NOT col.present OR f.matches = 0 THEN 'Created by migration 039. See docs/database-readiness.md, section 7.' ELSE '' END
+  FROM (SELECT bool_or(present) AS present FROM columns WHERE tbl = 'retros' AND col = 'moderator_id') col,
+       (SELECT matches, delete_actions FROM fks WHERE id = 'FK-06') f
+
+  -- retro_presence ----------------------------------------------------------------
+  UNION ALL
+  SELECT 'PRS-01', 'presence', 'retro_presence is closed to direct access', 'required',
+    CASE WHEN t.oid IS NULL THEN 'FAIL'
+         WHEN r.authenticated_oid IS NULL OR r.anon_oid IS NULL THEN 'UNKNOWN'
+         WHEN p.auth_privs <> '' OR p.anon_privs <> '' THEN 'WARN'
+         ELSE 'PASS' END,
+    'no table privileges for anon and authenticated; access only through the 058 functions',
+    CASE WHEN t.oid IS NULL THEN 'table missing'
+         WHEN r.authenticated_oid IS NULL OR r.anon_oid IS NULL THEN 'roles missing'
+         ELSE 'authenticated: ' || coalesce(nullif(p.auth_privs, ''), 'none')
+           || '; anon: ' || coalesce(nullif(p.anon_privs, ''), 'none') END,
+    CASE WHEN t.oid IS NULL THEN 'Created by migration 058; the moderator heartbeat (touch_participant) depends on it.'
+         WHEN p.auth_privs <> '' OR p.anon_privs <> ''
+         THEN 'Migration 058 revokes these privileges. RLS without policies still filters rows, but review the grant.'
+         ELSE '' END
+  FROM tables t
+  CROSS JOIN roles r
+  CROSS JOIN LATERAL (
+    SELECT concat_ws(',',
+             CASE WHEN has_table_privilege(r.authenticated_oid, t.oid, 'SELECT') THEN 'SELECT' END,
+             CASE WHEN has_table_privilege(r.authenticated_oid, t.oid, 'INSERT') THEN 'INSERT' END,
+             CASE WHEN has_table_privilege(r.authenticated_oid, t.oid, 'UPDATE') THEN 'UPDATE' END,
+             CASE WHEN has_table_privilege(r.authenticated_oid, t.oid, 'DELETE') THEN 'DELETE' END) AS auth_privs,
+           concat_ws(',',
+             CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'SELECT') THEN 'SELECT' END,
+             CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'INSERT') THEN 'INSERT' END,
+             CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'UPDATE') THEN 'UPDATE' END,
+             CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'DELETE') THEN 'DELETE' END) AS anon_privs
+  ) p
+  WHERE t.tbl = 'retro_presence'
+
+  -- Row level security --------------------------------------------------------------
+  UNION ALL
+  SELECT 'RLS-' || lpad(t.ord::text, 2, '0'), 'rls', 'RLS enabled on public.' || t.tbl, 'required',
+    CASE WHEN t.oid IS NULL THEN 'FAIL' WHEN t.relrowsecurity THEN 'PASS' ELSE 'FAIL' END,
+    'row level security enabled',
+    CASE WHEN t.oid IS NULL THEN 'table missing'
+         WHEN t.relrowsecurity THEN 'enabled; ' || (SELECT count(*) FROM policies p WHERE p.tbl = t.tbl) || ' policies'
+         ELSE 'DISABLED' END,
+    CASE WHEN t.oid IS NOT NULL AND NOT t.relrowsecurity
+         THEN 'With RLS disabled, table privileges alone decide what API roles can read and change. Investigate before deploying.'
+         ELSE '' END
+  FROM tables t
+
+  -- Policies of migrations 056 and 057 ------------------------------------------------
+  -- Structure comes from pg_depend (tables, columns and functions referenced by
+  -- the policy expressions). It shows what a policy refers to, not that its
+  -- predicate grants the intended rows.
+  UNION ALL
+  SELECT 'POL-01', 'policies', 'retro_cards SELECT for team members (056)', 'required',
+    CASE WHEN m.by_name THEN 'PASS' WHEN m.by_shape THEN 'WARN' ELSE 'FAIL' END,
+    'permissive SELECT policy "Team members can view cards" referencing retros, team_members and auth.uid()',
+    CASE WHEN m.by_name THEN 'found; references match'
+         WHEN m.by_shape THEN 'a policy with these references exists under another name'
+         WHEN m.name_only THEN 'name found; references differ'
+         ELSE 'not found' END,
+    CASE WHEN m.by_name THEN ''
+         ELSE 'Created by migration 056; without it, team members who are not participants are likely unable to read cards. See docs/database-readiness.md, section 7.' END
+  FROM (SELECT
+          coalesce(bool_or(p.polname = 'Team members can view cards' AND shape), false) AS by_name,
+          coalesce(bool_or(shape), false) AS by_shape,
+          coalesce(bool_or(p.polname = 'Team members can view cards'), false) AS name_only
+        FROM (SELECT p.*, (p.polcmd = 'r' AND p.polpermissive
+                           AND coalesce(pr.tables @> ARRAY['retros', 'team_members'], false)
+                           AND coalesce(pr.uses_auth_uid, false)) AS shape
+                FROM policies p
+                LEFT JOIN policy_refs pr ON pr.policy_oid = p.oid
+               WHERE p.tbl = 'retro_cards') p) m
+
+  UNION ALL
+  SELECT x.id, 'policies', 'action_items ' || x.cmd_name || ' limited to the moderator (057)', 'required',
+    CASE WHEN NOT EXISTS (SELECT 1 FROM pub WHERE tbl = 'action_items') THEN 'FAIL'
+         WHEN m.expected_ok AND m.others = 0 THEN 'PASS'
+         ELSE 'FAIL' END,
+    'exactly one permissive ' || x.cmd_name || ' policy, "' || x.polname
+      || '", referencing retros.moderator_id, retros.created_by and auth.uid()',
+    CASE WHEN m.expected_ok THEN 'expected policy found' ELSE 'expected policy missing or with other references' END
+      || '; other permissive ' || x.cmd_name || ' policies: ' || m.others,
+    CASE WHEN m.expected_ok AND m.others = 0 THEN ''
+         WHEN m.others > 0 THEN 'Permissive policies are combined with OR, so another one can widen the moderator rule. Migration 057 drops them; review whether it ran.'
+         ELSE 'Created by migration 057. See docs/database-readiness.md, section 7.' END
+  FROM (VALUES
+    ('POL-02', 'a', 'INSERT', 'Moderators can create action items'),
+    ('POL-03', 'd', 'DELETE', 'Moderators can delete action items')
+  ) AS x (id, cmd, cmd_name, polname)
+  CROSS JOIN LATERAL (
+    SELECT
+      coalesce(bool_or(p.polname = x.polname AND p.polcmd = x.cmd::"char" AND p.polpermissive
+                       AND coalesce(pr.columns @> ARRAY['retros.moderator_id', 'retros.created_by'], false)
+                       AND coalesce(pr.uses_auth_uid, false)), false) AS expected_ok,
+      count(*) FILTER (WHERE p.polpermissive AND p.polcmd IN (x.cmd::"char", '*') AND p.polname <> x.polname) AS others
+    FROM policies p
+    LEFT JOIN policy_refs pr ON pr.policy_oid = p.oid
+    WHERE p.tbl = 'action_items'
+  ) m
+
+  UNION ALL
+  SELECT 'POL-04', 'policies', 'Every application table except retro_presence has policies', 'required',
+    CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl <> 'retro_presence'
+                                 AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)) = 0
+         THEN 'PASS' ELSE 'WARN' END,
+    'at least one policy per RLS table (retro_presence has none by design)',
+    coalesce('without policies: ' || string_agg(t.tbl, ', ') FILTER (
+       WHERE t.oid IS NOT NULL AND t.tbl <> 'retro_presence'
+         AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)), 'all covered'),
+    'With RLS enabled and no policy, API roles get no rows from the table.'
+  FROM tables t
+
+  -- Functions -------------------------------------------------------------------------
+  UNION ALL
+  SELECT f.id, 'functions', 'Function public.' || f.name || '(' || f.argtypes || ')', 'required',
+    CASE WHEN f.oid IS NULL THEN 'FAIL'
+         WHEN f.identity_args IS NOT NULL AND f.actual_args <> f.identity_args THEN 'FAIL'
+         WHEN f.actual_result <> f.result THEN 'FAIL'
+         WHEN f.security IS NOT NULL AND f.actual_security <> f.security THEN 'FAIL'
+         WHEN f.fingerprint_found < cardinality(f.fingerprint) THEN 'FAIL'
+         WHEN f.search_path AND NOT f.has_search_path THEN 'WARN'
+         WHEN f.overloads > 1 THEN 'WARN'
+         ELSE 'PASS' END,
+    concat_ws('; ',
+      'args (' || coalesce(f.identity_args, 'any names') || ')',
+      'returns ' || f.result,
+      'SECURITY ' || CASE f.security WHEN 'definer' THEN 'DEFINER' WHEN 'invoker' THEN 'INVOKER' ELSE 'not checked' END,
+      CASE WHEN f.search_path THEN 'search_path=public' END,
+      'definition fingerprint of migration ' || f.source || ' (heuristic)'),
+    CASE WHEN f.oid IS NULL THEN 'missing'
+         ELSE concat_ws('; ',
+           'args (' || f.actual_args || ')',
+           'returns ' || f.actual_result,
+           'SECURITY ' || upper(f.actual_security),
+           CASE WHEN f.has_search_path THEN 'search_path=public' ELSE 'no search_path' END,
+           'fingerprint ' || f.fingerprint_found || '/' || cardinality(f.fingerprint),
+           CASE WHEN f.overloads > 1 THEN f.overloads || ' functions with this name' END) END,
+    CASE WHEN f.oid IS NULL
+         THEN 'Created by migration ' || f.source || '. See docs/database-readiness.md, section 7.'
+         WHEN f.identity_args IS NOT NULL AND f.actual_args <> f.identity_args
+         THEN 'Argument names differ. PostgREST passes RPC arguments by name, so calls from the application fail.'
+         WHEN f.actual_result <> f.result
+         THEN 'Return type differs from migration ' || f.source || '.'
+         WHEN f.security = 'invoker' AND f.actual_security = 'definer'
+         THEN 'Must be SECURITY INVOKER: as SECURITY DEFINER, current_user is the function owner, so the check against the API roles never matches.'
+         WHEN f.security = 'definer' AND f.actual_security = 'invoker'
+         THEN 'Must be SECURITY DEFINER: as SECURITY INVOKER it runs with the caller''s privileges and RLS, so its reads and writes can be refused.'
+         WHEN f.fingerprint_found < cardinality(f.fingerprint)
+         THEN 'The installed definition does not contain the text expected from migration ' || f.source
+              || ' (heuristic). Compare pg_get_functiondef() with that migration before changing anything; correct it with a new reviewed migration, not by re-running old ones.'
+         WHEN f.overloads > 1 THEN 'Several functions share this name; PostgREST may not resolve the call. Review.'
+         WHEN f.search_path AND NOT f.has_search_path THEN 'SECURITY DEFINER without a fixed search_path; the migration sets one.'
+         ELSE '' END
+  FROM functions f
+
+  -- Triggers ---------------------------------------------------------------------------
+  UNION ALL
+  SELECT t.id, 'triggers', 'Trigger ' || t.tgname || ' on ' || t.nsp || '.' || t.tbl, 'required',
+    CASE WHEN t.rel_oid IS NULL OR t.tgtype IS NULL THEN 'FAIL'
+         WHEN NOT coalesce(t.expected_function, false)
+           OR (t.tgtype & 1) = 0                                -- not FOR EACH ROW
+           OR ((t.tgtype & 2) <> 0) <> t.before                 -- BEFORE / AFTER
+           OR (t.tgtype & 64) <> 0                              -- INSTEAD OF
+           OR (t.tgtype & 60) <> t.events                       -- INSERT/DELETE/UPDATE/TRUNCATE
+           OR t.actual_update_of IS DISTINCT FROM
+              CASE WHEN t.update_of IS NULL THEN NULL ELSE ARRAY[t.update_of] END THEN 'FAIL'
+         WHEN t.tgenabled IN ('D', 'R') THEN 'FAIL'
+         ELSE 'PASS' END,
+    concat_ws(' ', CASE WHEN t.before THEN 'BEFORE' ELSE 'AFTER' END,
+      CASE t.events WHEN 4 THEN 'INSERT' WHEN 8 THEN 'DELETE' WHEN 16 THEN 'UPDATE' END,
+      CASE WHEN t.update_of IS NOT NULL THEN 'OF ' || t.update_of END,
+      'FOR EACH ROW EXECUTE FUNCTION public.' || t.fn_name || '(); enabled or enabled always (migration ' || t.source || ')'),
+    CASE WHEN t.rel_oid IS NULL THEN 'table missing'
+         WHEN t.tgtype IS NULL THEN 'missing'
+         ELSE concat_ws(' ',
+                CASE WHEN (t.tgtype & 64) <> 0 THEN 'INSTEAD OF' WHEN (t.tgtype & 2) <> 0 THEN 'BEFORE' ELSE 'AFTER' END,
+                concat_ws(' OR ',
+                  CASE WHEN (t.tgtype & 4) <> 0 THEN 'INSERT' END,
+                  CASE WHEN (t.tgtype & 8) <> 0 THEN 'DELETE' END,
+                  CASE WHEN (t.tgtype & 16) <> 0 THEN 'UPDATE' END,
+                  CASE WHEN (t.tgtype & 32) <> 0 THEN 'TRUNCATE' END),
+                CASE WHEN t.actual_update_of IS NOT NULL THEN 'OF ' || array_to_string(t.actual_update_of, ', ') END,
+                CASE WHEN (t.tgtype & 1) <> 0 THEN 'FOR EACH ROW' ELSE 'FOR EACH STATEMENT' END,
+                'EXECUTE FUNCTION ' || coalesce(t.actual_function, '?') || ';',
+                t.mode) END,
+    CASE WHEN t.tgtype IS NULL
+         THEN 'Created by migration ' || t.source || '. See docs/database-readiness.md, section 7.'
+         WHEN t.tgenabled = 'R'
+         THEN 'Replica-only triggers do not fire for normal sessions, so this guard is inactive. Find out why it was changed before enabling it.'
+         WHEN t.tgenabled = 'D'
+         THEN 'The trigger is disabled, so this guard is inactive. Find out why before enabling it.'
+         WHEN NOT coalesce(t.expected_function, false)
+         THEN 'The trigger calls a different function than public.' || t.fn_name || '(). Review it.'
+         WHEN t.actual_update_of IS DISTINCT FROM CASE WHEN t.update_of IS NULL THEN NULL ELSE ARRAY[t.update_of] END
+         THEN 'The UPDATE OF column list differs, so the trigger fires for other updates than intended. Review it.'
+         WHEN (t.tgtype & 125) <> (CASE WHEN t.before THEN 2 ELSE 0 END) + t.events + 1
+         THEN 'Timing, events or row level differ from migration ' || t.source || '. Review it.'
+         ELSE '' END
+  FROM triggers t
+
+  UNION ALL
+  SELECT 'TRG-07', 'triggers', 'Legacy trigger on_group_dissolution on public.retro_cards', 'required',
+    CASE WHEN x.present THEN 'WARN' ELSE 'PASS' END,
+    'absent: groups are dissolved by dissolve_group_if_empty() (051)',
+    CASE WHEN x.present THEN 'present (created by 017 in the incremental history, never dropped)' ELSE 'absent' END,
+    CASE WHEN x.present
+         THEN 'Known difference of databases built from 001-028. Both mechanisms dissolve groups. Leave it until RN-031 decides.'
+         ELSE '' END
+  FROM (SELECT EXISTS (SELECT 1 FROM pg_trigger tg JOIN pub t ON t.oid = tg.tgrelid AND t.tbl = 'retro_cards'
+                        WHERE tg.tgname = 'on_group_dissolution' AND NOT tg.tgisinternal) AS present) x
+
+  -- Execute privileges -------------------------------------------------------------------
+  UNION ALL
+  SELECT replace(f.id, 'FN-', 'EXE-'), 'privileges', 'EXECUTE on public.' || f.name || '(' || f.argtypes || ')', 'required',
+    CASE WHEN f.oid IS NULL THEN 'FAIL'
+         WHEN (SELECT authenticated_oid FROM roles) IS NULL OR (SELECT anon_oid FROM roles) IS NULL THEN 'UNKNOWN'
+         WHEN NOT f.auth_exec THEN 'FAIL'
+         WHEN f.revoke_anon AND f.anon_exec THEN 'WARN'
+         ELSE 'PASS' END,
+    'authenticated: EXECUTE' || CASE WHEN f.revoke_anon THEN '; anon: none (058 revokes it)' ELSE '' END,
+    CASE WHEN f.oid IS NULL THEN 'function missing'
+         WHEN (SELECT authenticated_oid FROM roles) IS NULL OR (SELECT anon_oid FROM roles) IS NULL THEN 'roles missing'
+         ELSE 'authenticated: ' || CASE WHEN f.auth_exec THEN 'EXECUTE' ELSE 'none' END
+           || '; anon: ' || CASE WHEN f.anon_exec THEN 'EXECUTE' ELSE 'none' END END,
+    CASE WHEN f.oid IS NOT NULL AND f.auth_exec IS FALSE THEN 'Signed-in users cannot call this RPC. Compare the grants with the migration.'
+         WHEN f.revoke_anon AND f.anon_exec THEN 'anon can call it. The function checks auth.uid(), but 058 revokes this; review.'
+         ELSE '' END
+  FROM functions f
+  WHERE f.called_by_app
+
+  UNION ALL
+  SELECT 'PRIV-' || lpad(t.ord::text, 2, '0'), 'privileges', 'Table privileges of authenticated on public.' || e.tbl, 'required',
+    CASE WHEN t.oid IS NULL THEN 'FAIL'
+         WHEN r.authenticated_oid IS NULL THEN 'UNKNOWN'
+         WHEN EXISTS (SELECT 1 FROM unnest(e.privs) p WHERE NOT has_table_privilege(r.authenticated_oid, t.oid, p)) THEN 'FAIL'
+         ELSE 'PASS' END,
+    array_to_string(e.privs, ', '),
+    CASE WHEN t.oid IS NULL THEN 'table missing'
+         WHEN r.authenticated_oid IS NULL THEN 'roles missing'
+         ELSE coalesce('missing: ' || (SELECT string_agg(p, ', ') FROM unnest(e.privs) p
+                                       WHERE NOT has_table_privilege(r.authenticated_oid, t.oid, p)), 'all granted') END,
+    'Grants allow the statement; RLS policies still decide which rows. This does not prove runtime authorization.'
+  FROM expected_table_privileges e
+  JOIN tables t ON t.tbl = e.tbl
+  CROSS JOIN roles r
+
+  -- Realtime ------------------------------------------------------------------------------
+  UNION ALL
+  SELECT 'RT-00', 'realtime', 'Publication supabase_realtime', 'required',
+    CASE WHEN NOT EXISTS (SELECT 1 FROM publication) THEN 'FAIL'
+         WHEN EXISTS (SELECT 1 FROM publication WHERE pubinsert AND pubupdate AND pubdelete) THEN 'PASS'
+         ELSE 'FAIL' END,
+    'exists and publishes INSERT, UPDATE and DELETE',
+    coalesce((SELECT 'exists; insert ' || pubinsert || ', update ' || pubupdate || ', delete ' || pubdelete
+                FROM publication), 'missing'),
+    'Realtime postgres_changes events depend on it. Configuration only; delivery is not tested here.'
+
+  UNION ALL
+  SELECT 'RT-' || lpad(t.ord::text, 2, '0'), 'realtime', 'public.' || e.tbl || ' in supabase_realtime', 'required',
+    CASE WHEN t.oid IS NULL THEN 'FAIL'
+         WHEN NOT pub.member THEN 'FAIL'
+         WHEN t.relreplident <> 'f' THEN 'WARN'
+         ELSE 'PASS' END,
+    'member of the publication, REPLICA IDENTITY FULL',
+    CASE WHEN t.oid IS NULL THEN 'table missing'
+         ELSE CASE WHEN pub.member THEN 'member' ELSE 'not a member' END
+           || '; replica identity '
+           || CASE t.relreplident WHEN 'f' THEN 'FULL' WHEN 'd' THEN 'DEFAULT' WHEN 'n' THEN 'NOTHING' WHEN 'i' THEN 'INDEX' END END,
+    CASE WHEN t.oid IS NOT NULL AND NOT pub.member
+         THEN 'use-retro-realtime.ts subscribes to this table; changes are likely not delivered as events, and only polling would pick them up.'
+         WHEN t.relreplident <> 'f'
+         THEN 'Without FULL, UPDATE and DELETE events carry only the key columns, so filtered subscriptions may miss them.'
+         ELSE '' END
+  FROM expected_realtime e
+  JOIN tables t ON t.tbl = e.tbl
+  CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM publication p WHERE p.puballtables)
+        OR EXISTS (SELECT 1 FROM pg_publication_rel pr JOIN publication p ON p.oid = pr.prpubid
+                    WHERE pr.prrelid = t.oid) AS member
+  ) pub
+
+  -- Storage -----------------------------------------------------------------------------
+  UNION ALL
+  SELECT 'STO-01', 'storage', 'storage.objects policies for the avatars bucket (heuristic)', 'required',
+    CASE WHEN o.oid IS NULL THEN 'UNKNOWN'
+         WHEN s.policies >= 4 THEN 'PASS'
+         ELSE 'WARN' END,
+    '4 policies on storage.objects whose expressions mention ''avatars'' (043); compared as text',
+    CASE WHEN o.oid IS NULL THEN 'storage.objects not found'
+         ELSE s.policies || ' policies mentioning avatars' END,
+    'Avatar upload in settings needs them (migration 043).'
+  FROM (SELECT 1) one
+  LEFT JOIN rel o ON o.nspname = 'storage' AND o.relname = 'objects'
+  CROSS JOIN LATERAL (
+    SELECT count(*) AS policies FROM pg_policy p
+    WHERE p.polrelid = o.oid
+      AND (coalesce(pg_get_expr(p.polqual, p.polrelid), '') || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''))
+          ILIKE '%avatars%'
+  ) s
+
+  UNION ALL
+  SELECT 'STO-02', 'storage', 'Public avatars bucket', 'required',
+    CASE WHEN d.avatars_public_bucket IS NULL THEN 'UNKNOWN'
+         WHEN d.avatars_public_bucket = '0' THEN 'FAIL'
+         ELSE 'PASS' END,
+    'a row in storage.buckets with id ''avatars'' and public = true (043)',
+    CASE WHEN d.avatars_public_bucket IS NULL THEN 'not evaluated: ' || d.buckets_blocked
+         WHEN d.avatars_public_bucket = '0' THEN 'no public avatars bucket'
+         ELSE 'present' END,
+    CASE WHEN d.avatars_public_bucket IS NULL
+         THEN 'Run the script as a role that can read storage.buckets (the SQL editor default), or check the bucket in the dashboard.'
+         WHEN d.avatars_public_bucket = '0' THEN 'Avatar upload needs it. Check the bucket in the dashboard.'
+         ELSE '' END
+  FROM dynamic d
+
+  -- Migration history (informational) ---------------------------------------------------
+  UNION ALL
+  SELECT 'HIST-01', 'migration_history', 'Supabase CLI migration history', 'informational',
+    CASE WHEN d.history IS NULL THEN 'UNKNOWN'
+         WHEN (xpath('/row/v056/text()', d.history))[1]::text <> '0'
+          AND (xpath('/row/v057/text()', d.history))[1]::text <> '0'
+          AND (xpath('/row/v058/text()', d.history))[1]::text <> '0' THEN 'PASS'
+         ELSE 'WARN' END,
+    'versions 056, 057 and 058 recorded; the schema checks above decide',
+    CASE WHEN d.history IS NULL THEN 'not evaluated: ' || d.history_blocked
+         ELSE (xpath('/row/total/text()', d.history))[1]::text || ' recorded version(s); 056 recorded: '
+           || (xpath('/row/v056/text()', d.history))[1]::text || ', 057: '
+           || (xpath('/row/v057/text()', d.history))[1]::text || ', 058: '
+           || (xpath('/row/v058/text()', d.history))[1]::text END,
+    'Migrations run in the SQL editor are not recorded here, and a recorded version does not prove its objects still exist.'
+  FROM dynamic d
+
+  -- Limits of this check ---------------------------------------------------------------
+  UNION ALL
+  SELECT 'LIM-01', 'limits', 'Runtime authorization', 'informational', 'UNKNOWN',
+    'policies behave as intended for each role',
+    'not testable from catalog metadata',
+    'Catalog checks compare structure only. Verify access rules with real requests in a non-production project.'
+
+  UNION ALL
+  SELECT 'LIM-02', 'limits', 'PostgREST schema cache', 'informational', 'UNKNOWN',
+    'the API sees the current schema',
+    'not visible from SQL',
+    'After schema changes the API may need a schema reload. This script does not send one.'
+)
+
+SELECT check_id, category, check_name, requirement, status, expected, actual, recommendation
+FROM (
+  -- Only required checks decide the overall status: FAIL, then UNKNOWN, then WARN.
+  SELECT 0 AS sort, 'SUM-00' AS check_id, 'summary' AS category,
+         'Overall result of the required checks' AS check_name, 'summary' AS requirement,
+         CASE WHEN count(*) FILTER (WHERE requirement = 'required' AND status = 'FAIL') > 0 THEN 'FAIL'
+              WHEN count(*) FILTER (WHERE requirement = 'required' AND status = 'UNKNOWN') > 0 THEN 'UNKNOWN'
+              WHEN count(*) FILTER (WHERE requirement = 'required' AND status = 'WARN') > 0 THEN 'WARN'
+              ELSE 'PASS' END AS status,
+         'every required check PASS (this covers the schema requirements checked here, not full production readiness)' AS expected,
+         'required: '
+           || count(*) FILTER (WHERE requirement = 'required' AND status = 'PASS') || ' PASS, '
+           || count(*) FILTER (WHERE requirement = 'required' AND status = 'FAIL') || ' FAIL, '
+           || count(*) FILTER (WHERE requirement = 'required' AND status = 'WARN') || ' WARN, '
+           || count(*) FILTER (WHERE requirement = 'required' AND status = 'UNKNOWN') || ' UNKNOWN; informational: '
+           || count(*) FILTER (WHERE requirement = 'informational' AND status = 'PASS') || ' PASS, '
+           || count(*) FILTER (WHERE requirement = 'informational' AND status = 'WARN') || ' WARN, '
+           || count(*) FILTER (WHERE requirement = 'informational' AND status = 'UNKNOWN') || ' UNKNOWN' AS actual,
+         'Resolve every required FAIL and UNKNOWN before deploying code that depends on them. Review each WARN.' AS recommendation
+  FROM checks
+  UNION ALL
+  SELECT 1 + array_position(ARRAY[
+           'environment', 'tables', 'columns', 'keys', 'foreign_keys', 'review_phase', 'constraints',
+           'carryover', 'moderator', 'presence', 'rls', 'policies', 'functions', 'triggers',
+           'privileges', 'realtime', 'storage', 'migration_history', 'limits'], category),
+         check_id, category, check_name, requirement, status, expected, actual, recommendation
+  FROM checks
+) results
+ORDER BY sort, check_id;
