@@ -45,6 +45,8 @@ export default withSentryConfig(nextConfig, {
   org: process.env.SENTRY_ORG,
   project: process.env.SENTRY_PROJECT,
   silent: !process.env.CI,
+  // Never send build plugin telemetry to Sentry.
+  telemetry: false,
   widenClientFileUpload: true,
   tunnelRoute: "/monitoring",
   sourcemaps: { disable: true },
