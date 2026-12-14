@@ -1,0 +1,293 @@
+// Discussion phase ordering and moderator navigation, observed through the
+// rendered component with the real retro store. Supabase, server actions and
+// the phase controls are mocked; all data is synthetic.
+import { StrictMode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import DiscussPhase from '@/components/retro/phases/discuss-phase'
+import { useRetroStore } from '@/lib/store/retro-store'
+import type { Database } from '@/types/supabase'
+
+type Tables = Database['public']['Tables']
+type Card = Tables['retro_cards']['Row']
+type Vote = Tables['retro_votes']['Row']
+type Group = Tables['retro_groups']['Row']
+type Retro = Tables['retros']['Row']
+
+const mocks = vi.hoisted(() => ({
+  getUser: vi.fn(),
+  setDiscussionCard: vi.fn(),
+  revealCardAuthor: vi.fn(),
+}))
+
+vi.mock('@/lib/supabase/client', () => ({
+  createClient: () => ({ auth: { getUser: mocks.getUser }, from: vi.fn() }),
+}))
+vi.mock('@/app/actions/retro', () => ({
+  setDiscussionCard: mocks.setDiscussionCard,
+  revealCardAuthor: mocks.revealCardAuthor,
+}))
+vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
+vi.mock('@/lib/ai', () => ({ draftActionItem: vi.fn() }))
+
+const MODERATOR = '00000000-0000-4000-8000-0000000000aa'
+const PARTICIPANT = '00000000-0000-4000-8000-0000000000bb'
+
+const card = (id: string, groupId: string | null = null): Card => ({
+  id,
+  retro_id: 'retro-1',
+  author_id: null,
+  participant_id: null,
+  content: `Card ${id}`,
+  column_name: 'Went well',
+  group_id: groupId,
+  author_revealed: false,
+  created_at: '2026-01-01T00:00:00Z',
+})
+
+let voteSeq = 0
+const votesFor = (cardId: string, count: number): Vote[] =>
+  Array.from({ length: count }, () => ({
+    id: `vote-${++voteSeq}`,
+    retro_id: 'retro-1',
+    card_id: cardId,
+    participant_id: `p-${voteSeq}`,
+    created_at: '2026-01-01T00:00:00Z',
+  }))
+
+const group = (id: string): Group => ({ id, retro_id: 'retro-1', name: `Group ${id}`, created_at: '2026-01-01T00:00:00Z' })
+
+const retro = (current: string | null = null): Retro =>
+  ({
+    id: 'retro-1',
+    team_id: 'team-1',
+    name: 'Synthetic retro',
+    template_type: 'start_stop',
+    config: {},
+    phase: 'discuss',
+    created_by: MODERATOR,
+    moderator_id: MODERATOR,
+    created_at: '2026-01-01T00:00:00Z',
+    current_discussion_card_id: current,
+    archived_at: null,
+    phase_started_at: null,
+  }) as Retro
+
+function setup({
+  cards,
+  votes,
+  groups = [],
+  current = null,
+  userId = MODERATOR,
+  strict = false,
+}: {
+  cards: Card[]
+  votes: Vote[]
+  groups?: Group[]
+  current?: string | null
+  userId?: string
+  strict?: boolean
+}) {
+  useRetroStore.getState().reset()
+  useRetroStore.setState({ retro: retro(current), cards, votes, groups })
+  mocks.getUser.mockResolvedValue({ data: { user: { id: userId } } })
+  return render(strict ? <StrictMode><DiscussPhase /></StrictMode> : <DiscussPhase />)
+}
+
+const ALL_IDS = ['a', 'b', 'c', 'd', 'x', 'y', 'z', 'g1', 'g2', 's']
+
+/** Ids of the cards currently shown as the discussion topic. */
+const topic = () => ALL_IDS.filter((id) => screen.queryByText(`Card ${id}`)).join('+')
+const position = () => screen.queryByText(/^Topic \d+ of \d+$/)?.textContent
+const current = () => useRetroStore.getState().retro?.current_discussion_card_id ?? null
+const nextButton = () => screen.queryByRole('button', { name: 'Next' })
+const previousButton = () => screen.queryByRole('button', { name: 'Previous' })
+
+/** Waits until the moderator has selected a first card and the controls are idle. */
+async function waitForModeratorStart() {
+  await waitFor(() => expect(mocks.setDiscussionCard).toHaveBeenCalled())
+  await waitFor(() => expect(previousButton()).not.toBeNull())
+  await waitFor(() => expect(nextButton()?.hasAttribute('disabled') ?? false).toBe(false))
+}
+
+/** Clicks Next until the last topic and returns every topic visited, in order. */
+async function walkForward() {
+  const visited = [topic()]
+  while (nextButton()) {
+    const before = topic()
+    fireEvent.click(nextButton()!)
+    await waitFor(() => expect(topic()).not.toBe(before))
+    await waitFor(() => expect(nextButton()?.hasAttribute('disabled') ?? false).toBe(false))
+    visited.push(topic())
+  }
+  return visited
+}
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)))
+
+beforeEach(() => {
+  voteSeq = 0
+  mocks.setDiscussionCard.mockReset().mockResolvedValue({ success: true })
+  mocks.getUser.mockReset()
+})
+
+afterEach(() => {
+  cleanup()
+  useRetroStore.getState().reset()
+})
+
+describe('discussion order', () => {
+  it('starts with the most voted card and follows descending vote counts', async () => {
+    setup({
+      cards: [card('a'), card('b'), card('c')],
+      votes: [...votesFor('a', 1), ...votesFor('b', 3), ...votesFor('c', 2)],
+    })
+    await waitForModeratorStart()
+
+    expect(await walkForward()).toEqual(['b', 'c', 'a'])
+  })
+
+  it('orders equal vote counts the same way regardless of input order', async () => {
+    const orders: string[][] = []
+    for (const ids of [['x', 'y', 'z'], ['z', 'x', 'y']]) {
+      setup({ cards: ids.map((id) => card(id)), votes: ids.flatMap((id) => votesFor(id, 1)) })
+      await waitForModeratorStart()
+      orders.push(await walkForward())
+      cleanup()
+    }
+
+    expect(orders[0]).toHaveLength(3)
+    expect(orders[1]).toEqual(orders[0])
+  })
+
+  it('ranks a group by the combined votes of its cards', async () => {
+    // Each grouped card has fewer votes than the single card, but together more.
+    setup({
+      cards: [card('g1', 'grp'), card('g2', 'grp'), card('s')],
+      votes: [...votesFor('g1', 2), ...votesFor('g2', 2), ...votesFor('s', 3)],
+      groups: [group('grp')],
+    })
+    await waitForModeratorStart()
+
+    expect(screen.getByText('Group Total: 4 votes')).toBeTruthy()
+    expect(await walkForward()).toEqual(['g1+g2', 's'])
+  })
+
+  it('keeps the established order when votes change during the discussion', async () => {
+    const cards = [card('a'), card('b'), card('c')]
+    setup({ cards, votes: [...votesFor('a', 3), ...votesFor('b', 2), ...votesFor('c', 1)] })
+    await waitForModeratorStart()
+    expect(topic()).toBe('a')
+
+    act(() => {
+      useRetroStore.setState({ votes: [...useRetroStore.getState().votes, ...votesFor('c', 5)] })
+    })
+    await settle()
+
+    expect(topic()).toBe('a')
+    expect(position()).toBe('Topic 1 of 3')
+    expect(await walkForward()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('initializes once cards arrive after an empty start, then keeps that order', async () => {
+    setup({ cards: [], votes: [] })
+    expect(await screen.findByText('No cards to discuss.')).toBeTruthy()
+    await settle()
+    expect(mocks.setDiscussionCard).not.toHaveBeenCalled()
+
+    act(() => {
+      useRetroStore.setState({ cards: [card('a'), card('b')], votes: [...votesFor('a', 1), ...votesFor('b', 2)] })
+    })
+    await waitForModeratorStart()
+    expect(mocks.setDiscussionCard).toHaveBeenCalledWith('retro-1', 'b')
+
+    act(() => {
+      useRetroStore.setState({ votes: [...useRetroStore.getState().votes, ...votesFor('a', 4)] })
+    })
+    await settle()
+    expect(await walkForward()).toEqual(['b', 'a'])
+  })
+})
+
+describe('moderator initialization', () => {
+  it('selects the first card exactly once when no card is current', async () => {
+    setup({ cards: [card('a'), card('b')], votes: [...votesFor('a', 2), ...votesFor('b', 1)] })
+    await waitForModeratorStart()
+    expect(mocks.setDiscussionCard).toHaveBeenCalledTimes(1)
+    expect(mocks.setDiscussionCard).toHaveBeenCalledWith('retro-1', 'a')
+    expect(current()).toBe('a')
+
+    // Later renders, including a cleared current card, do not initialize again.
+    act(() => {
+      useRetroStore.setState({ votes: [...useRetroStore.getState().votes, ...votesFor('b', 3)] })
+    })
+    act(() => {
+      useRetroStore.setState({ retro: retro(null) })
+    })
+    await settle()
+    expect(mocks.setDiscussionCard).toHaveBeenCalledTimes(1)
+  })
+
+  it('never selects or changes the card for a non-moderator', async () => {
+    setup({
+      cards: [card('a'), card('b')],
+      votes: [...votesFor('a', 2), ...votesFor('b', 1)],
+      userId: PARTICIPANT,
+    })
+    expect(await screen.findByText('Waiting for moderator to navigate...')).toBeTruthy()
+
+    act(() => {
+      useRetroStore.setState({ votes: [...useRetroStore.getState().votes, ...votesFor('b', 3)] })
+    })
+    await settle()
+
+    expect(mocks.setDiscussionCard).not.toHaveBeenCalled()
+    expect(current()).toBeNull()
+    expect(nextButton()).toBeNull()
+    expect(previousButton()).toBeNull()
+  })
+
+  it('respects a card that is already current', async () => {
+    setup({
+      cards: [card('a'), card('b'), card('c')],
+      votes: [...votesFor('a', 3), ...votesFor('b', 2), ...votesFor('c', 1)],
+      current: 'b',
+    })
+    expect(await screen.findByText('Topic 2 of 3')).toBeTruthy()
+    await waitFor(() => expect(nextButton()).not.toBeNull())
+    await settle()
+
+    expect(topic()).toBe('b')
+    expect(mocks.setDiscussionCard).not.toHaveBeenCalled()
+  })
+})
+
+describe('navigation', () => {
+  it('moves forward and back through the frozen order', async () => {
+    setup({ cards: [card('a'), card('b'), card('c')], votes: [...votesFor('a', 3), ...votesFor('b', 2), ...votesFor('c', 1)] })
+    await waitForModeratorStart()
+
+    act(() => {
+      useRetroStore.setState({ votes: [...useRetroStore.getState().votes, ...votesFor('c', 9)] })
+    })
+    expect(await walkForward()).toEqual(['a', 'b', 'c'])
+
+    fireEvent.click(previousButton()!)
+    await waitFor(() => expect(topic()).toBe('b'))
+    expect(mocks.setDiscussionCard).toHaveBeenLastCalledWith('retro-1', 'b')
+  })
+})
+
+describe('React Strict Mode', () => {
+  it('renders without a render loop and initializes the first card once', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    setup({ cards: [card('a'), card('b')], votes: [...votesFor('a', 1), ...votesFor('b', 2)], strict: true })
+    await waitForModeratorStart()
+    await settle()
+
+    expect(topic()).toBe('b')
+    expect(mocks.setDiscussionCard).toHaveBeenCalledTimes(1)
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/Too many re-renders|Maximum update depth/)
+    errors.mockRestore()
+  })
+})
