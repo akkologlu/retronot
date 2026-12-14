@@ -55,18 +55,19 @@ export default function DiscussPhase() {
 
   // Freeze order on first render of discuss phase: prevents live vote changes from
   // re-sorting items mid-discussion and silently jumping to a different card.
-  const frozenOrderRef = useRef<string[] | null>(null)
-  if (frozenOrderRef.current === null && liveItems.length > 0) {
-    frozenOrderRef.current = liveItems.map(item => item.id)
+  // Kept in state (set once, during render) rather than a ref, which must not be
+  // read or written while rendering.
+  const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null)
+  if (frozenOrder === null && liveItems.length > 0) {
+    setFrozenOrder(liveItems.map(item => item.id))
   }
 
   const discussionItems = useMemo(() => {
-    if (!frozenOrderRef.current) return liveItems
-    return frozenOrderRef.current
+    if (!frozenOrder) return liveItems
+    return frozenOrder
       .map(id => liveItems.find(item => item.id === id))
       .filter((item): item is typeof liveItems[number] => item !== undefined)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveItems])
+  }, [liveItems, frozenOrder])
 
   const currentCardId = retro?.current_discussion_card_id
   const activeIndex = discussionItems.findIndex(item => item.id === currentCardId || item.cards.some(c => c.id === currentCardId))
@@ -84,13 +85,6 @@ export default function DiscussPhase() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const isModerator = userId && retro && (retro.moderator_id ?? retro.created_by) === userId
-
-  useEffect(() => {
-    if (isModerator && !currentCardId && discussionItems.length > 0 && retro && !initializedRef.current) {
-      initializedRef.current = true
-      updateCurrentCard(discussionItems[0].id)
-    }
-  }, [isModerator, currentCardId, discussionItems, retro]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const updateCurrentCard = async (cardId: string) => {
     if (!retro || isUpdating) return
@@ -110,6 +104,13 @@ export default function DiscussPhase() {
       setIsUpdating(false)
     }
   }
+
+  useEffect(() => {
+    if (isModerator && !currentCardId && discussionItems.length > 0 && retro && !initializedRef.current) {
+      initializedRef.current = true
+      updateCurrentCard(discussionItems[0].id)
+    }
+  }, [isModerator, currentCardId, discussionItems, retro]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleNext = () => {
     if (safeActiveIndex < discussionItems.length - 1) {

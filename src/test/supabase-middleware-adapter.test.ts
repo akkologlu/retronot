@@ -85,7 +85,9 @@ describe('updateSession cookie adapter', () => {
     const response = await updateSession(new NextRequest('http://localhost:3000/'))
 
     // What Next.js does with x-middleware-set-cookie before redirect() in a page.
-    const copied = new ResponseCookies(new Headers(response.headers.getSetCookie().map((c) => ['set-cookie', c])))
+    const copied = new ResponseCookies(
+      new Headers(response.headers.getSetCookie().map((c): [string, string] => ['set-cookie', c]))
+    )
     const mutable = MutableRequestCookiesAdapter.wrap(new RequestCookies(new Headers()), () => {})
     copied.getAll().forEach((cookie) => mutable.set(cookie))
     const redirect = new Headers()
