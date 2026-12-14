@@ -33,7 +33,8 @@ export const cookiesFor = (value: unknown, key = KEY) =>
   createChunks(key, 'base64-' + stringToBase64URL(JSON.stringify(value)))
 
 export function stubAuthServer(refreshed?: ReturnType<typeof session>) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  // Typed as fetch so tests can read the request options auth-js sends.
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
     const url = String(input)
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })

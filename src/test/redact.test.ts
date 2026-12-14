@@ -39,6 +39,10 @@ describe('redactString', () => {
     ['a bearer header', `Authorization: Bearer ${S.bearer}`],
     ['a bearer token in prose', `used Bearer ${S.bearer} twice`],
     ['session cookies', `sb-abcd-auth-token.0=${S.cookie}; sb-abcd-auth-token.1=${S.cookie}`],
+    // auth-js 2.111+ names: <key>-flow-<id>-code-verifier (id up to 64 characters) and <key>-flows-code-verifier.
+    ['PKCE verifier cookies', `sb-abcd-auth-token-code-verifier=${S.cookie}; sb-abcd-auth-token-flows-code-verifier=${S.cookie}`],
+    ['a per-flow PKCE verifier cookie', `sb-abcd-auth-token-flow-${'f'.repeat(32)}-code-verifier=${S.cookie}`],
+    ['a per-flow PKCE verifier cookie with the longest flow id', `sb-abcd-auth-token-flow-${'f'.repeat(64)}-code-verifier=${S.cookie}`],
     ['an encoded session', `stored ${S.blob}`],
     ['an email address', `user ${S.email} not found`],
   ])('redacts %s', (_label, input) => {
@@ -170,7 +174,11 @@ describe('sanitizeSentryEvent', () => {
       url: `https://x.test/auth/callback?code=${S.code}`,
       query_string: `code=${S.code}`,
       headers: { Authorization: `Bearer ${S.bearer}`, Cookie: `sb-a-auth-token=${S.cookie}`, 'user-agent': 'test-agent' },
-      cookies: { 'sb-a-auth-token': S.cookie },
+      cookies: {
+        'sb-a-auth-token': S.cookie,
+        [`sb-a-auth-token-flow-${'f'.repeat(32)}-code-verifier`]: S.cookie,
+        'sb-a-auth-token-flows-code-verifier': S.cookie,
+      },
     },
     extra: {
       nested: { deeper: [{ access_token: S.access, refreshToken: S.refresh, newPassword: S.password }] },

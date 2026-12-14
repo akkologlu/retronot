@@ -179,7 +179,7 @@ export async function advancePhase(retroId: string, fromPhase: Phase) {
   let nextPhase = NEXT_PHASE[retro.phase];
   if (!nextPhase) return { error: "No next phase" };
 
-  const updatePayload: Record<string, unknown> = {};
+  const updatePayload: Database["public"]["Tables"]["retros"]["Update"] = {};
 
   if (retro.phase === "lobby") {
     const { review, error: reviewError } = await loadPreviousActionReview(
@@ -189,10 +189,11 @@ export async function advancePhase(retroId: string, fromPhase: Phase) {
     if (reviewError) return { error: reviewError };
     if (review) {
       nextPhase = "review";
-      updatePayload.config = {
-        ...((retro.config as Record<string, unknown> | null) ?? {}),
-        previousActionReview: review,
-      };
+      const config =
+        retro.config && typeof retro.config === "object" && !Array.isArray(retro.config)
+          ? retro.config
+          : {};
+      updatePayload.config = { ...config, previousActionReview: review };
     }
   }
 

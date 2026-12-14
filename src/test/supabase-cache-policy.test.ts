@@ -22,6 +22,14 @@ const requestTo = (path: string, cookies: { name: string; value: string }[] = []
   })
 
 const NO_STORE = 'private, no-store'
+/** What @supabase/ssr passes to setAll together with its cookie writes. */
+const SDK_CACHE_CONTROL = 'private, no-cache, no-store, must-revalidate, max-age=0'
+
+const expectSdkCacheHeaders = (response: Response) => {
+  expect(response.headers.get('cache-control')).toBe(SDK_CACHE_CONTROL)
+  expect(response.headers.get('expires')).toBe('0')
+  expect(response.headers.get('pragma')).toBe('no-cache')
+}
 
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', SUPABASE_URL)
@@ -42,7 +50,7 @@ describe('middleware cache policy', () => {
     const response = await updateSession(requestTo('/dashboard', cookiesFor(session({ expired: true }))))
 
     expect(response.headers.getSetCookie().length).toBeGreaterThan(1)
-    expect(response.headers.get('cache-control')).toBe(NO_STORE)
+    expectSdkCacheHeaders(response)
   })
 
   it('protects a session cookie removal', async () => {
@@ -50,15 +58,18 @@ describe('middleware cache policy', () => {
     const response = await updateSession(requestTo('/dashboard', cookiesFor(session({ expired: true }))))
 
     expect(response.cookies.get(KEY)?.value).toBe('')
-    expect(response.headers.get('cache-control')).toBe(NO_STORE)
+    expectSdkCacheHeaders(response)
   })
 
   it('protects the cleanup of a malformed session, also on a public page', async () => {
     stubAuthServer()
     const response = await updateSession(requestTo('/terms', [{ name: KEY, value: 'base64-bm90anNvbg' }]))
 
+    // The SDK never sees these cookies, so the middleware's own policy applies.
     expect(response.headers.getSetCookie()).toHaveLength(1)
     expect(response.headers.get('cache-control')).toBe(NO_STORE)
+    expect(response.headers.has('expires')).toBe(false)
+    expect(response.headers.has('pragma')).toBe(false)
   })
 
   it.each([
@@ -70,6 +81,8 @@ describe('middleware cache policy', () => {
 
     expect(response.headers.getSetCookie()).toEqual([])
     expect(response.headers.has('cache-control')).toBe(false)
+    expect(response.headers.has('expires')).toBe(false)
+    expect(response.headers.has('pragma')).toBe(false)
   })
 })
 

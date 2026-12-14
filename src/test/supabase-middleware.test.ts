@@ -93,8 +93,11 @@ describe('updateSession: cookie writes during a refresh', () => {
     return {
       request,
       response,
+      oldCookies,
       oldNames: oldCookies.map((c) => c.name),
       newNames: written(response),
+      // Every chunk of the refreshed session, also those the SDK need not rewrite.
+      nextCookies: cookiesFor(next),
     }
   }
 
@@ -115,10 +118,22 @@ describe('updateSession: cookie writes during a refresh', () => {
   })
 
   it('removes only the obsolete chunk when the session shrinks by one', async () => {
-    const { response, oldNames, newNames } = await refresh(9000, 6000)
+    const { response, oldNames, nextCookies } = await refresh(9000, 6000)
+    const nextNames = nextCookies.map((c) => c.name)
 
-    expect(oldNames.length).toBeGreaterThan(newNames.length)
-    expect(expired(response)).toEqual(oldNames.filter((n) => !newNames.includes(n)).sort())
+    expect(oldNames.length).toBe(nextNames.length + 1)
+    expect(expired(response)).toEqual(oldNames.filter((n) => !nextNames.includes(n)).sort())
+  })
+
+  it('rewrites only the chunks whose value changed', async () => {
+    const { response, oldCookies, nextCookies } = await refresh(9000, 6000)
+    const before = new Map(oldCookies.map((c) => [c.name, c.value]))
+    const changed = nextCookies.filter((c) => before.get(c.name) !== c.value)
+
+    // Unchanged chunks stay in the browser; the request already carries them.
+    expect(changed.length).toBeLessThan(nextCookies.length)
+    expect(written(response)).toEqual(changed.map((c) => c.name).sort())
+    for (const { name, value } of changed) expect(response.cookies.get(name)?.value).toBe(value)
   })
 
   it('handles sessions larger than five chunks', async () => {

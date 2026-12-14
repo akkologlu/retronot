@@ -8,6 +8,8 @@ export async function updateSession(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
   // Cookie writes are collected and applied to a single response at the end.
   const pending: { name: string; value: string; options: CookieOptions }[] = []
+  // The cache headers @supabase/ssr sends along with its first cookie write.
+  const sdkHeaders: Record<string, string> = {}
 
   const malformed = await findMalformedSessionCookies(request.cookies.getAll(), supabaseUrl)
   if (malformed.length > 0) {
@@ -27,9 +29,10 @@ export async function updateSession(request: NextRequest) {
         getAll() {
           return request.cookies.getAll()
         },
-        setAll(cookiesToSet) {
+        setAll(cookiesToSet, headers) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
           pending.push(...cookiesToSet)
+          Object.assign(sdkHeaders, headers)
         },
       },
     }
@@ -60,8 +63,11 @@ export async function updateSession(request: NextRequest) {
       )
     )
     // A shared cache must never replay one visitor's Set-Cookie to another.
+    // This covers the malformed-cookie cleanup, which the SDK does not see.
     response.headers.set('Cache-Control', NO_STORE)
   }
+  // The SDK's own set is stricter and also applies to its writes.
+  Object.entries(sdkHeaders).forEach(([name, value]) => response.headers.set(name, value))
 
   return response
 }
