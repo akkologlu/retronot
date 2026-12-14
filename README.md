@@ -41,12 +41,21 @@ Email/password + Google OAuth via Supabase Auth. Middleware refreshes sessions o
 
 ## Setup
 
+### Prerequisites
+
+- **Node.js 24.x**, the same major version as production on Vercel. The version is declared in `package.json` (`engines.node`) and `.nvmrc`.
+- npm (bundled with Node.js 24).
+
+npm only warns about a different Node.js major version, so check `node -v` before installing.
+
 ### 1. Clone and install
 
 ```bash
 git clone <repo>
 cd retro
-npm install
+nvm use           # or: fnm use (reads .nvmrc)
+node -v           # expect v24.x
+npm ci            # installs exactly what package-lock.json specifies
 ```
 
 ### 2. Environment variables
