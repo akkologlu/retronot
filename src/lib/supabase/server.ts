@@ -24,6 +24,10 @@ export async function createClient(): Promise<SupabaseClient<Database, 'public'>
             value: malformed.includes(name) ? '' : value,
           }))
         },
+        // The cache headers @supabase/ssr passes as a second argument cannot be
+        // set through cookies(). The callback route, the only GET handler that
+        // writes a session, sends no-store itself; the other writers are Server
+        // Actions and POST handlers, whose responses shared caches do not store.
         setAll(cookiesToSet) {
           try {
             cookiesToSet.forEach(({ name, value, options }) =>

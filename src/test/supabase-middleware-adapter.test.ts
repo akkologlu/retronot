@@ -28,8 +28,8 @@ describe('updateSession cookie adapter', () => {
     getUser.mockImplementation(async (cookies) => {
       await cookies.setAll!([
         { name: 'first', value: '1', options: { path: '/', httpOnly: true, secure: true, sameSite: 'strict', maxAge: 60 } },
-      ])
-      await cookies.setAll!([{ name: 'second', value: '2', options: { path: '/app' } }])
+      ], {})
+      await cookies.setAll!([{ name: 'second', value: '2', options: { path: '/app' } }], {})
     })
 
     const response = await updateSession(new NextRequest('http://localhost:3000/'))
@@ -49,11 +49,11 @@ describe('updateSession cookie adapter', () => {
       await cookies.setAll!([
         { name: 'chunk.0', value: 'a', options: { path: '/' } },
         { name: 'chunk.1', value: 'b', options: { path: '/' } },
-      ])
+      ], {})
       await cookies.setAll!([
         { name: 'chunk.1', value: '', options: { path: '/', maxAge: 0 } },
         { name: 'chunk.0', value: 'c', options: { path: '/' } },
-      ])
+      ], {})
     })
 
     const response = await updateSession(
@@ -75,12 +75,32 @@ describe('updateSession cookie adapter', () => {
     createResponse.mockRestore()
   })
 
+  it('forwards the cache headers that come with the first write and keeps them for later writes', async () => {
+    const sdkHeaders = {
+      'Cache-Control': 'private, no-cache, no-store, must-revalidate, max-age=0',
+      Expires: '0',
+      Pragma: 'no-cache',
+    }
+    getUser.mockImplementation(async (cookies) => {
+      await cookies.setAll!([{ name: 'chunk.0', value: 'a', options: { path: '/' } }], sdkHeaders)
+      // Later writes from the same client arrive without headers.
+      await cookies.setAll!([{ name: 'chunk.1', value: 'b', options: { path: '/' } }], {})
+    })
+
+    const response = await updateSession(new NextRequest('http://localhost:3000/'))
+
+    expect(response.headers.getSetCookie()).toHaveLength(2)
+    expect(response.headers.get('cache-control')).toBe(sdkHeaders['Cache-Control'])
+    expect(response.headers.get('expires')).toBe('0')
+    expect(response.headers.get('pragma')).toBe('no-cache')
+  })
+
   it('keeps removals effective when Next.js copies them onto a Server Component redirect', async () => {
     getUser.mockImplementation(async (cookies) => {
       await cookies.setAll!([
         { name: 'chunk', value: '', options: { path: '/', sameSite: 'lax', maxAge: 0 } },
         { name: 'chunk.0', value: 'a', options: { path: '/', sameSite: 'lax', maxAge: 60 } },
-      ])
+      ], {})
     })
     const response = await updateSession(new NextRequest('http://localhost:3000/'))
 

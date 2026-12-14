@@ -40,7 +40,8 @@ const STRING_RULES: [RegExp, string][] = [
   [/(Cannot use 'in' operator to search for '[^'\n]{0,200}' in )[^\n]*/g, `$1${REDACTED}`],
   [/(Unexpected token [^\n]{0,40}?, )(?:\.{3})?"[^\n]*/g, `$1"${REDACTED}"`],
   [/base64-[A-Za-z0-9_+/=-]+/g, REDACTED],
-  [/(sb-[A-Za-z0-9-]{1,64}-auth-token[A-Za-z0-9.-]{0,32})=[^;\s"',]*/g, `$1=${REDACTED}`],
+  // The suffix covers chunks and PKCE verifiers, including -flow-<id up to 64>-code-verifier.
+  [/(sb-[A-Za-z0-9-]{1,64}-auth-token[A-Za-z0-9._-]{0,96})=[^;\s"',]*/g, `$1=${REDACTED}`],
   [/\b(authorization|set-cookie|cookie)(\s*:\s*)[^\n]+/gi, `$1$2${REDACTED}`],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${REDACTED}`],
   [/eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}/g, REDACTED],
