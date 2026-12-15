@@ -30,6 +30,16 @@ function getOnlineUserIds(channel: RealtimeChannel | null) {
   return online;
 }
 
+// The safety poll runs every POLL_MS. A poll that has received no answer for
+// POLL_STALL_MS is abandoned so a hung request cannot stop syncing for good;
+// a slow poll that keeps receiving pages (a large board) is left to finish.
+const POLL_MS = 5_000;
+export const POLL_STALL_MS = 15_000;
+// Cards are read in id order, a page at a time. The server may return fewer
+// rows than asked for (its own row cap), so paging never assumes a page size.
+const CARD_PAGE_SIZE = 1_000;
+const MAX_CARD_PAGES = 100;
+
 // Time a departed moderator gets to reconnect before someone claims the role.
 const MODERATOR_GRACE_MS = 10_000;
 // The server refuses a claim until the moderator's heartbeat expires.
@@ -57,9 +67,12 @@ export function useRetroRealtime(retroId: string, userId?: string) {
   const supabase = createClient();
 
   const {
-    addCard,
+    applyServerCard,
+    applyServerCardDelete,
+    applyBroadcastCard,
+    applyBroadcastCardReplace,
+    applyBroadcastCardDelete,
     updateCard,
-    removeCard,
     addParticipant,
     updateParticipant,
     removeParticipant,
@@ -83,8 +96,15 @@ export function useRetroRealtime(retroId: string, userId?: string) {
   const offlineTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
+  // Asks the safety poll for one sync now (set by the poll effect).
+  const requestSync = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    // Answers that arrive after this effect is cleaned up (unmount or another
+    // retro) must not touch the store, which by then belongs to someone else.
+    let active = true;
+    let joinedBefore = false;
+    useRetroStore.getState().beginCardSync(retroId);
     const channel = supabase.channel(`retro:${retroId}`);
     setRealtimeChannel(channel);
 
@@ -137,10 +157,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
-          if (payload.eventType === "INSERT") addCard(payload.new as CardRow);
+          if (payload.eventType === "INSERT")
+            applyServerCard(payload.new as CardRow);
           if (payload.eventType === "UPDATE") {
             const newCard = payload.new as CardRow;
-            updateCard(newCard);
+            applyServerCard(newCard);
 
             if (newCard.group_id) {
               const currentGroups = useRetroStore.getState().groups;
@@ -154,13 +175,13 @@ export function useRetroRealtime(retroId: string, userId?: string) {
                   .eq("id", newCard.group_id)
                   .single()
                   .then(({ data, error }) => {
-                    if (data && !error) addGroup(data as GroupRow);
+                    if (active && data && !error) addGroup(data as GroupRow);
                   });
               }
             }
           }
           if (payload.eventType === "DELETE")
-            removeCard((payload.old as Partial<CardRow>).id!);
+            applyServerCardDelete((payload.old as Partial<CardRow>).id!);
         },
       )
       .on(
@@ -179,7 +200,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
               .eq("id", (payload.new as ParticipantRow).id)
               .single()
               .then(({ data }) => {
-                if (data)
+                if (active && data)
                   addParticipant({
                     ...(data as ParticipantRow & { users: unknown }),
                     online: resolveOnline(channel, data.user_id, data.online),
@@ -270,13 +291,15 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           cardId?: string;
           oldId?: string;
         };
-        if (action === "insert" && card) addCard(card);
-        if (action === "update" && card) updateCard(card);
-        if (action === "delete" && cardId) removeCard(cardId);
-        if (action === "replace" && oldId && card) {
-          removeCard(oldId);
-          addCard(card);
-        }
+        // Broadcasts carry no content and prove nothing about the database:
+        // they add placeholders and hide deletions until a snapshot decides.
+        // "update" adds nothing a known card lacks; "replace" comes from
+        // clients that still swap a temporary id for the saved one.
+        if (action === "insert" && card) applyBroadcastCard(card);
+        if (action === "update" && card) applyBroadcastCard(card);
+        if (action === "delete" && cardId) applyBroadcastCardDelete(cardId);
+        if (action === "replace" && oldId && card)
+          applyBroadcastCardReplace(oldId, card);
       })
       .on("broadcast", { event: "discussion_card" }, ({ payload }) => {
         const { card_id } = payload as { card_id: string };
@@ -354,13 +377,16 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         }
       })
       .subscribe(async (status) => {
+        if (status !== "SUBSCRIBED") return;
+        // Events sent while the channel was down are lost: sync once on rejoin.
+        if (joinedBefore) requestSync.current?.();
+        joinedBefore = true;
         // Re-track presence on every (re)connect so the user stays visible
-        if (status === "SUBSCRIBED" && userId) {
-          await channel.track({ user_id: userId, draft: null });
-        }
+        if (userId) await channel.track({ user_id: userId, draft: null });
       });
 
     return () => {
+      active = false;
       if (claimTimer) clearTimeout(claimTimer);
       offlineTimers.current.forEach((t) => clearTimeout(t));
       offlineTimers.current.clear();
@@ -408,15 +434,95 @@ export function useRetroRealtime(retroId: string, userId?: string) {
   }, [retroId, userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Safety-net poll: recovers missed realtime events (INSERT/UPDATE/DELETE).
-  // Uses per-item add/update/remove so optimistic state is never clobbered.
+  // One poll at a time; answers from an abandoned or unmounted poll are dropped.
   useEffect(() => {
-    const syncMissedEvents = async () => {
+    let cancelled = false;
+    let generation = 0;
+    let inFlight: { lastProgress: number; controller: AbortController } | null =
+      null;
+    let syncAgain = false;
+
+    // Reads every card of the retro, in id order (a keyset cursor, so pages
+    // never shift), page by page. The result is complete only when nothing
+    // suggests a row was missed:
+    // - every page answers, with a row count or consistently without one;
+    // - each page's count (rows left after the cursor) equals the previous
+    //   count minus the rows read, i.e. nothing changed behind the cursor;
+    // - the reads end at the count, or at an empty page when there is none;
+    // - for more than one page with counts, a final count of the whole retro
+    //   still equals the rows read (catches rows added or removed in pages
+    //   already read).
+    // Anything else is incomplete: its rows are applied, nothing is removed.
+    const readCards = async (
+      live: () => boolean,
+      signal: AbortSignal,
+      progress: () => void,
+    ) => {
+      const rows: CardRow[] = [];
+      const incomplete = () => ({ rows, complete: false });
+      let after: string | null = null;
+      let counted: boolean | null = null;
+      let expected: number | null = null;
+      let pages = 0;
+      for (; pages < MAX_CARD_PAGES; pages++) {
+        let query = supabase
+          .from("retro_cards")
+          .select("*", { count: "exact" })
+          .eq("retro_id", retroId);
+        if (after) query = query.gt("id", after);
+        const { data, error, count } = await query
+          .order("id", { ascending: true })
+          .limit(CARD_PAGE_SIZE)
+          .abortSignal(signal);
+        if (!live()) return null;
+        progress();
+        if (error || !Array.isArray(data)) return incomplete();
+        const hasCount = typeof count === "number";
+        if (counted === null) counted = hasCount;
+        if (counted !== hasCount) return incomplete();
+        rows.push(...(data as CardRow[]));
+        if (hasCount) {
+          if (count < data.length || (expected !== null && count !== expected))
+            return incomplete();
+          if (data.length === count) break;
+          if (data.length === 0) return incomplete(); // rows promised, none sent
+          expected = count - data.length;
+        } else if (data.length === 0) {
+          break; // without counts, an empty page after the cursor is the end
+        }
+        after = data[data.length - 1].id;
+      }
+      if (pages >= MAX_CARD_PAGES) return incomplete();
+      // One page held everything; or the server gives no counts at all, and a
+      // keyset read that ends cleanly still lists every row that existed
+      // before it started, which is what removals rely on.
+      if (pages === 0 || !counted) return { rows, complete: true };
+      const { count: total, error } = await supabase
+        .from("retro_cards")
+        .select("id", { count: "exact", head: true })
+        .eq("retro_id", retroId)
+        .abortSignal(signal);
+      if (!live()) return null;
+      progress();
+      if (error || typeof total !== "number" || total !== rows.length)
+        return incomplete();
+      return { rows, complete: true };
+    };
+
+    const syncMissedEvents = async (
+      live: () => boolean,
+      signal: AbortSignal,
+      progress: () => void,
+    ) => {
       // Retro row — single, safe to overwrite
       const { data: retro } = await supabase
         .from("retros")
         .select("*")
         .eq("id", retroId)
+        .abortSignal(signal)
         .single();
+      if (!live()) return;
+      progress();
       if (retro) applyServerRetro(retro as RetroRow);
 
       // Participants — joins between the SSR snapshot and the channel subscribing
@@ -424,7 +530,10 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       const { data: serverParticipants } = await supabase
         .from("retro_participants")
         .select("*, users(*)")
-        .eq("retro_id", retroId);
+        .eq("retro_id", retroId)
+        .abortSignal(signal);
+      if (!live()) return;
+      progress();
       if (serverParticipants) {
         const { participants: current, realtimeChannel: ch } =
           useRetroStore.getState();
@@ -448,7 +557,10 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       const { data: serverGroups } = await supabase
         .from("retro_groups")
         .select("*")
-        .eq("retro_id", retroId);
+        .eq("retro_id", retroId)
+        .abortSignal(signal);
+      if (!live()) return;
+      progress();
       if (serverGroups) {
         const currentGroups = useRetroStore.getState().groups;
         const storeIds = new Set(currentGroups.map((g) => g.id));
@@ -462,25 +574,28 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         });
       }
 
-      // Cards — sync group_id assignments missed during group phase
-      const { data: serverCards } = await supabase
-        .from("retro_cards")
-        .select("*")
-        .eq("retro_id", retroId);
-      if (serverCards) {
-        const currentCards = useRetroStore.getState().cards;
-        const storeIds = new Set(currentCards.map((c) => c.id));
-        serverCards.forEach((c) => {
-          if (!storeIds.has(c.id)) addCard(c as CardRow);
-          else updateCard(c as CardRow);
+      // Cards — reconciled against a snapshot requested now, so nothing that
+      // changes while it is read can be undone by it (see card-sync.ts).
+      const handle = useRetroStore.getState().beginCardSnapshot();
+      const cardSnapshot = await readCards(live, signal, progress);
+      if (!live()) return;
+      if (
+        cardSnapshot &&
+        (cardSnapshot.rows.length > 0 || cardSnapshot.complete)
+      )
+        useRetroStore.getState().applyCardSnapshot(cardSnapshot.rows, {
+          ...handle,
+          complete: cardSnapshot.complete,
         });
-      }
 
       // Votes — add missing, remove phantom (missed INSERT/DELETE events)
       const { data: serverVotes } = await supabase
         .from("retro_votes")
         .select("*")
-        .eq("retro_id", retroId);
+        .eq("retro_id", retroId)
+        .abortSignal(signal);
+      if (!live()) return;
+      progress();
       if (serverVotes) {
         const currentVotes = useRetroStore.getState().votes;
         const pendingIds = useRetroStore.getState().pendingVoteIds;
@@ -498,7 +613,10 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       const { data: serverActionItems } = await supabase
         .from("action_items")
         .select("*")
-        .eq("retro_id", retroId);
+        .eq("retro_id", retroId)
+        .abortSignal(signal);
+      if (!live()) return;
+      progress();
       if (serverActionItems) {
         const currentItems = useRetroStore.getState().actionItems;
         const storeIds = new Set(currentItems.map((i) => i.id));
@@ -513,7 +631,45 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       }
     };
 
-    const interval = setInterval(syncMissedEvents, 5000);
-    return () => clearInterval(interval);
+    const runSync = async () => {
+      if (cancelled) return;
+      if (inFlight) {
+        if (Date.now() - inFlight.lastProgress < POLL_STALL_MS) return;
+        inFlight.controller.abort(); // hung: give up on it and start over
+      }
+      const gen = ++generation;
+      const controller = new AbortController();
+      const current = { lastProgress: Date.now(), controller };
+      inFlight = current;
+      const live = () => !cancelled && gen === generation;
+      const progress = () => {
+        current.lastProgress = Date.now();
+      };
+      try {
+        await syncMissedEvents(live, controller.signal, progress);
+      } catch {
+        // A failed poll changes nothing; the next one starts from scratch.
+      } finally {
+        if (gen === generation) inFlight = null;
+        if (live() && syncAgain) {
+          syncAgain = false;
+          void runSync();
+        }
+      }
+    };
+
+    // A sync requested while one is running follows it, once.
+    requestSync.current = () => {
+      if (inFlight && Date.now() - inFlight.lastProgress < POLL_STALL_MS)
+        syncAgain = true;
+      else void runSync();
+    };
+    const interval = setInterval(() => void runSync(), POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      inFlight?.controller.abort();
+      requestSync.current = null;
+    };
   }, [retroId]); // eslint-disable-line react-hooks/exhaustive-deps
 }

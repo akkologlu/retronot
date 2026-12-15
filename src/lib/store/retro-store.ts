@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import { Database } from "@/types/supabase";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import * as sync from "@/lib/store/card-sync";
+import type {
+  CardMutationToken,
+  CardSyncState,
+  MutationOutcome,
+  SnapshotHandle,
+} from "@/lib/store/card-sync";
 
 type Retro = Database["public"]["Tables"]["retros"]["Row"];
 type Participant = Database["public"]["Tables"]["retro_participants"]["Row"];
@@ -50,6 +57,39 @@ interface RetroState {
   updateCard: (card: Card) => void;
   removeCard: (id: string) => void;
 
+  // Card synchronisation (see card-sync.ts). Metadata is scoped to one retro
+  // mount: beginCardSync and reset start a new epoch.
+  cardSync: CardSyncState;
+  beginCardSync: (retroId: string) => void;
+  applyServerCard: (row: Card) => void;
+  applyServerCardDelete: (id: string) => void;
+  applyBroadcastCard: (card: Card) => void;
+  applyBroadcastCardReplace: (oldId: string, card: Card) => void;
+  applyBroadcastCardDelete: (id: string) => void;
+  beginCardSnapshot: () => SnapshotHandle;
+  applyCardSnapshot: (
+    rows: Card[],
+    handle: SnapshotHandle & { complete: boolean },
+  ) => void;
+  beginCardCreate: (card: Card) => CardMutationToken;
+  /** `saved`: the card ended up saved (answered, or its row was seen meanwhile). */
+  settleCardCreate: (
+    token: CardMutationToken,
+    outcome: MutationOutcome,
+    saved?: Card,
+  ) => { live: boolean; saved: boolean };
+  beginCardEdit: (id: string, content: string) => CardMutationToken | null;
+  /** `rolledBack`: the failed edit was on screen and was undone. */
+  settleCardEdit: (
+    token: CardMutationToken,
+    outcome: MutationOutcome,
+  ) => { live: boolean; rolledBack: boolean };
+  beginCardDelete: (id: string) => CardMutationToken | null;
+  settleCardDelete: (
+    token: CardMutationToken,
+    outcome: MutationOutcome,
+  ) => boolean;
+
   addGroup: (group: Group) => void;
   updateGroup: (group: Group) => void;
   removeGroup: (id: string) => void;
@@ -89,8 +129,24 @@ const initialState = {
   pendingVoteIds: new Set<string>(),
 };
 
-export const useRetroStore = create<RetroState>((set) => ({
+type CardSlice = Pick<RetroState, "cards" | "cardSync">;
+const cardSlice = ({ cards, cardSync }: CardSlice): CardSlice => ({
+  cards,
+  cardSync,
+});
+
+export const useRetroStore = create<RetroState>((set, get) => {
+  // Writes the card slice only when a rule changed it.
+  const apply = (next: CardSlice) => {
+    const current = get();
+    if (next.cards !== current.cards || next.cardSync !== current.cardSync)
+      set(cardSlice(next));
+  };
+  const slice = () => cardSlice(get());
+
+  return {
   ...initialState,
+  cardSync: sync.emptyCardSync(null, 0),
 
   setRetro: (retro) => set({ retro }),
   applyServerRetro: (retro) =>
@@ -173,6 +229,65 @@ export const useRetroStore = create<RetroState>((set) => ({
   removeCard: (id) =>
     set((state) => ({ cards: state.cards.filter((c) => c.id !== id) })),
 
+  beginCardSync: (retroId) =>
+    set((state) => ({
+      cardSync: sync.emptyCardSync(retroId, state.cardSync.epoch + 1),
+    })),
+  applyServerCard: (row) => apply(sync.applyServerRow(slice(), row)),
+  applyServerCardDelete: (id) =>
+    apply(sync.applyServerDelete(slice(), id)),
+  applyBroadcastCard: (card) =>
+    apply(sync.applyBroadcastCard(slice(), card, Date.now())),
+  applyBroadcastCardReplace: (oldId, card) =>
+    apply(sync.applyBroadcastReplace(slice(), oldId, card, Date.now())),
+  applyBroadcastCardDelete: (id) =>
+    apply(sync.applyBroadcastDelete(slice(), id)),
+  beginCardSnapshot: () => {
+    const { state, handle } = sync.beginSnapshot(slice(), Date.now());
+    apply(state);
+    return handle;
+  },
+  applyCardSnapshot: (rows, handle) =>
+    apply(sync.applySnapshot(slice(), rows, handle)),
+  beginCardCreate: (card) => {
+    const { state, token } = sync.beginCreate(slice(), card);
+    apply(state);
+    return token;
+  },
+  settleCardCreate: (token, outcome, saved) => {
+    const result = sync.settleCreate(
+      slice(),
+      token,
+      outcome,
+      saved,
+      Date.now(),
+    );
+    apply(result.state);
+    return { live: result.live, saved: result.saved };
+  },
+  beginCardEdit: (id, content) => {
+    const begun = sync.beginEdit(slice(), id, content);
+    if (!begun) return null;
+    apply(begun.state);
+    return begun.token;
+  },
+  settleCardEdit: (token, outcome) => {
+    const { state, live, rolledBack } = sync.settleEdit(slice(), token, outcome);
+    apply(state);
+    return { live, rolledBack };
+  },
+  beginCardDelete: (id) => {
+    const begun = sync.beginDelete(slice(), id);
+    if (!begun) return null;
+    apply(begun.state);
+    return begun.token;
+  },
+  settleCardDelete: (token, outcome) => {
+    const { state, live } = sync.settleDelete(slice(), token, outcome);
+    apply(state);
+    return live;
+  },
+
   addGroup: (group) =>
     set((state) => ({
       groups: state.groups.some((g) => g.id === group.id)
@@ -220,5 +335,11 @@ export const useRetroStore = create<RetroState>((set) => ({
 
   setDrafts: (drafts) => set({ drafts }),
 
-  reset: () => set(initialState),
-}));
+  // A new epoch, so answers to anything started before the reset are ignored.
+  reset: () =>
+    set((state) => ({
+      ...initialState,
+      cardSync: sync.emptyCardSync(null, state.cardSync.epoch + 1),
+    })),
+  };
+});
