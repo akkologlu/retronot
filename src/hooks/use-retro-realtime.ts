@@ -3,6 +3,15 @@ import { createClient } from "@/lib/supabase/client";
 import { useRetroStore } from "@/lib/store/retro-store";
 import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
+import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
+import { sameData } from "@/lib/same-data";
+import {
+  DRIFT_CONFIRM_MS,
+  DRIFT_WINDOW_MS,
+  nextPoll,
+  pollMode,
+  type PollScope,
+} from "@/lib/realtime/poll-schedule";
 import type { Database } from "@/types/supabase";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
@@ -30,11 +39,13 @@ function getOnlineUserIds(channel: RealtimeChannel | null) {
   return online;
 }
 
-// The safety poll runs every POLL_MS. A poll that has received no answer for
-// POLL_STALL_MS is abandoned so a hung request cannot stop syncing for good;
-// a slow poll that keeps receiving pages (a large board) is left to finish.
-const POLL_MS = 5_000;
+// The safety poll follows an adaptive schedule (poll-schedule.ts). A poll that
+// has received no answer for POLL_STALL_MS is abandoned so a hung request
+// cannot stop syncing for good; a slow poll that keeps receiving pages (a
+// large board) is left to finish.
 export const POLL_STALL_MS = 15_000;
+// Events remembered for drift detection, beyond which old ones are dropped.
+const MAX_EVENT_KEYS = 5_000;
 // Cards are read in id order, a page at a time. The server may return fewer
 // rows than asked for (its own row cap), so paging never assumes a page size.
 const CARD_PAGE_SIZE = 1_000;
@@ -96,15 +107,34 @@ export function useRetroRealtime(retroId: string, userId?: string) {
   const offlineTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
-  // Asks the safety poll for one sync now (set by the poll effect).
-  const requestSync = useRef<(() => void) | null>(null);
+  // The channel's state, as the poll's schedule needs it.
+  const connection = useRef<{ status: "connecting" | "subscribed" | "disconnected"; joins: number }>({
+    status: "connecting",
+    joins: 0,
+  });
+  // Set by the poll effect: what the channel tells it.
+  const pollControl = useRef<{
+    subscribed: () => void;
+    inputsChanged: () => void;
+    /** A realtime event for a row: its new values, or null for a deletion. */
+    noteEvent: (key: string, row: object | null) => void;
+  } | null>(null);
 
   useEffect(() => {
     // Answers that arrive after this effect is cleaned up (unmount or another
     // retro) must not touch the store, which by then belongs to someone else.
     let active = true;
-    let joinedBefore = false;
+    connection.current = { status: "connecting", joins: 0 };
     useRetroStore.getState().beginCardSync(retroId);
+    // A database event for a row: realtime is delivering it (drift detection).
+    const noteEvent = (table: string, payload: { eventType?: string; new?: object; old?: object }) => {
+      const deleted = payload.eventType === "DELETE";
+      const row = (deleted ? payload.old : payload.new) as { id?: string } | undefined;
+      pollControl.current?.noteEvent(
+        table === "retros" ? "retros" : `${table}:${row?.id}`,
+        deleted ? null : (row ?? null),
+      );
+    };
     const channel = supabase.channel(`retro:${retroId}`);
     setRealtimeChannel(channel);
 
@@ -157,6 +187,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
+          noteEvent("retro_cards", payload);
           if (payload.eventType === "INSERT")
             applyServerCard(payload.new as CardRow);
           if (payload.eventType === "UPDATE") {
@@ -193,6 +224,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
+          noteEvent("retro_participants", payload);
           if (payload.eventType === "INSERT") {
             supabase
               .from("retro_participants")
@@ -227,6 +259,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
+          noteEvent("retro_groups", payload);
           if (payload.eventType === "INSERT") addGroup(payload.new as GroupRow);
           if (payload.eventType === "UPDATE")
             updateGroup(payload.new as GroupRow);
@@ -243,6 +276,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
+          noteEvent("retro_votes", payload);
           if (payload.eventType === "INSERT") addVote(payload.new as VoteRow);
           if (payload.eventType === "DELETE")
             removeVote((payload.old as Partial<VoteRow>).id!);
@@ -257,6 +291,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `id=eq.${retroId}`,
         },
         (payload) => {
+          noteEvent("retros", payload);
           applyServerRetro(payload.new as RetroRow);
         },
       )
@@ -269,6 +304,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
+          noteEvent("action_items", payload);
           if (payload.eventType === "INSERT")
             addActionItem(payload.new as ActionItemRow);
           if (payload.eventType === "UPDATE")
@@ -377,12 +413,18 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         }
       })
       .subscribe(async (status) => {
-        if (status !== "SUBSCRIBED") return;
-        // Events sent while the channel was down are lost: sync once on rejoin.
-        if (joinedBefore) requestSync.current?.();
-        joinedBefore = true;
-        // Re-track presence on every (re)connect so the user stays visible
-        if (userId) await channel.track({ user_id: userId, draft: null });
+        if (!active) return;
+        if (status === "SUBSCRIBED") {
+          // Events sent before (or while the channel was down) never reach
+          // this client: the poll catches up at once on every (re)join.
+          connection.current = { status: "subscribed", joins: connection.current.joins + 1 };
+          pollControl.current?.subscribed();
+          // Re-track presence on every (re)connect so the user stays visible
+          if (userId) await channel.track({ user_id: userId, draft: null });
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          connection.current = { ...connection.current, status: "disconnected" };
+          pollControl.current?.inputsChanged();
+        }
       });
 
     return () => {
@@ -433,14 +475,53 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     };
   }, [retroId, userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Safety-net poll: recovers missed realtime events (INSERT/UPDATE/DELETE).
-  // One poll at a time; answers from an abandoned or unmounted poll are dropped.
+  // Safety-net poll: recovers what realtime missed (INSERT/UPDATE/DELETE), on
+  // the adaptive schedule of poll-schedule.ts. One poll at a time; answers
+  // from an abandoned or unmounted poll are dropped.
   useEffect(() => {
     let cancelled = false;
     let generation = 0;
-    let inFlight: { lastProgress: number; controller: AbortController } | null =
-      null;
-    let syncAgain = false;
+    let inFlight: { lastProgress: number; controller: AbortController } | null = null;
+    // The server-rendered snapshot counts as a fresh reconciliation.
+    let lastFullAt = Date.now();
+    let lastFullStartedAt = lastFullAt;
+    let lastRetroAt = lastFullAt;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+    // Immediate full reconciliations asked for (coalesced into one).
+    let fullWanted = false;
+    let wantedCatchUp = false;
+    let triggerQueued = false;
+    // Drift: changes realtime should have delivered.
+    let driftUntil = 0;
+    let driftTimer: ReturnType<typeof setTimeout> | null = null;
+    // The last event realtime delivered for each row: when, and what it said.
+    const lastEvent = new Map<string, { at: number; row: object | null }>();
+    const suspects = new Map<string, number>();
+
+    const visible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+    const online = () => typeof navigator === "undefined" || navigator.onLine !== false;
+    const mode = () => {
+      const { retro } = useRetroStore.getState();
+      return pollMode({
+        online: online(),
+        visible: visible(),
+        subscribed: connection.current.status === "subscribed",
+        driftUntil,
+        now: Date.now(),
+        phase: retro?.phase,
+        archived: !!retro?.archived_at,
+      });
+    };
+    // A placeholder's grace ending calls for a reconciliation, unless one has
+    // started since (one that could not remove it waits for the regular one).
+    const placeholderDueAt = () => {
+      const due = Object.values(useRetroStore.getState().cardSync.placeholders).map(
+        (p) => p.at + BROADCAST_GRACE_MS,
+      );
+      const first = due.length ? Math.min(...due) : null;
+      return first !== null && first > lastFullStartedAt ? first : null;
+    };
 
     // Reads every card of the retro, in id order (a keyset cursor, so pages
     // never shift), page by page. The result is complete only when nothing
@@ -509,21 +590,63 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       return { rows, complete: true };
     };
 
-    const syncMissedEvents = async (
+    // What a reconciliation changed in the store: each row involved and what
+    // it is now (null once removed).
+    type Change = { key: string; now: object | null };
+    const diff = <T extends { id: string }>(
+      table: string,
+      before: T[],
+      after: T[],
+      changes: Change[],
+      ignore: string[] = [],
+    ) => {
+      if (before === after) return;
+      const prev = new Map(before.map((r) => [r.id, r]));
+      const strip = (r: T) => {
+        const copy: Record<string, unknown> = { ...r };
+        ignore.forEach((k) => delete copy[k]);
+        return copy;
+      };
+      after.forEach((r) => {
+        const old = prev.get(r.id);
+        if (!old || (old !== r && !sameData(strip(old), strip(r))))
+          changes.push({ key: `${table}:${r.id}`, now: r });
+        prev.delete(r.id);
+      });
+      prev.forEach((_, id) => changes.push({ key: `${table}:${id}`, now: null }));
+    };
+
+    const syncRetro = async (
       live: () => boolean,
       signal: AbortSignal,
       progress: () => void,
+      changes: Change[],
     ) => {
-      // Retro row — single, safe to overwrite
+      // A newer realtime or local change to the row wins over this read.
+      const version = useRetroStore.getState().beginRetroSnapshot();
       const { data: retro } = await supabase
         .from("retros")
         .select("*")
         .eq("id", retroId)
         .abortSignal(signal)
         .single();
-      if (!live()) return;
+      if (!live()) return false;
       progress();
-      if (retro) applyServerRetro(retro as RetroRow);
+      const before = useRetroStore.getState().retro;
+      if (retro) useRetroStore.getState().applyRetroSnapshot(retro as RetroRow, version);
+      const after = useRetroStore.getState().retro;
+      if (after !== before) changes.push({ key: "retros", now: after });
+      return true;
+    };
+
+    const syncMissedEvents = async (
+      live: () => boolean,
+      signal: AbortSignal,
+      progress: () => void,
+      changes: Change[],
+    ) => {
+      // Retro row — single, safe to overwrite
+      if (!(await syncRetro(live, signal, progress, changes))) return;
 
       // Participants — joins between the SSR snapshot and the channel subscribing
       // never produce an event for this client, so the list has to converge here.
@@ -551,6 +674,8 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         current.forEach((p) => {
           if (!serverIds.has(p.id)) removeParticipant(p.id);
         });
+        // Online status comes from presence, not from the database.
+        diff("retro_participants", current, useRetroStore.getState().participants, changes, ["online"]);
       }
 
       // Groups — most critical, postgres_changes historically unreliable on this table
@@ -572,6 +697,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         currentGroups.forEach((g) => {
           if (!serverIds.has(g.id)) removeGroup(g.id);
         });
+        diff("retro_groups", currentGroups, useRetroStore.getState().groups, changes);
       }
 
       // Cards — reconciled against a snapshot requested now, so nothing that
@@ -582,11 +708,16 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       if (
         cardSnapshot &&
         (cardSnapshot.rows.length > 0 || cardSnapshot.complete)
-      )
-        useRetroStore.getState().applyCardSnapshot(cardSnapshot.rows, {
-          ...handle,
-          complete: cardSnapshot.complete,
-        });
+      ) {
+        const { added, removed, updated } = useRetroStore
+          .getState()
+          .applyCardSnapshot(cardSnapshot.rows, { ...handle, complete: cardSnapshot.complete });
+        const cards = new Map(useRetroStore.getState().cards.map((c) => [c.id, c]));
+        [...added, ...updated].forEach((id) =>
+          changes.push({ key: `retro_cards:${id}`, now: cards.get(id) ?? null }),
+        );
+        removed.forEach((id) => changes.push({ key: `retro_cards:${id}`, now: null }));
+      }
 
       // Votes — add missing, remove phantom (missed INSERT/DELETE events)
       const { data: serverVotes } = await supabase
@@ -607,6 +738,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         currentVotes.forEach((v) => {
           if (!serverIds.has(v.id) && !pendingIds.has(v.id)) removeVote(v.id);
         });
+        diff("retro_votes", currentVotes, useRetroStore.getState().votes, changes);
       }
 
       // Action items — sync across all participants in discuss phase
@@ -628,48 +760,228 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         currentItems.forEach((i) => {
           if (!serverIds.has(i.id)) removeActionItem(i.id);
         });
+        diff("action_items", currentItems, useRetroStore.getState().actionItems, changes);
       }
     };
 
-    const runSync = async () => {
+    // ---- drift: a change found by a reconciliation counts as missed by
+    // realtime unless realtime accounts for it:
+    // - an event for that row arrived during the reconciliation, or arrives
+    //   within DRIFT_CONFIRM_MS after it (realtime was merely concurrent or
+    //   late); or
+    // - the last event delivered for that row says exactly what the row is now
+    //   (the reconciliation restored a value realtime had delivered, e.g. after
+    //   an older read briefly reverted it).
+    // An earlier event of another kind or with other values does not count: it
+    // cannot explain a later, different change.
+    const armDriftCheck = () => {
+      if (driftTimer || suspects.size === 0) return;
+      const first = Math.min(...suspects.values());
+      driftTimer = setTimeout(() => {
+        driftTimer = null;
+        if (cancelled) return;
+        const now = Date.now();
+        if ([...suspects.values()].some((deadline) => deadline <= now)) {
+          suspects.clear();
+          driftUntil = now + DRIFT_WINDOW_MS;
+          schedule();
+        } else armDriftCheck();
+      }, Math.max(0, first - Date.now()));
+    };
+    // Fields the store keeps from elsewhere: presence, the local discussion guard.
+    const LOCAL_FIELDS = ["online", "current_discussion_card_id"];
+    const delivered = (event: object | null, now: object | null) => {
+      if (event === null || now === null) return event === now;
+      const values = now as Record<string, unknown>;
+      return Object.entries(event).every(
+        ([k, v]) => LOCAL_FIELDS.includes(k) || sameData(v, values[k]),
+      );
+    };
+    const suspect = (changes: Change[], startedAt: number) => {
+      const deadline = Date.now() + DRIFT_CONFIRM_MS;
+      changes.forEach(({ key, now }) => {
+        const event = lastEvent.get(key);
+        if (event && (event.at >= startedAt || delivered(event.row, now))) return;
+        suspects.set(key, deadline);
+      });
+      armDriftCheck();
+    };
+    const noteEvent = (key: string, row: object | null) => {
+      const now = Date.now();
+      lastEvent.set(key, { at: now, row });
+      suspects.delete(key);
+      if (lastEvent.size > MAX_EVENT_KEYS)
+        lastEvent.forEach((e, k) => {
+          if (now - e.at > DRIFT_WINDOW_MS) lastEvent.delete(k);
+        });
+    };
+
+    // ---- scheduling
+    const clearTimer = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    };
+    const schedule = () => {
+      clearTimer();
+      if (cancelled || inFlight) return; // rescheduled when the poll ends
+      const next = nextPoll({
+        mode: mode(),
+        now: Date.now(),
+        lastFullAt,
+        lastRetroAt,
+        placeholderDueAt: placeholderDueAt(),
+      });
+      if (!next) return; // offline: the online event resumes it
+      timer = setTimeout(() => {
+        timer = null;
+        void run(next.scope, false);
+      }, next.at - Date.now());
+    };
+
+    // Abandons a poll that has had no answer for POLL_STALL_MS and starts over.
+    const armWatchdog = () => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = null;
+      if (!inFlight) return;
+      watchdog = setTimeout(() => {
+        watchdog = null;
+        if (cancelled || !inFlight) return;
+        if (Date.now() - inFlight.lastProgress < POLL_STALL_MS) return armWatchdog();
+        inFlight.controller.abort();
+        generation++; // its answers are ignored from now on
+        inFlight = null;
+        void run("full", false);
+      }, Math.max(0, inFlight.lastProgress + POLL_STALL_MS - Date.now()));
+    };
+
+    // catchUp: right after (re)joining, a return to the foreground or to the
+    // network: changes it finds are expected, not drift.
+    const run = async (scope: PollScope, catchUp: boolean) => {
       if (cancelled) return;
       if (inFlight) {
-        if (Date.now() - inFlight.lastProgress < POLL_STALL_MS) return;
-        inFlight.controller.abort(); // hung: give up on it and start over
+        if (scope === "full") {
+          fullWanted = true;
+          wantedCatchUp ||= catchUp;
+        }
+        return;
       }
+      clearTimer();
+      if (!online()) return; // suspended; the online event catches up
       const gen = ++generation;
       const controller = new AbortController();
-      const current = { lastProgress: Date.now(), controller };
+      const startedAt = Date.now();
+      const current = { lastProgress: startedAt, controller };
       inFlight = current;
+      armWatchdog();
+      if (scope === "full") lastFullStartedAt = startedAt;
       const live = () => !cancelled && gen === generation;
       const progress = () => {
         current.lastProgress = Date.now();
       };
+      const joins = connection.current.joins;
+      const detect = !catchUp && connection.current.status === "subscribed";
+      const changes: Change[] = [];
       try {
-        await syncMissedEvents(live, controller.signal, progress);
+        if (scope === "full") await syncMissedEvents(live, controller.signal, progress, changes);
+        else await syncRetro(live, controller.signal, progress, changes);
       } catch {
         // A failed poll changes nothing; the next one starts from scratch.
       } finally {
-        if (gen === generation) inFlight = null;
-        if (live() && syncAgain) {
-          syncAgain = false;
-          void runSync();
+        if (gen === generation) {
+          inFlight = null;
+          if (watchdog) clearTimeout(watchdog);
+          watchdog = null;
+          const now = Date.now();
+          if (scope === "full") lastFullAt = now;
+          lastRetroAt = now;
+          const stillJoined =
+            connection.current.status === "subscribed" && connection.current.joins === joins;
+          if (live() && detect && stillJoined && changes.length) suspect(changes, startedAt);
+        }
+        if (live()) {
+          if (fullWanted) {
+            const c = wantedCatchUp;
+            fullWanted = false;
+            wantedCatchUp = false;
+            void run("full", c);
+          } else schedule();
         }
       }
     };
 
-    // A sync requested while one is running follows it, once.
-    requestSync.current = () => {
-      if (inFlight && Date.now() - inFlight.lastProgress < POLL_STALL_MS)
-        syncAgain = true;
-      else void runSync();
+    // An immediate full reconciliation. Requests made together, or while a
+    // poll runs, collapse into one.
+    const trigger = (catchUp: boolean) => {
+      if (cancelled) return;
+      fullWanted = true;
+      wantedCatchUp ||= catchUp;
+      if (inFlight || triggerQueued) return;
+      triggerQueued = true;
+      queueMicrotask(() => {
+        triggerQueued = false;
+        if (cancelled || inFlight || !fullWanted) return;
+        const c = wantedCatchUp;
+        fullWanted = false;
+        wantedCatchUp = false;
+        void run("full", c);
+      });
     };
-    const interval = setInterval(() => void runSync(), POLL_MS);
+
+    pollControl.current = {
+      subscribed: () => {
+        suspects.clear(); // whatever was missed meanwhile is expected now
+        trigger(true);
+      },
+      inputsChanged: schedule,
+      noteEvent,
+    };
+    const onVisibility = () => (visible() ? trigger(true) : schedule());
+    const onOnline = () => trigger(true);
+    // Going offline stops everything: the running poll is aborted and its
+    // answers ignored, queued work dropped. Coming back online catches up once.
+    const onOffline = () => {
+      if (inFlight) {
+        inFlight.controller.abort();
+        generation++;
+        inFlight = null;
+      }
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = null;
+      fullWanted = false;
+      wantedCatchUp = false;
+      schedule(); // offline: nothing is scheduled
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    // Phase transitions (either direction) reconcile at once; the summary
+    // phase, archiving and placeholders change the schedule.
+    const unsubscribe = useRetroStore.subscribe((state, prev) => {
+      const before = prev.retro;
+      const after = state.retro;
+      if (before && after && before.id === after.id && before.phase !== after.phase) trigger(false);
+      else if (
+        before?.archived_at !== after?.archived_at ||
+        state.cardSync.placeholders !== prev.cardSync.placeholders
+      )
+        schedule();
+    });
+
+    // The channel may have subscribed before this effect ran.
+    if (connection.current.status === "subscribed") trigger(true);
+    schedule();
+
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      clearTimer();
+      if (watchdog) clearTimeout(watchdog);
+      if (driftTimer) clearTimeout(driftTimer);
       inFlight?.controller.abort();
-      requestSync.current = null;
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      pollControl.current = null;
     };
   }, [retroId]); // eslint-disable-line react-hooks/exhaustive-deps
 }

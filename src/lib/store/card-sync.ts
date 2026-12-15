@@ -85,6 +85,13 @@ export interface CardState {
   cardSync: CardSyncState;
 }
 
+/**
+ * The part of the sync state the UI and tests read. The ordering clock and
+ * the last applied snapshot live outside the observable store: they change on
+ * every snapshot, and an unchanged snapshot must not notify subscribers.
+ */
+export type CardSyncView = Omit<CardSyncState, "clock" | "lastSnapshotSeq">;
+
 export function emptyCardSync(retroId: string | null, epoch: number): CardSyncState {
   return {
     retroId,
@@ -352,18 +359,53 @@ export function applySnapshot(
   Object.entries(sync.touched).forEach(([id, t]) => {
     if (t > seq) touched[id] = t; // older entries can no longer matter
   });
+  const bounded = boundDeleted(deleted);
 
+  // Unchanged parts keep their identity, so an unchanged snapshot changes
+  // nothing a subscriber can see (see the retro store).
   return {
     cards: unchanged ? state.cards : cards,
     cardSync: {
       ...sync,
       pending,
       lastSnapshotSeq: seq,
-      touched,
-      placeholders,
-      deleted: boundDeleted(deleted),
+      touched: sameRecord(touched, sync.touched) ? sync.touched : touched,
+      placeholders: sameRecord(placeholders, sync.placeholders) ? sync.placeholders : placeholders,
+      deleted: sameRecord(bounded, sync.deleted) ? sync.deleted : bounded,
     },
   };
+}
+
+function sameRecord<T>(a: Record<string, T>, b: Record<string, T>) {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && a[k] === b[k]);
+}
+
+export interface CardSnapshotChanges {
+  added: string[];
+  removed: string[];
+  updated: string[];
+}
+
+/**
+ * Cards a snapshot added, removed or changed. A placeholder removed after its
+ * grace period was never a database row, so it is not counted.
+ */
+export function snapshotChanges(before: CardState, after: CardState): CardSnapshotChanges {
+  const changes: CardSnapshotChanges = { added: [], removed: [], updated: [] };
+  if (before.cards === after.cards) return changes;
+  const prev = new Map(before.cards.map((c) => [c.id, c]));
+  const next = new Set<string>();
+  after.cards.forEach((c) => {
+    next.add(c.id);
+    const old = prev.get(c.id);
+    if (!old) changes.added.push(c.id);
+    else if (old !== c) changes.updated.push(c.id);
+  });
+  prev.forEach((_, id) => {
+    if (!next.has(id) && !before.cardSync.placeholders[id]) changes.removed.push(id);
+  });
+  return changes;
 }
 
 // ------------------------------------------------------------ local mutations

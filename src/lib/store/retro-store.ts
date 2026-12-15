@@ -4,10 +4,13 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import * as sync from "@/lib/store/card-sync";
 import type {
   CardMutationToken,
+  CardSnapshotChanges,
   CardSyncState,
+  CardSyncView,
   MutationOutcome,
   SnapshotHandle,
 } from "@/lib/store/card-sync";
+import { sameData } from "@/lib/same-data";
 
 type Retro = Database["public"]["Tables"]["retros"]["Row"];
 type Participant = Database["public"]["Tables"]["retro_participants"]["Row"];
@@ -37,6 +40,14 @@ interface RetroState {
 
   setRetro: (retro: Retro) => void;
   applyServerRetro: (retro: Retro) => void;
+  /** Version of the retro row at the start of a read (see applyRetroSnapshot). */
+  beginRetroSnapshot: () => number;
+  /**
+   * Applies a polled retro row unless the row changed (realtime or local)
+   * after the read began, whatever the direction of the change. Returns
+   * whether it was applied.
+   */
+  applyRetroSnapshot: (retro: Retro, version: number) => boolean;
   setLocalDiscussionCard: (cardId: string | null) => void;
   setParticipants: (participants: Participant[]) => void;
   setParticipantUsers: (map: Record<string, ParticipantUser>) => void;
@@ -59,7 +70,7 @@ interface RetroState {
 
   // Card synchronisation (see card-sync.ts). Metadata is scoped to one retro
   // mount: beginCardSync and reset start a new epoch.
-  cardSync: CardSyncState;
+  cardSync: CardSyncView;
   beginCardSync: (retroId: string) => void;
   applyServerCard: (row: Card) => void;
   applyServerCardDelete: (id: string) => void;
@@ -67,10 +78,11 @@ interface RetroState {
   applyBroadcastCardReplace: (oldId: string, card: Card) => void;
   applyBroadcastCardDelete: (id: string) => void;
   beginCardSnapshot: () => SnapshotHandle;
+  /** Applies a snapshot and tells which cards it added, removed or changed. */
   applyCardSnapshot: (
     rows: Card[],
     handle: SnapshotHandle & { complete: boolean },
-  ) => void;
+  ) => CardSnapshotChanges;
   beginCardCreate: (card: Card) => CardMutationToken;
   /** `saved`: the card ended up saved (answered, or its row was seen meanwhile). */
   settleCardCreate: (
@@ -129,37 +141,88 @@ const initialState = {
   pendingVoteIds: new Set<string>(),
 };
 
-type CardSlice = Pick<RetroState, "cards" | "cardSync">;
-const cardSlice = ({ cards, cardSync }: CardSlice): CardSlice => ({
-  cards,
-  cardSync,
-});
+type CardSlice = { cards: Card[]; cardSync: CardSyncState };
+
+function toView({ clock, lastSnapshotSeq, ...view }: CardSyncState): CardSyncView {
+  void clock;
+  void lastSnapshotSeq;
+  return view;
+}
+
+const VIEW_KEYS = ["retroId", "epoch", "pending", "placeholders", "deleted", "touched"] as const;
+
+// Returns `state` itself when nothing changed: Zustand then notifies nobody.
+function replaceById<T extends { id: string }>(list: T[], item: T, merge = false): T[] {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i === -1) return list;
+  const next = merge ? { ...list[i], ...item } : item;
+  if (sameData(list[i], next)) return list;
+  const copy = list.slice();
+  copy[i] = next;
+  return copy;
+}
+const addById = <T extends { id: string }>(list: T[], item: T) =>
+  list.some((x) => x.id === item.id) ? list : [...list, item];
+const removeById = <T extends { id: string }>(list: T[], id: string) =>
+  list.some((x) => x.id === id) ? list.filter((x) => x.id !== id) : list;
 
 export const useRetroStore = create<RetroState>((set, get) => {
-  // Writes the card slice only when a rule changed it.
-  const apply = (next: CardSlice) => {
-    const current = get();
-    if (next.cards !== current.cards || next.cardSync !== current.cardSync)
-      set(cardSlice(next));
+  // The card sync's ordering clock and last applied snapshot are bookkeeping
+  // only: kept here, outside the observable state, so that starting or
+  // applying an unchanged snapshot notifies no subscriber.
+  let internals = { clock: 0, lastSnapshotSeq: 0 };
+  const slice = (): CardSlice => {
+    const { cards, cardSync } = get();
+    return { cards, cardSync: { ...cardSync, ...internals } };
   };
-  const slice = () => cardSlice(get());
+  // Writes the card slice only when a rule changed something visible.
+  const apply = (next: CardSlice) => {
+    internals = { clock: next.cardSync.clock, lastSnapshotSeq: next.cardSync.lastSnapshotSeq };
+    const current = get();
+    const viewChanged = VIEW_KEYS.some((k) => next.cardSync[k] !== current.cardSync[k]);
+    if (next.cards !== current.cards || viewChanged)
+      set({ cards: next.cards, cardSync: viewChanged ? toView(next.cardSync) : current.cardSync });
+  };
+  // Bumped by every realtime or local change to the retro row: a poll that
+  // read the row before a newer change must not overwrite it. Bookkeeping
+  // only, so it lives outside the observable state like the card internals.
+  let retroVersion = 0;
+  const mergeServerRetro = (state: RetroState, retro: Retro) => {
+    const guard = state.localDiscussionCard;
+    const active = !!guard && Date.now() < guard.until;
+    const next = active ? { ...retro, current_discussion_card_id: guard!.cardId } : retro;
+    const sameRetro = sameData(next, state.retro);
+    if (sameRetro && (active || guard === null)) return state;
+    return {
+      retro: sameRetro ? state.retro : next,
+      ...(active ? {} : { localDiscussionCard: null }),
+    };
+  };
+  const freshSync = (retroId: string | null, epoch: number) => {
+    internals = { clock: 0, lastSnapshotSeq: 0 };
+    return toView(sync.emptyCardSync(retroId, epoch));
+  };
 
   return {
   ...initialState,
-  cardSync: sync.emptyCardSync(null, 0),
+  cardSync: freshSync(null, 0),
 
-  setRetro: (retro) => set({ retro }),
-  applyServerRetro: (retro) =>
-    set((state) => {
-      const guard = state.localDiscussionCard;
-      if (guard && Date.now() < guard.until) {
-        return {
-          retro: { ...retro, current_discussion_card_id: guard.cardId },
-        };
-      }
-      return { retro, localDiscussionCard: null };
-    }),
-  setLocalDiscussionCard: (cardId) =>
+  setRetro: (retro) => {
+    retroVersion++;
+    set({ retro });
+  },
+  applyServerRetro: (retro) => {
+    retroVersion++;
+    set((state) => mergeServerRetro(state, retro));
+  },
+  beginRetroSnapshot: () => retroVersion,
+  applyRetroSnapshot: (retro, version) => {
+    if (version !== retroVersion) return false;
+    set((state) => mergeServerRetro(state, retro));
+    return true;
+  },
+  setLocalDiscussionCard: (cardId) => {
+    retroVersion++;
     set((state) =>
       state.retro
         ? {
@@ -170,7 +233,8 @@ export const useRetroStore = create<RetroState>((set, get) => {
             },
           }
         : {},
-    ),
+    );
+  },
   setParticipants: (participants) => set({ participants }),
   setParticipantUsers: (participantUsers) => set({ participantUsers }),
   setCards: (cards) => set({ cards }),
@@ -178,60 +242,68 @@ export const useRetroStore = create<RetroState>((set, get) => {
   setVotes: (votes) => set({ votes }),
   setActionItems: (actionItems) => set({ actionItems }),
   addActionItem: (item) =>
-    set((state) => ({
-      actionItems: state.actionItems.some((i) => i.id === item.id)
-        ? state.actionItems
-        : [...state.actionItems, item],
-    })),
+    set((state) => {
+      const actionItems = addById(state.actionItems, item);
+      return actionItems === state.actionItems ? state : { actionItems };
+    }),
   updateActionItem: (item) =>
-    set((state) => ({
-      actionItems: state.actionItems.map((i) => (i.id === item.id ? item : i)),
-    })),
+    set((state) => {
+      const actionItems = replaceById(state.actionItems, item);
+      return actionItems === state.actionItems ? state : { actionItems };
+    }),
   removeActionItem: (id) =>
-    set((state) => ({
-      actionItems: state.actionItems.filter((i) => i.id !== id),
-    })),
-  setRealtimeChannel: (realtimeChannel) => set({ realtimeChannel }),
+    set((state) => {
+      const actionItems = removeById(state.actionItems, id);
+      return actionItems === state.actionItems ? state : { actionItems };
+    }),
+  setRealtimeChannel: (realtimeChannel) =>
+    set((state) => (state.realtimeChannel === realtimeChannel ? state : { realtimeChannel })),
 
   addParticipant: (participant) =>
-    set((state) => ({
-      participants: state.participants.some((p) => p.id === participant.id)
-        ? state.participants
-        : [...state.participants, participant],
-    })),
+    set((state) => {
+      const participants = addById(state.participants, participant);
+      return participants === state.participants ? state : { participants };
+    }),
   removeParticipant: (id) =>
-    set((state) => ({
-      participants: state.participants.filter((p) => p.id !== id),
-    })),
+    set((state) => {
+      const participants = removeById(state.participants, id);
+      return participants === state.participants ? state : { participants };
+    }),
   updateParticipant: (participant) =>
-    set((state) => ({
-      participants: state.participants.map((p) =>
-        p.id === participant.id ? { ...p, ...participant } : p,
-      ),
-    })),
+    set((state) => {
+      const participants = replaceById(state.participants, participant, true);
+      return participants === state.participants ? state : { participants };
+    }),
   setParticipantOnline: (userId, online) =>
-    set((state) => ({
-      participants: state.participants.map((p) =>
-        p.user_id === userId ? { ...p, online } : p,
-      ),
-    })),
+    set((state) => {
+      if (!state.participants.some((p) => p.user_id === userId && p.online !== online))
+        return state;
+      return {
+        participants: state.participants.map((p) =>
+          p.user_id === userId && p.online !== online ? { ...p, online } : p,
+        ),
+      };
+    }),
 
   addCard: (card) =>
-    set((state) => ({
-      cards: state.cards.some((c) => c.id === card.id)
-        ? state.cards
-        : [...state.cards, card],
-    })),
+    set((state) => {
+      const cards = addById(state.cards, card);
+      return cards === state.cards ? state : { cards };
+    }),
   updateCard: (card) =>
-    set((state) => ({
-      cards: state.cards.map((c) => (c.id === card.id ? card : c)),
-    })),
+    set((state) => {
+      const cards = replaceById(state.cards, card);
+      return cards === state.cards ? state : { cards };
+    }),
   removeCard: (id) =>
-    set((state) => ({ cards: state.cards.filter((c) => c.id !== id) })),
+    set((state) => {
+      const cards = removeById(state.cards, id);
+      return cards === state.cards ? state : { cards };
+    }),
 
   beginCardSync: (retroId) =>
     set((state) => ({
-      cardSync: sync.emptyCardSync(retroId, state.cardSync.epoch + 1),
+      cardSync: freshSync(retroId, state.cardSync.epoch + 1),
     })),
   applyServerCard: (row) => apply(sync.applyServerRow(slice(), row)),
   applyServerCardDelete: (id) =>
@@ -247,8 +319,12 @@ export const useRetroStore = create<RetroState>((set, get) => {
     apply(state);
     return handle;
   },
-  applyCardSnapshot: (rows, handle) =>
-    apply(sync.applySnapshot(slice(), rows, handle)),
+  applyCardSnapshot: (rows, handle) => {
+    const before = slice();
+    const after = sync.applySnapshot(before, rows, handle);
+    apply(after);
+    return sync.snapshotChanges(before, after);
+  },
   beginCardCreate: (card) => {
     const { state, token } = sync.beginCreate(slice(), card);
     apply(state);
@@ -289,34 +365,41 @@ export const useRetroStore = create<RetroState>((set, get) => {
   },
 
   addGroup: (group) =>
-    set((state) => ({
-      groups: state.groups.some((g) => g.id === group.id)
-        ? state.groups
-        : [...state.groups, group],
-    })),
+    set((state) => {
+      const groups = addById(state.groups, group);
+      return groups === state.groups ? state : { groups };
+    }),
   updateGroup: (group) =>
-    set((state) => ({
-      groups: state.groups.map((g) => (g.id === group.id ? group : g)),
-    })),
+    set((state) => {
+      const groups = replaceById(state.groups, group);
+      return groups === state.groups ? state : { groups };
+    }),
   removeGroup: (id) =>
-    set((state) => ({ groups: state.groups.filter((g) => g.id !== id) })),
+    set((state) => {
+      const groups = removeById(state.groups, id);
+      return groups === state.groups ? state : { groups };
+    }),
 
   addVote: (vote) =>
-    set((state) => ({
-      votes: state.votes.some((v) => v.id === vote.id)
-        ? state.votes
-        : [...state.votes, vote],
-    })),
+    set((state) => {
+      const votes = addById(state.votes, vote);
+      return votes === state.votes ? state : { votes };
+    }),
   removeVote: (id) =>
-    set((state) => ({ votes: state.votes.filter((v) => v.id !== id) })),
+    set((state) => {
+      const votes = removeById(state.votes, id);
+      return votes === state.votes ? state : { votes };
+    }),
   addPendingVoteId: (id) =>
     set((state) => {
+      if (state.pendingVoteIds.has(id)) return state;
       const next = new Set(state.pendingVoteIds);
       next.add(id);
       return { pendingVoteIds: next };
     }),
   removePendingVoteId: (id) =>
     set((state) => {
+      if (!state.pendingVoteIds.has(id)) return state;
       const next = new Set(state.pendingVoteIds);
       next.delete(id);
       return { pendingVoteIds: next };
@@ -324,6 +407,8 @@ export const useRetroStore = create<RetroState>((set, get) => {
 
   setDraft: (userId, draft) =>
     set((state) => {
+      if (draft ? sameData(state.drafts[userId], draft) : !(userId in state.drafts))
+        return state;
       const newDrafts = { ...state.drafts };
       if (draft) {
         newDrafts[userId] = draft;
@@ -336,10 +421,12 @@ export const useRetroStore = create<RetroState>((set, get) => {
   setDrafts: (drafts) => set({ drafts }),
 
   // A new epoch, so answers to anything started before the reset are ignored.
-  reset: () =>
+  reset: () => {
+    retroVersion++;
     set((state) => ({
       ...initialState,
-      cardSync: sync.emptyCardSync(null, state.cardSync.epoch + 1),
-    })),
+      cardSync: freshSync(null, state.cardSync.epoch + 1),
+    }));
+  },
   };
 });
