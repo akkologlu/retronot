@@ -4,12 +4,27 @@ import { createClient } from "@/lib/supabase/server";
 import { cardRatelimit } from "@/lib/ratelimit";
 import { CardContentSchema, isValidUUID } from "@/lib/schemas";
 
+const UNIQUE_VIOLATION = "23505";
+
+// Answer for a card id that is already taken by a different card. Generic on
+// purpose: it must not tell the caller anything about the existing row.
+const CARD_CONFLICT_ERROR = "Could not save card";
+
+/**
+ * Inserts a card. `cardId`, when given, is the id the client already shows
+ * the card under; a retry with the same id succeeds only when the saved row
+ * is the same card (author, retro, normalized content and column).
+ */
 export async function createCard(
   retroId: string,
   content: string,
   columnName: string,
+  cardId?: string,
 ) {
   if (!isValidUUID(retroId)) return { error: "Invalid retro ID" };
+  if (cardId !== undefined && !isValidUUID(cardId))
+    return { error: "Invalid card ID" };
+  const id = cardId?.toLowerCase();
   const supabase = await createClient();
   const {
     data: { user },
@@ -26,9 +41,11 @@ export async function createCard(
   const parsed = CardContentSchema.safeParse(content);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
+  // Always a plain INSERT: an existing row is never overwritten.
   const { data: card, error } = await supabase
     .from("retro_cards")
     .insert({
+      ...(id ? { id } : {}),
       retro_id: retroId,
       content: parsed.data,
       column_name: columnName,
@@ -37,7 +54,24 @@ export async function createCard(
     .select()
     .single();
 
-  if (error) return { error: error.message };
+  if (error) {
+    if (id && error.code === UNIQUE_VIOLATION) {
+      // A retry of an insert that committed, or an id that belongs to another card.
+      const { data: existing } = await supabase
+        .from("retro_cards")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
+      const sameCard =
+        !!existing &&
+        existing.author_id === user.id &&
+        existing.retro_id === retroId &&
+        existing.content === parsed.data &&
+        existing.column_name === columnName;
+      return sameCard ? { card: existing } : { error: CARD_CONFLICT_ERROR };
+    }
+    return { error: error.message };
+  }
   return { card };
 }
 
@@ -75,12 +109,16 @@ export async function deleteCard(cardId: string) {
   if (!user) return { error: "Not authenticated" };
 
   // Only allow deleting own cards
-  const { error } = await supabase
+  const { data: deleted, error } = await supabase
     .from("retro_cards")
     .delete()
     .eq("id", cardId)
-    .eq("author_id", user.id);
+    .eq("author_id", user.id)
+    .select("id");
 
   if (error) return { error: error.message };
+  // No row matched: not the caller's card, or already gone. Reporting success
+  // would make the client tell everyone else to drop a card that may still exist.
+  if (!deleted || deleted.length === 0) return { error: "Card not found" };
   return { success: true };
 }

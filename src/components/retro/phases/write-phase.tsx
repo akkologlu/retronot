@@ -14,6 +14,8 @@ import { PhaseControls } from '@/components/retro/phase-controls'
 import { createCard, updateCardContent, deleteCard } from '@/app/actions/card'
 import { CardContentSchema, parseRetroConfig } from '@/lib/schemas'
 import PhaseTimer from '@/components/retro/phase-timer'
+import type { MutationOutcome } from '@/lib/store/card-sync'
+import { cardWriteQueue, withWriteTimeout } from '@/lib/store/card-write-queue'
 import type { Database } from '@/types/supabase'
 
 type CardRow = Database['public']['Tables']['retro_cards']['Row']
@@ -27,15 +29,21 @@ function withoutContent(card: CardRow): CardRow {
   return { ...card, content: '' }
 }
 
+// A server action that throws never answered: the change may or may not have
+// been saved. The card store treats that as ambiguous and lets the next
+// snapshot or realtime event settle it.
+const NETWORK_ERROR = "Couldn't reach the server. Check your connection."
+const NOT_SAVED = "Your card wasn't saved. Check your connection and try again."
+const SAVE_UNCONFIRMED = "Couldn't confirm your card was saved. It will disappear if it wasn't."
+
+type CreateResult = { outcome: MutationOutcome; saved?: CardRow; message?: string }
+
 export default function WritePhase() {
-  const { retro, cards, participants, drafts, realtimeChannel } = useRetroStore()
+  const { retro, cards, participants, drafts, realtimeChannel, cardSync } = useRetroStore()
   const [newCardContent, setNewCardContent] = useState('')
   const [activeColumn, setActiveColumn] = useState<string | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
-  // Cards shown before the server has saved them. They still carry a temporary
-  // id, so an edit or delete would miss the saved row and be undone when it lands.
-  const [unsavedCardIds, setUnsavedCardIds] = useState<ReadonlySet<string>>(new Set())
   const [user, setUser] = useState<{ id: string } | null>(null)
 
   const supabase = createClient()
@@ -64,14 +72,20 @@ export default function WritePhase() {
   const columns = TEMPLATE_COLUMNS[retro.template_type] || config.customColumns || ['Column 1', 'Column 2', 'Column 3']
   const isOwner = user && (retro.moderator_id ?? retro.created_by) === user.id
 
+  const sendCardSync = (payload: Record<string, unknown>) => {
+    realtimeChannel?.send({ type: 'broadcast', event: 'card_sync', payload })
+  }
+
   const handleAddCard = async (column: string) => {
     const parsed = CardContentSchema.safeParse(newCardContent)
     if (!parsed.success) { toast.error(parsed.error.issues[0].message); return }
     if (!user) return
 
-    const tempId = crypto.randomUUID()
+    // The card keeps this id once saved, so every copy of it (broadcast,
+    // realtime row, poll, action result) refers to the same card.
+    const cardId = crypto.randomUUID()
     const optimisticCard: CardRow = {
-      id: tempId,
+      id: cardId,
       retro_id: retro.id,
       content: parsed.data,
       column_name: column,
@@ -82,86 +96,132 @@ export default function WritePhase() {
       created_at: new Date().toISOString(),
     }
 
-    useRetroStore.getState().addCard(optimisticCard)
-    setUnsavedCardIds(ids => new Set(ids).add(tempId))
+    const token = useRetroStore.getState().beginCardCreate(optimisticCard)
     setNewCardContent('')
     setActiveColumn(null)
     handleTyping(null)
 
     // Broadcast optimistic card immediately so other users see it instantly
     // (content stripped — write-phase cards must stay anonymous over the wire)
-    realtimeChannel?.send({
-      type: 'broadcast',
-      event: 'card_sync',
-      payload: { action: 'insert', card: withoutContent(optimisticCard) },
-    })
+    sendCardSync({ action: 'insert', card: withoutContent(optimisticCard) })
 
-    const result = await createCard(retro.id, parsed.data, column)
-    setUnsavedCardIds(ids => {
-      const next = new Set(ids)
-      next.delete(tempId)
-      return next
-    })
-
-    if (result.error) {
-      toast.error(result.error)
-      useRetroStore.getState().removeCard(tempId)
-      // Notify others to remove the failed card
-      realtimeChannel?.send({
-        type: 'broadcast',
-        event: 'card_sync',
-        payload: { action: 'delete', cardId: tempId },
-      })
-    } else if (result.card) {
-      // Replace temp card with real one (has server-assigned ID)
-      useRetroStore.getState().removeCard(tempId)
-      useRetroStore.getState().addCard(result.card)
-      realtimeChannel?.send({
-        type: 'broadcast',
-        event: 'card_sync',
-        payload: { action: 'replace', oldId: tempId, card: withoutContent(result.card) },
-      })
+    let save: CreateResult = { outcome: 'unknown' }
+    try {
+      save = await saveNewCard(optimisticCard, token.epoch)
+    } finally {
+      const { live, saved } = useRetroStore.getState().settleCardCreate(token, save.outcome, save.saved)
+      if (live && !saved && save.outcome === 'failed') {
+        toast.error(save.message ?? NOT_SAVED)
+        // Notify others to remove the card
+        sendCardSync({ action: 'delete', cardId })
+      } else if (live && !saved && save.outcome === 'unknown') {
+        // Kept as unconfirmed: the next snapshot or realtime row decides.
+        toast.warning(SAVE_UNCONFIRMED)
+      }
     }
   }
 
-  const handleEditCard = async (cardId: string) => {
+  // Saves a new card with exactly one createCard call; no INSERT is ever
+  // repeated, so a slow first one cannot land after a deletion of its retry.
+  // - An answer is final: the card is saved, or the error rolls it back.
+  // - No answer (thrown, or no reply within CARD_WRITE_TIMEOUT_MS): the insert
+  //   may still commit. A read-only lookup of the id, equally bounded, confirms
+  //   a row by this author in this retro. Anything short of that leaves the
+  //   card unconfirmed for realtime and the next complete snapshots to settle;
+  //   only a row owned by someone else proves this insert cannot exist.
+  // - A row or a deletion seen meanwhile (realtime or the poll) settles it
+  //   without a lookup; a stale result can then no longer restore the card.
+  const saveNewCard = async (card: CardRow, epoch: number): Promise<CreateResult> => {
+    try {
+      const result = await withWriteTimeout(
+        createCard(card.retro_id!, card.content, card.column_name, card.id),
+      )
+      if (result.card) return { outcome: 'ok', saved: result.card }
+      return { outcome: 'failed', message: result.error ?? 'Failed to add card' }
+    } catch {
+      // No answer: the insert may or may not have committed.
+    }
+    const { cardSync } = useRetroStore.getState()
+    if (cardSync.epoch !== epoch) return { outcome: 'unknown' }
+    if (cardSync.pending[card.id]?.rowSeen || cardSync.deleted[card.id]) return { outcome: 'ok' }
+    try {
+      const { data, error } = await withWriteTimeout(
+        supabase.from('retro_cards').select('*').eq('id', card.id).maybeSingle(),
+      )
+      if (error || !data) return { outcome: 'unknown' }
+      if (data.author_id !== card.author_id || data.retro_id !== card.retro_id)
+        return { outcome: 'failed', message: 'Could not save card' }
+      return { outcome: 'ok', saved: data }
+    } catch {
+      return { outcome: 'unknown' }
+    }
+  }
+
+  // Edits and deletes of one card go out one at a time (card-write-queue.ts),
+  // so a slower earlier request can never be saved after a later one.
+  const handleEditCard = (cardId: string) => {
     const parsed = CardContentSchema.safeParse(editContent)
     if (!parsed.success) { toast.error(parsed.error.issues[0].message); return }
 
-    const { getState } = useRetroStore
-    const card = getState().cards.find(c => c.id === cardId)
-    if (!card) return
-
-    const updatedCard = { ...card, content: parsed.data }
-    getState().updateCard(updatedCard)
+    const token = useRetroStore.getState().beginCardEdit(cardId, parsed.data)
+    if (!token) return
     setEditingCardId(null)
 
-    const result = await updateCardContent(cardId, parsed.data)
-
-    if (result.error) {
-      toast.error(result.error)
-      getState().updateCard(card)
-    } else {
-      realtimeChannel?.send({
-        type: 'broadcast',
-        event: 'card_sync',
-        payload: { action: 'update', card: withoutContent(updatedCard) },
-      })
-    }
+    // No broadcast: it could only carry metadata, which an edit does not
+    // change; the saved row reaches others through postgres_changes.
+    cardWriteQueue.enqueue(cardId, {
+      kind: 'edit',
+      supersede: () => { useRetroStore.getState().settleCardEdit(token, 'superseded') },
+      run: async () => {
+        let outcome: MutationOutcome = 'ambiguous'
+        let message = NETWORK_ERROR
+        try {
+          const result = await withWriteTimeout(updateCardContent(cardId, parsed.data))
+          if (result.error) {
+            outcome = 'failed'
+            message = result.error
+          } else {
+            outcome = 'ok'
+          }
+        } catch {
+          // Ambiguous: rolled back here; the next snapshot shows what was saved.
+        } finally {
+          const { live, rolledBack } = useRetroStore.getState().settleCardEdit(token, outcome)
+          // A failure hidden by a newer edit on screen is not worth a message.
+          if (live && rolledBack) toast.error(message)
+        }
+      },
+    })
   }
 
-  const handleDeleteCard = async (cardId: string) => {
-    const result = await deleteCard(cardId)
-    if (result.error) {
-      toast.error(`Failed to delete card: ${result.error}`)
-    } else {
-      useRetroStore.getState().removeCard(cardId)
-      realtimeChannel?.send({
-        type: 'broadcast',
-        event: 'card_sync',
-        payload: { action: 'delete', cardId },
-      })
-    }
+  const handleDeleteCard = (cardId: string) => {
+    const token = useRetroStore.getState().beginCardDelete(cardId)
+    if (!token) return
+
+    cardWriteQueue.enqueue(cardId, {
+      kind: 'delete',
+      run: async () => {
+        let outcome: MutationOutcome = 'ambiguous'
+        let message = NETWORK_ERROR
+        try {
+          const result = await withWriteTimeout(deleteCard(cardId))
+          if (result.error) {
+            outcome = 'failed'
+            message = `Failed to delete card: ${result.error}`
+          } else {
+            outcome = 'ok'
+          }
+        } catch {
+          // Ambiguous: the card stays; the next snapshot removes it if it is gone.
+        } finally {
+          const live = useRetroStore.getState().settleCardDelete(token, outcome)
+          if (live) {
+            if (outcome === 'ok') sendCardSync({ action: 'delete', cardId })
+            else toast.error(message)
+          }
+        }
+      },
+    })
   }
 
   return (
@@ -200,7 +260,11 @@ export default function WritePhase() {
                   .filter((c) => c.column_name === column)
                   .map((card) => {
                     const isMyCard = user && card.author_id === user.id
-                    const canChange = isMyCard && !unsavedCardIds.has(card.id)
+                    // Not while the card is still being saved or deleted, nor
+                    // while its save is unconfirmed.
+                    const pending = cardSync.pending[card.id]
+                    const canChange = isMyCard && !pending?.creating && !pending?.deleting &&
+                      !cardSync.placeholders[card.id]
                     const isEditing = editingCardId === card.id
                     return (
                       <motion.div
