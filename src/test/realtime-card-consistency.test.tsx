@@ -18,8 +18,10 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POLL_STALL_MS, useRetroRealtime } from '@/hooks/use-retro-realtime'
+import { POLL_INTERVALS } from '@/lib/realtime/poll-schedule'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { BROADCAST_GRACE_MS, MAX_TRACKED_ENTRIES } from '@/lib/store/card-sync'
+import { DRIFT_CONFIRM_MS, DRIFT_WINDOW_MS } from '@/lib/realtime/poll-schedule'
 import WritePhase from '@/components/retro/phases/write-phase'
 import { CARD_WRITE_TIMEOUT_MS, cardWriteQueue } from '@/lib/store/card-write-queue'
 import type { Database } from '@/types/supabase'
@@ -70,9 +72,23 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 const TEMP = '00000000-0000-4000-8000-0000000000e0'
 const REAL = '00000000-0000-4000-8000-0000000000c0'
 const AT = '2026-01-01T00:00:00Z'
-const POLL_MS = 5000
+// The degraded cadence (realtime disconnected), which these tests were written
+// against; a healthy channel reconciles fully every POLL_INTERVALS.healthyFullMs.
+const POLL_MS = POLL_INTERVALS.degradedFullMs
 
 // ---------------------------------------------------------------- fakes
+
+/** The status the fake channel reports when the hook subscribes. */
+let subscribeAs: 'SUBSCRIBED' | 'CHANNEL_ERROR' = 'SUBSCRIBED'
+/**
+ * For tests written against the old fixed 5 s cadence: the channel never
+ * subscribes, so the hook polls fully every 5 s from mount, as it did before,
+ * with no catch-up reconciliation at mount. Each caller says why it needs it;
+ * the healthy-cadence counterparts are in the "adaptive polling" section.
+ */
+function disconnectedChannel() {
+  subscribeAs = 'CHANNEL_ERROR'
+}
 
 class FakeChannel {
   handlers: { type: string; filter: Record<string, string>; cb: (payload: unknown) => void }[] = []
@@ -85,7 +101,7 @@ class FakeChannel {
   }
   subscribe(cb: (status: string) => void) {
     this.status = cb
-    cb('SUBSCRIBED')
+    cb(subscribeAs) // healthy by default; see useDisconnectedChannel()
     return this
   }
   track = vi.fn(async () => 'ok')
@@ -287,7 +303,11 @@ async function tick(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   await flush()
 }
-const poll = () => tick(POLL_MS)
+/**
+ * Advances to (and through) the next full reconciliation: one degraded
+ * interval when the channel is disconnected, one healthy interval otherwise.
+ */
+const poll = () => tick(subscribeAs === 'SUBSCRIBED' ? POLL_INTERVALS.healthyFullMs : POLL_MS)
 
 /** Answers the `which`-th held query on `table`, with its own rows unless overridden. */
 async function release(table: string, which = 0, override?: Result) {
@@ -334,8 +354,25 @@ async function deleteCardViaUi() {
   await flush()
 }
 
+// Page visibility and network state, as the adaptive schedule reads them.
+let pageVisibility: DocumentVisibilityState = 'visible'
+let networkOnline = true
+function setVisibility(v: DocumentVisibilityState) {
+  pageVisibility = v
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+}
+function setOnline(v: boolean) {
+  networkOnline = v
+  act(() => { window.dispatchEvent(new Event(v ? 'online' : 'offline')) })
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
+  subscribeAs = 'SUBSCRIBED'
+  pageVisibility = 'visible'
+  networkOnline = true
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => pageVisibility })
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => networkOnline })
   server = new FakeSupabase()
   h.client = server
   h.createCard.mockReset()
@@ -447,6 +484,7 @@ describe('S4 failed creation and missed cleanup broadcasts', () => {
   })
 
   it('S4b a receiver that missed the cleanup broadcast drops the ghost card on the next poll', async () => {
+    disconnectedChannel() // 5 s cadence: asserts the placeholder survives the first 5 s poll
     seed(RETRO_A, [])
     mountHook()
     channel().broadcast('card_sync', { action: 'insert', card: card(TEMP, { author_id: OTHER, content: '' }) })
@@ -461,6 +499,7 @@ describe('S4 failed creation and missed cleanup broadcasts', () => {
   })
 
   it('S4c a receiver that missed the replace broadcast ends with the saved card only', async () => {
+    disconnectedChannel() // 5 s cadence: asserts the placeholder survives the first 5 s poll
     seed(RETRO_A, [])
     mountHook()
     channel().broadcast('card_sync', { action: 'insert', card: card(TEMP, { author_id: OTHER, content: '' }) })
@@ -627,6 +666,7 @@ describe('S8 stale poll response during an optimistic edit', () => {
 
 describe('S9 overlapping polls resolving in reverse order', () => {
   it('S9 a second poll starts while the first is in flight; the older answer must not win', async () => {
+    disconnectedChannel() // 5 s cadence: counts held card queries of two consecutive polls
     seed(RETRO_A, [card('c1', { author_id: OTHER })])
     mountHook()
     server.held.add('retro_cards')
@@ -738,6 +778,7 @@ describe('S12 failed, partial or truncated server responses', () => {
   })
 
   it('S12b a failed retro query does not stop the cards from syncing', async () => {
+    disconnectedChannel() // 5 s cadence: holds a poll longer than a 5 s interval
     seed(RETRO_A, [card('c1')])
     mountHook()
     server.db.retro_cards.push(card('c2', { author_id: OTHER }) as Row)
@@ -879,6 +920,7 @@ const cardRequests = () => server.requests.filter((t) => t === 'retro_cards').le
 
 describe('A → B → A lifecycle races', () => {
   it('answers started during the first visit to A are ignored during the second', async () => {
+    disconnectedChannel() // 5 s cadence: assumes no reconciliation at the second mount
     seed(RETRO_A, [card('a1'), card('a2', { author_id: OTHER })])
     seed(RETRO_B, [card('b1', { retro_id: RETRO_B })])
     useRetroStore.setState({ retro: retroRow(RETRO_A), cards: [card('a1'), card('a2', { author_id: OTHER })] })
@@ -1010,6 +1052,7 @@ describe('delayed responses beyond 10 seconds', () => {
   })
 
   it('a poll answered after 12 s starts no overlapping poll and undoes no later event', async () => {
+    disconnectedChannel() // 5 s cadence: counts card requests of one 5 s poll
     seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'old' })])
     mountHook()
     server.held.add('retro_cards')
@@ -1133,6 +1176,7 @@ describe('incomplete snapshots and large boards', () => {
   const board = (n: number) => Array.from({ length: n }, (_, i) => card(`c${String(i).padStart(4, '0')}`, { author_id: OTHER }))
 
   it('a board larger than the server row cap converges, deletions included', async () => {
+    disconnectedChannel() // 5 s cadence: counts the card requests of one poll
     seed(RETRO_A, board(250))
     server.rowCap = 100 // not the default 1000
     mountHook()
@@ -1148,6 +1192,7 @@ describe('incomplete snapshots and large boards', () => {
   })
 
   it('without a row count it reads on until an empty page', async () => {
+    disconnectedChannel() // 5 s cadence: counts the card requests of one poll
     seed(RETRO_A, board(3))
     server.rowCap = 2
     server.countless = true
@@ -1162,6 +1207,7 @@ describe('incomplete snapshots and large boards', () => {
   })
 
   it('a failed page applies the rows it did read and removes nothing', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
     seed(RETRO_A, board(250))
     server.rowCap = 100
     mountHook()
@@ -1294,6 +1340,7 @@ describe('deleteCard matching no row', () => {
 
 describe('reconnect', () => {
   it('a reconnect during a poll queues exactly one follow-up sync', async () => {
+    disconnectedChannel() // 5 s cadence: counts card requests from the first 5 s poll
     seed(RETRO_A, [card('c1', { author_id: OTHER })])
     mountHook()
     server.held.add('retro_cards')
@@ -1607,6 +1654,7 @@ describe('CR-02 creations whose outcome is unknown', () => {
   })
 
   it('an unconfirmed card that never reaches the database goes after the grace period', async () => {
+    disconnectedChannel() // 5 s cadence: asserts the card survives the first 5 s poll
     seed(RETRO_A, [])
     throwTwice()
     await mountBoard()
@@ -1684,6 +1732,7 @@ describe('CR-03 snapshot completeness', () => {
   const board = (n: number) => Array.from({ length: n }, (_, i) => card(`c${String(i).padStart(4, '0')}`, { author_id: OTHER }))
 
   it('a row inserted behind the cursor between pages: no removals this time, converged next time', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
     seed(RETRO_A, board(250))
     server.rowCap = 100
     mountHook()
@@ -1703,6 +1752,7 @@ describe('CR-03 snapshot completeness', () => {
   })
 
   it('a row deleted ahead of the cursor between pages: no removals this time, converged next time', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
     seed(RETRO_A, board(250))
     server.rowCap = 100
     mountHook()
@@ -1721,6 +1771,7 @@ describe('CR-03 snapshot completeness', () => {
   })
 
   it('counts on the first page but not on a later one: incomplete', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
     seed(RETRO_A, board(250))
     server.rowCap = 100
     mountHook()
@@ -1746,6 +1797,7 @@ describe('CR-03 snapshot completeness', () => {
   })
 
   it('a failed final count: incomplete', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
     seed(RETRO_A, board(150))
     server.rowCap = 100
     mountHook()
@@ -1775,6 +1827,7 @@ describe('CR-03 snapshot completeness', () => {
   })
 
   it('a page that never answers is abandoned 15 s after the last answer; the next poll completes', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
     seed(RETRO_A, board(250))
     server.rowCap = 100
     mountHook()
@@ -1882,6 +1935,7 @@ describe('CR-05 deletions found by a snapshot stay deleted', () => {
   })
 
   it('a placeholder keeps its grace; once removed, a late row waits for the next snapshot', async () => {
+    disconnectedChannel() // 5 s cadence: asserts the placeholder survives the first 5 s poll
     seed(RETRO_A, [])
     mountHook()
     channel().broadcast('card_sync', { action: 'insert', card: card(REAL, { author_id: OTHER, content: '' }) })
@@ -2020,6 +2074,7 @@ describe('CR-07 a creation can never stay pending', () => {
   })
 
   it('a hung lookup leaves the card unconfirmed instead of pending', async () => {
+    disconnectedChannel() // 5 s cadence: numbers card requests (the lookup is the first)
     seed(RETRO_A, [])
     h.createCard.mockRejectedValue(new Error('Failed to fetch'))
     await mountBoard()
@@ -2192,6 +2247,7 @@ describe('CR-08 one INSERT per submission', () => {
   })
 
   it('a stale lookup answer cannot restore a card deleted while it was out', async () => {
+    disconnectedChannel() // 5 s cadence: holds card queries from mount (the lookup is the first)
     seed(RETRO_A, [])
     h.createCard.mockRejectedValueOnce(new Error('Failed to fetch'))
     server.db.retro_cards.push(card(TEMP, { content: 'idea' }) as Row) // committed
@@ -2244,5 +2300,570 @@ describe('CR-08 one INSERT per submission', () => {
     expect(ids()).toEqual([])
     expect(h.toastError).toHaveBeenCalledWith(message)
     expect(cardSyncSent()).toContainEqual({ action: 'delete', cardId: TEMP })
+  })
+})
+
+// ================================================================ adaptive polling (PR 5)
+// These run on a healthy (subscribed) channel unless a test changes it.
+
+/** Full reconciliations and retro-only checks among the requests since `mark`. */
+function pollsSince(mark: number) {
+  const reqs = server.requests.slice(mark)
+  const full = reqs.filter((t) => t === 'retro_participants').length
+  return { full, retro: reqs.filter((t) => t === 'retros').length - full }
+}
+const mark = () => server.requests.length
+const status = (s: string) => act(() => { channel().status!(s) })
+/** A committed phase change and its realtime event (the event follows the commit). */
+const phaseEvent = (phase: string, over: Record<string, unknown> = {}) => {
+  Object.assign(server.db.retros[0], { phase, ...over })
+  channel().db('retros', 'UPDATE', { ...server.db.retros[0] }, { id: RETRO_A })
+}
+
+describe('adaptive polling: modes', () => {
+  async function mounted(phase = 'write', over: Record<string, unknown> = {}) {
+    seed(RETRO_A, [card('c1', { author_id: OTHER })])
+    server.db.retros[0] = { ...server.db.retros[0], phase, ...over }
+    useRetroStore.setState({ retro: { ...retroRow(RETRO_A, phase), ...over } as never })
+    const hook = mountHook()
+    await flush() // the catch-up reconciliation on the first subscription
+    return hook
+  }
+
+  it('reconciles fully as soon as the channel first subscribes', async () => {
+    await mounted()
+    expect(pollsSince(0)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it('healthy and visible: the retro row every 10 s, everything every 20 s, never both at once', async () => {
+    await mounted()
+    const m = mark()
+    await tick(60_000)
+    expect(pollsSince(m)).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('disconnected: everything every 5 s; reconnecting catches up at once, then back to healthy', async () => {
+    await mounted()
+    status('CHANNEL_ERROR')
+    let m = mark()
+    await tick(60_000)
+    expect(pollsSince(m)).toEqual({ full: 12, retro: 0 })
+
+    m = mark()
+    status('SUBSCRIBED')
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+    m = mark()
+    await tick(60_000)
+    expect(pollsSince(m)).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('hidden: everything every 60 s; back in the foreground, at once', async () => {
+    await mounted()
+    setVisibility('hidden')
+    let m = mark()
+    await tick(120_000)
+    expect(pollsSince(m)).toEqual({ full: 2, retro: 0 })
+
+    m = mark()
+    setVisibility('visible')
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it('offline: no polling at all; back online, a reconciliation at once', async () => {
+    await mounted()
+    setOnline(false)
+    let m = mark()
+    await tick(5 * 60_000)
+    expect(server.requests.length).toBe(m)
+
+    m = mark()
+    setOnline(true)
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it.each([
+    ['summary phase', 'summary', {}],
+    ['archived retro', 'discuss', { archived_at: AT }],
+  ])('%s: everything every 60 s', async (_name, phase, over) => {
+    await mounted(phase, over)
+    const m = mark()
+    await tick(120_000)
+    expect(pollsSince(m)).toEqual({ full: 2, retro: 0 })
+  })
+
+  it('leaving the summary phase backwards reconciles at once and polls as healthy again', async () => {
+    await mounted('summary')
+    let m = mark()
+    phaseEvent('review')
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+    m = mark()
+    await tick(60_000)
+    expect(pollsSince(m)).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('precedence: hidden beats disconnected; offline beats everything', async () => {
+    await mounted()
+    status('CHANNEL_ERROR')
+    setVisibility('hidden')
+    let m = mark()
+    await tick(120_000)
+    expect(pollsSince(m)).toEqual({ full: 2, retro: 0 })
+
+    setOnline(false)
+    m = mark()
+    await tick(120_000)
+    expect(server.requests.length).toBe(m)
+  })
+})
+
+describe('adaptive polling: immediate reconciliations', () => {
+  it('triggers fired together collapse into one reconciliation', async () => {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+    const m = mark()
+    act(() => {
+      channel().status!('SUBSCRIBED')
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+    })
+    phaseEvent('group')
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it('triggers during a running reconciliation queue exactly one more, never an overlap', async () => {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+    server.held.add('retro_participants')
+    await tick(POLL_INTERVALS.healthyFullMs) // a full reconciliation is now held
+    const m = mark()
+    status('SUBSCRIBED')
+    setVisibility('visible')
+    setOnline(true)
+    phaseEvent('vote')
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 0, retro: 0 })
+
+    server.held.clear()
+    await release('retro_participants')
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it.each([
+    ['forward', 'write', 'group'],
+    ['backward', 'vote', 'group'],
+  ])('a %s phase transition reconciles at once', async (_name, from, to) => {
+    seed(RETRO_A, [])
+    useRetroStore.setState({ retro: retroRow(RETRO_A, from) })
+    server.db.retros[0] = { ...server.db.retros[0], phase: from }
+    mountHook()
+    await flush()
+    const m = mark()
+    phaseEvent(to)
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it('a phase change missed by realtime is found by the 10 s retro check, which then reconciles everything', async () => {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+    server.db.retros[0] = { ...server.db.retros[0], phase: 'group' } // no event
+    const m = mark()
+    await tick(POLL_INTERVALS.healthyRetroMs)
+    expect(store().retro?.phase).toBe('group')
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 1 })
+  })
+})
+
+describe('adaptive polling: PR 4 guarantees on a healthy channel', () => {
+  it('a missed DELETE is reconciled by the next full reconciliation (within 20 s)', async () => {
+    seed(RETRO_A, [card('c1', { author_id: OTHER }), card('c2', { author_id: OTHER })])
+    mountHook()
+    await flush()
+    serverDelete('c2')
+
+    await tick(POLL_INTERVALS.healthyFullMs - 1)
+    expect(ids()).toEqual(['c1', 'c2'])
+    await tick(1)
+    expect(ids()).toEqual(['c1'])
+  })
+
+  it('a broadcast placeholder goes when its grace ends, not at the next regular poll', async () => {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+    channel().broadcast('card_sync', { action: 'insert', card: card(REAL, { author_id: OTHER, content: '' }) })
+
+    await tick(BROADCAST_GRACE_MS - 1)
+    expect(ids()).toEqual([REAL])
+    await tick(1)
+    expect(ids()).toEqual([])
+  })
+
+  it('an unconfirmed creation is settled 15 s after it, not at the next regular poll', async () => {
+    seed(RETRO_A, [])
+    h.createCard.mockRejectedValueOnce(new Error('Failed to fetch'))
+    await mountBoard()
+    await addCardViaUi('idea') // lookup finds nothing: unconfirmed
+    expect(store().cardSync.placeholders[TEMP]).toBeDefined()
+    server.db.retro_cards.push(card(TEMP, { content: 'idea' }) as Row) // it lands late
+
+    await tick(BROADCAST_GRACE_MS)
+    expect(store().cardSync.placeholders).toEqual({})
+    expect(contents()).toEqual(['idea'])
+  })
+
+  it('a pending creation and a stale snapshot behave as before', async () => {
+    seed(RETRO_A, [])
+    const create = deferred<{ card?: CardRow; error?: string }>()
+    h.createCard.mockReturnValue(create.promise)
+    await mountBoard()
+    await addCardViaUi('idea')
+    await tick(POLL_INTERVALS.healthyFullMs + 5_000) // still within the 30 s create timeout
+    expect(contents()).toEqual(['idea'])
+
+    server.db.retro_cards.push(card(TEMP, { content: 'idea' }) as Row)
+    create.resolve({ card: card(TEMP, { content: 'idea' }) })
+    await flush()
+    await poll()
+    expect(ids()).toEqual([TEMP])
+  })
+
+  it('a hung reconciliation is abandoned 15 s after its last answer and polling carries on', async () => {
+    seed(RETRO_A, [card('c1', { author_id: OTHER })])
+    mountHook()
+    await flush()
+    server.hanging.set('retro_groups', new Set([2])) // the next full reconciliation
+    await tick(POLL_INTERVALS.healthyFullMs)
+    serverDelete('c1')
+
+    await tick(POLL_STALL_MS)
+    expect(ids()).toEqual([])
+  })
+
+  it('after unmount nothing is requested any more', async () => {
+    seed(RETRO_A, [])
+    const hook = mountHook()
+    await flush()
+    server.held.add('retro_cards')
+    await tick(POLL_INTERVALS.healthyFullMs) // in flight
+    hook.unmount()
+    const m = mark()
+    await tick(5 * 60_000)
+    expect(server.requests.length).toBe(m)
+  })
+})
+
+describe('adaptive polling: drift detection', () => {
+  async function healthyBoard() {
+    seed(RETRO_A, [card('c1', { author_id: OTHER }), card('c2', { author_id: OTHER })])
+    mountHook()
+    await flush()
+  }
+  /** Fulls per minute from now: 12 while degraded, 3 (plus 3 retro checks) while healthy. */
+  async function cadence() {
+    const m = mark()
+    await tick(60_000)
+    return pollsSince(m)
+  }
+
+  it('a change realtime never delivered switches to 5 s polling for 120 s, then back', async () => {
+    await healthyBoard()
+    serverDelete('c2') // DELETE event missed
+    await tick(POLL_INTERVALS.healthyFullMs) // found here
+    await tick(DRIFT_CONFIRM_MS) // no late event: drift
+    expect(await cadence()).toEqual({ full: 12, retro: 0 })
+
+    await tick(DRIFT_WINDOW_MS) // window over
+    expect(await cadence()).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('no drift when the event arrives a little after the reconciliation', async () => {
+    await healthyBoard()
+    serverDelete('c2')
+    await tick(POLL_INTERVALS.healthyFullMs)
+    await tick(2_000)
+    channel().db('retro_cards', 'DELETE', undefined, { id: 'c2' }) // just late
+    await tick(DRIFT_CONFIRM_MS)
+    expect(await cadence()).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('no drift when the event for a row arrived while the reconciliation was running', async () => {
+    const group = (name: string) => ({ id: 'g1', retro_id: RETRO_A, name, created_at: AT })
+    seed(RETRO_A, [])
+    server.db.retro_groups.push(group('Old'))
+    useRetroStore.setState({ groups: [group('Old')] as never })
+    mountHook()
+    await flush()
+    server.held.add('retro_groups')
+    await tick(POLL_INTERVALS.healthyFullMs) // the reconciliation read 'Old'…
+    server.db.retro_groups[0] = group('New') // …then the rename commits
+    channel().db('retro_groups', 'UPDATE', group('New'), { id: 'g1' }) // and its event arrives
+    server.held.clear()
+    await release('retro_groups') // the older read changes the row (RN-047), but realtime is fine
+
+    await tick(DRIFT_CONFIRM_MS + 1_000)
+    expect(await cadence()).toEqual({ full: 3, retro: 3 })
+    expect(store().groups[0].name).toBe('New') // the next reconciliation reads it again
+  })
+
+  it('no drift from initial hydration or a reconnect catch-up', async () => {
+    seed(RETRO_A, [card('c1', { author_id: OTHER })])
+    server.db.retro_cards.push(card('c-new', { author_id: OTHER }) as Row) // joined the board before the channel
+    mountHook()
+    await flush()
+    expect(ids()).toEqual(['c-new', 'c1'])
+
+    status('CHANNEL_ERROR')
+    serverDelete('c1') // while disconnected
+    status('SUBSCRIBED')
+    await flush()
+    expect(ids()).toEqual(['c-new'])
+    await tick(DRIFT_CONFIRM_MS)
+    expect(await cadence()).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('no drift from a pending creation, its realtime echo, or a placeholder expiring', async () => {
+    seed(RETRO_A, [])
+    const create = deferred<{ card?: CardRow; error?: string }>()
+    h.createCard.mockReturnValue(create.promise)
+    await mountBoard()
+    await addCardViaUi('idea')
+    server.db.retro_cards.push(card(TEMP, { content: 'idea' }) as Row) // committed, answer pending
+    channel().broadcast('card_sync', { action: 'insert', card: card(REAL, { author_id: OTHER, content: '' }) })
+
+    await tick(POLL_INTERVALS.healthyFullMs) // sees the pending row; the placeholder expires
+    channel().db('retro_cards', 'INSERT', card(TEMP, { content: 'idea' }))
+    create.resolve({ card: card(TEMP, { content: 'idea' }) })
+    await flush()
+    await tick(DRIFT_CONFIRM_MS)
+    expect(ids()).toEqual([TEMP])
+    expect(await cadence()).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('no drift from a local edit and its echo', async () => {
+    seed(RETRO_A, [card('c1', { content: 'old' })])
+    h.updateCardContent.mockImplementation(async (id: string, content: string) => {
+      serverUpdate(id, { content })
+      return { success: true }
+    })
+    await mountBoard()
+    await editCardViaUi('new')
+    await tick(POLL_INTERVALS.healthyFullMs)
+    channel().db('retro_cards', 'UPDATE', card('c1', { content: 'new' }), { id: 'c1' })
+    await tick(DRIFT_CONFIRM_MS)
+    expect(byId('c1')?.content).toBe('new')
+    expect(await cadence()).toEqual({ full: 3, retro: 3 })
+  })
+})
+
+// ================================================================ PR 5 review round 1
+
+describe('PR5 CR-01 a retro read before a newer change does not overwrite it', () => {
+  async function heldRetroCheck(phase = 'write') {
+    seed(RETRO_A, [])
+    useRetroStore.setState({ retro: retroRow(RETRO_A, phase) })
+    server.db.retros[0] = { ...server.db.retros[0], phase }
+    mountHook()
+    await flush()
+    server.held.add('retros')
+    await tick(POLL_INTERVALS.healthyRetroMs) // the retro check reads the row, answer delayed
+  }
+
+  it('reviewer repro: a stale retro answer does not undo a newer phase', async () => {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+
+    server.held.add('retros')
+    await tick(10000)
+
+    phaseEvent('group')
+    await flush()
+
+    expect(store().retro?.phase).toBe('group')
+
+    await release('retros')
+
+    expect(store().retro?.phase).toBe('group')
+  })
+
+  it('a backward phase change is kept as well (no phase ordering)', async () => {
+    await heldRetroCheck('vote')
+    phaseEvent('group')
+    await flush()
+    await release('retros') // reads 'vote'
+    expect(store().retro?.phase).toBe('group')
+  })
+
+  it.each([
+    ['moderator', { moderator_id: OTHER }],
+    ['phase start time', { phase_started_at: '2026-02-02T00:00:00Z' }],
+  ])('a %s change delivered during the read is kept', async (_name, change) => {
+    await heldRetroCheck()
+    Object.assign(server.db.retros[0], change)
+    channel().db('retros', 'UPDATE', { ...server.db.retros[0] }, { id: RETRO_A })
+    await release('retros')
+    expect(store().retro).toMatchObject(change)
+  })
+
+  it('a local discussion-card change outlives a stale read, even after its short guard', async () => {
+    await heldRetroCheck('discuss')
+    act(() => store().setLocalDiscussionCard('c9'))
+    Object.assign(server.db.retros[0], { current_discussion_card_id: 'c9' })
+    await tick(5_000) // beyond LOCAL_DISCUSSION_CARD_GUARD_MS
+    await release('retros') // read before the change: null
+    expect(store().retro?.current_discussion_card_id).toBe('c9')
+  })
+
+  it('a stale read during a reconnect is ignored and the catch-up reads the current row', async () => {
+    await heldRetroCheck()
+    status('CHANNEL_ERROR')
+    phaseEvent('vote') // committed (and, say, delivered just before the drop)
+    status('SUBSCRIBED') // catch-up queued behind the held check
+    server.held.clear()
+    const m = mark()
+    await release('retros')
+    expect(store().retro?.phase).toBe('vote')
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+  })
+
+  it('a read with no newer change still applies (a missed change is still found)', async () => {
+    await heldRetroCheck()
+    server.db.retros[0] = { ...server.db.retros[0], phase: 'group' } // no event
+    server.held.clear()
+    await release('retros', 0, { data: { ...server.db.retros[0] }, error: null })
+    expect(store().retro?.phase).toBe('group')
+  })
+})
+
+describe('PR5 CR-02 an earlier event for a row does not hide a different missed change', () => {
+  it('reviewer repro: an UPDATE does not mask a later missed DELETE', async () => {
+    seed(RETRO_A, [card('c1', { author_id: OTHER })])
+    mountHook()
+    await flush()
+
+    await tick(1000)
+    serverUpdate('c1', { content: 'changed' })
+
+    channel().db(
+      'retro_cards', 'UPDATE',
+      { ...serverCard('c1') },
+      { id: 'c1' }
+    )
+
+    await tick(1000)
+    serverDelete('c1')
+    await tick(23000)
+
+    expect(ids()).toEqual([])
+
+    const m = mark()
+    await tick(60000)
+
+    expect(pollsSince(m)).toEqual({ full: 12, retro: 0 })
+  })
+
+  it('an UPDATE does not mask a later, different missed UPDATE', async () => {
+    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'one' })])
+    mountHook()
+    await flush()
+    await tick(1000)
+    serverUpdate('c1', { content: 'two' })
+    channel().db('retro_cards', 'UPDATE', { ...serverCard('c1') }, { id: 'c1' })
+    await tick(1000)
+    serverUpdate('c1', { content: 'three' }) // missed
+    await tick(23000)
+    expect(byId('c1')?.content).toBe('three')
+
+    const m = mark()
+    await tick(60000)
+    expect(pollsSince(m)).toEqual({ full: 12, retro: 0 })
+  })
+
+  it('restoring exactly what realtime delivered is still not drift', async () => {
+    const group = (name: string) => ({ id: 'g1', retro_id: RETRO_A, name, created_at: AT })
+    seed(RETRO_A, [])
+    server.db.retro_groups.push(group('Old'))
+    useRetroStore.setState({ groups: [group('Old')] as never })
+    mountHook()
+    await flush()
+    await tick(1000)
+    server.db.retro_groups[0] = group('New')
+    channel().db('retro_groups', 'UPDATE', group('New'), { id: 'g1' })
+    act(() => store().updateGroup(group('Old') as never)) // a stale local overwrite (RN-047)
+    await tick(19000) // the next full reconciliation restores 'New'
+    expect(store().groups[0].name).toBe('New')
+
+    const m = mark()
+    await tick(60000)
+    expect(pollsSince(m)).toEqual({ full: 3, retro: 3 })
+  })
+})
+
+describe('PR5 CR-03 going offline during a poll', () => {
+  async function offlineDuringPoll() {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+    await tick(10000)
+    server.held.add('retros')
+    await tick(10000) // a full reconciliation is held at the retro row
+    networkOnline = false
+    window.dispatchEvent(new Event('offline'))
+  }
+
+  it('reviewer repro: the active poll stops; nothing more is requested', async () => {
+    seed(RETRO_A, [])
+    mountHook()
+    await flush()
+
+    await tick(10000)
+    server.held.add('retros')
+    await tick(10000)
+
+    networkOnline = false
+    window.dispatchEvent(new Event('offline'))
+
+    const m = mark()
+    await release('retros')
+    await tick(1000)
+
+    expect(server.requests.slice(m)).toEqual([])
+  })
+
+  it('its late answer writes nothing to the store', async () => {
+    await offlineDuringPoll()
+    await release('retros', 0, { data: { ...server.db.retros[0], phase: 'vote' }, error: null })
+    expect(store().retro?.phase).toBe('write')
+  })
+
+  it('no watchdog restart, trigger or queued poll while offline', async () => {
+    await offlineDuringPoll()
+    const m = mark()
+    phaseEvent('group')
+    status('SUBSCRIBED')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await tick(5 * 60_000)
+    expect(server.requests.slice(m)).toEqual([])
+  })
+
+  it('back online: exactly one full reconciliation, then the normal schedule', async () => {
+    await offlineDuringPoll()
+    await tick(60_000)
+    server.held.clear()
+    const m = mark()
+    setOnline(true)
+    await flush()
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
+    await release('retros') // the abandoned answer changes nothing
+    expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
   })
 })
