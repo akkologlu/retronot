@@ -1,0 +1,16 @@
+-- Invite codes can only be read by members of their team.
+--
+-- The rule "Anyone can view invite by token" (005) was meant to show an
+-- invitation to whoever has its code, but its condition is just "true": every
+-- code of every team could be listed without knowing one, even without signing
+-- in, and used to join.
+--
+-- Run it only when the application version that uses invite_team_name() (066)
+-- is live: the invite page of older versions reads the table through this rule
+-- and would call every link expired. Members keep "Team members can view
+-- invite links"; joining uses join_team_via_invite(), which needs no rule.
+--
+-- Changes no data: existing links keep working. Safe to repeat. Checked by
+-- POL-09 of 995.
+-- Undo: supabase/operations/rollback_067_invite_codes.sql
+DROP POLICY IF EXISTS "Anyone can view invite by token" ON public.invite_links;
