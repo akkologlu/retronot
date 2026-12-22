@@ -7,7 +7,9 @@ import { PhaseControls } from '@/components/retro/phase-controls'
 import PreviousActionItems from '@/components/retro/previous-action-items'
 import { CarriedActionItems } from '@/components/retro/carried-action-items'
 import { resolvePreviousActionItem } from '@/app/actions/retro'
+import { mergeReviewDecisions, type Decision } from '@/lib/action-review'
 import { parseRetroConfig } from '@/lib/schemas'
+import { saveDueDate } from '@/lib/store/due-date-writes'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/supabase'
@@ -16,10 +18,17 @@ type ParticipantWithUser = Database['public']['Tables']['retro_participants']['R
   users?: { full_name: string | null; email: string | null } | null
 }
 
+/** The retro on screen, if it is still the one a request was sent for. */
+const currentRetro = (retroId: string) => {
+  const { retro } = useRetroStore.getState()
+  return retro?.id === retroId ? retro : null
+}
+
 export default function ReviewPhase() {
-  const { retro, setRetro, actionItems, participants, updateActionItem, removeActionItem } = useRetroStore()
+  const { retro, setRetro, actionItems, participants, addActionItem, removeActionItem } = useRetroStore()
   const [userId, setUserId] = useState<string | null>(null)
-  const [isResolving, setIsResolving] = useState(false)
+  // The retro a decision is being saved for: another retro is not blocked by it.
+  const [resolvingFor, setResolvingFor] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -31,43 +40,45 @@ export default function ReviewPhase() {
 
   if (!retro) return null
 
+  const retroId = retro.id
+  const isResolving = resolvingFor === retroId
   const review = parseRetroConfig(retro.config).previousActionReview
   const isModerator = !!userId && (retro.moderator_id ?? retro.created_by) === userId
   const total = review?.items.length ?? 0
   const pendingCount = review?.items.filter(i => i.status === 'pending').length ?? 0
   const carriedItems = actionItems.filter(item => item.carried_over_from)
 
-  const handleResolve = async (itemId: string, decision: 'done' | 'carried' | 'dropped') => {
-    setIsResolving(true)
+  const handleResolve = async (itemId: string, decision: Decision) => {
+    setResolvingFor(retroId)
     try {
-      const result = await resolvePreviousActionItem(retro.id, itemId, decision)
-      if (result.error) throw new Error(result.error)
-      const latest = useRetroStore.getState().retro
-      if (latest && result.config !== undefined) setRetro({ ...latest, config: result.config })
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update action item')
+      const result = await resolvePreviousActionItem(retroId, itemId, decision)
+      const latest = currentRetro(retroId)
+      if (!latest) return
+      // A refused decision can bring news too: the outcome already on record.
+      const config = mergeReviewDecisions(latest.config, result.config)
+      if (config !== latest.config) setRetro({ ...latest, config })
+      if (result.error) toast.error(result.error)
+    } catch {
+      // The answer was lost. Deciding again is safe.
+      if (currentRetro(retroId)) toast.error('Failed to update action item')
     } finally {
-      setIsResolving(false)
+      setResolvingFor(current => (current === retroId ? null : current))
     }
   }
 
-  const handleDueDateChange = async (id: string, dueDate: string | null) => {
+  const handleDueDateChange = (id: string, dueDate: string | null) => {
     const item = actionItems.find(i => i.id === id)
-    if (!item) return
-    updateActionItem({ ...item, due_date: dueDate })
-    const { error } = await createClient().from('action_items').update({ due_date: dueDate }).eq('id', id)
-    if (error) {
-      updateActionItem(item)
-      toast.error('Failed to update due date')
-    }
+    if (item) saveDueDate(item, dueDate)
   }
 
   const handleDeleteActionItem = async (id: string) => {
+    const item = actionItems.find(i => i.id === id)
+    if (!item) return
     removeActionItem(id)
-    try {
-      const { error } = await createClient().from('action_items').delete().eq('id', id)
-      if (error) throw error
-    } catch {
+    const { data, error } = await createClient().from('action_items').delete().eq('id', id).select('id')
+    if ((error || !data?.length) && currentRetro(retroId)) {
+      // If it is really gone, the next sync removes it again.
+      addActionItem(item)
       toast.error('Failed to delete action item')
     }
   }

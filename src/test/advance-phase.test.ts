@@ -31,7 +31,7 @@ function builder(table: string) {
       return chain
     },
   }
-  for (const method of ['select', 'eq', 'neq', 'is', 'order', 'limit']) {
+  for (const method of ['select', 'eq', 'neq', 'is', 'in', 'order', 'limit']) {
     chain[method] = (...args: unknown[]) => {
       query.calls.push([method, args])
       return chain
@@ -44,6 +44,8 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: { id: MODERATOR } } }) },
     from: (table: string) => builder(table),
+    // reviewable_action_items: the same rows the table answers with
+    rpc: async () => ({ data: ((db.results['action_items.list'] as { data: { id: string }[] | null }).data ?? [{ id: 'ai-1' }]).map((i) => i.id), error: null }),
   }),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))

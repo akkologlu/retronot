@@ -142,6 +142,8 @@ export default function DiscussPhase() {
       completed: false,
       created_at: new Date().toISOString(),
       carried_over_from: null,
+      resolution: null,
+      resolved_at: null,
     })
     setNewActionItem('')
     setAssigneeId('')

@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { inviteRatelimit } from '@/lib/ratelimit'
 import { INVITE_EXPIRY_MS, INVITE_TOKEN_BYTES } from '@/lib/constants'
-import { CreateTeamSchema } from '@/lib/schemas'
+import { CreateTeamSchema, isValidUUID } from '@/lib/schemas'
 
 export async function createTeam(formData: FormData) {
   const supabase = await createClient()
@@ -91,16 +91,21 @@ export async function leaveTeam(teamId: string) {
 }
 
 export async function toggleActionItem(itemId: string, completed: boolean) {
+  if (!isValidUUID(itemId)) return { error: 'Invalid ID' }
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'Not authenticated' }
 
-  const { error } = await supabase
+  // An action closed in a review stays as the review left it.
+  const { data, error } = await supabase
     .from('action_items')
     .update({ completed })
     .eq('id', itemId)
+    .is('resolution', null)
+    .select('id')
 
   if (error) return { error: error.message }
+  if (!data?.length) return { error: 'This action item was closed in a retro review or no longer exists' }
   revalidatePath('/teams', 'layout')
   return { success: true }
 }

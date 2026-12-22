@@ -2,9 +2,8 @@
 
 import { CheckCircle2, RefreshCw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import type { Decision } from '@/lib/action-review'
 import type { PreviousActionReview } from '@/lib/schemas'
-
-type Decision = 'done' | 'carried' | 'dropped'
 
 interface Props {
   review: PreviousActionReview

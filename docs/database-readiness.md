@@ -3,21 +3,25 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 058. It contains no
+This document describes the repository as of migration 062. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `058`.
+All schema changes live in `supabase/migrations/`, numbered `001` to `062`.
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`058` | Incremental changes applied on top of either of the above. |
+| `030`–`062` | Incremental changes applied on top of either of the above. |
 
-`supabase/checks/` holds ad-hoc SQL snippets and the readiness check
-`995_verify_production_readiness.sql`. Nothing in `checks/` is a migration.
+`supabase/checks/` holds ad-hoc SQL snippets, the readiness check
+`995_verify_production_readiness.sql` and the data check
+`994_action_item_review_preflight.sql` (section 10). `supabase/operations/`
+holds two scripts that pause and resume action item reviews (section 10).
+Nothing in these two folders is a migration. `supabase/tests/` holds tests that need a real PostgreSQL
+(section 11).
 
 Migrations the current application code depends on most directly:
 
@@ -29,11 +33,16 @@ Migrations the current application code depends on most directly:
 | `056` | policy "Team members can view cards" | team members who are not participants |
 | `057` | `review` in the `retros.phase` check; moderator-only action item INSERT and DELETE policies | review phase, action items |
 | `058` | `retro_presence`, `touch_participant`, `mark_participant_away`, the current `claim_moderator`, `transfer_moderator`, trigger `guard_moderator_id` | moderator heartbeat and hand-over (`lib/heartbeat.ts`, `/api/retro/[id]/away`) |
+| `059` | `action_items.resolution`, `resolved_at`, `reviewable_action_items`, `action_review_is_required`, `resolve_previous_action_item`; `action_items.card_id` becomes `ON DELETE SET NULL` | action item review (`actions/retro.ts`), team page, health page |
+| `060` | back-fill of `resolution` from earlier reviews; repeatable | team page, health page |
+| `061` | unique index `action_items_one_successor` | at most one carried copy per action |
+| `062` | triggers `guard_action_item_resolution`, `guard_action_review` | refuse direct API writes around the review |
 
 The application also depends on names that are easy to miss:
 
 - PostgREST calls functions with **named arguments**, so argument names
-  (`p_retro_id`, `p_token`, `p_group_id`, `p_new_user_id`) are part of the API.
+  (`p_retro_id`, `p_token`, `p_group_id`, `p_new_user_id`, `p_item_id`,
+  `p_decision`) are part of the API.
 - `actions/retro.ts` embeds `users!action_items_assigned_to_user_id_fkey`, so
   that foreign key must keep this exact name (it is the default name created
   by `033`).
@@ -53,12 +62,14 @@ Consequences, verified by applying the files to an isolated PostgreSQL
 (PGlite 0.6.3 with stand-ins for the Supabase roles and the `auth`, `storage`
 and realtime objects):
 
-- Applying every file `001`–`058` in order **fails at `029`**
+- Applying every file in order, `001` onwards, **fails at `029`**
   (`relation "users" already exists`). The directory therefore cannot be
   replayed as-is, for example by `supabase db reset` or `supabase db push` on
   an empty database.
-- The two histories produce **different** schemas. Both pass the readiness
-  check, but they are not identical. Known differences:
+- The two histories produce **different** schemas. Known differences:
+  - A database built from the baseline has the policy "Participants can view
+    other participants", which makes most reads by signed-in users fail
+    (section 3). `008` removes it from the incremental history.
   - Only the incremental history has the trigger `on_group_dissolution` on
     `retro_cards` (created by `017`, never dropped). The baseline does not.
     The application dissolves groups through `dissolve_group_if_empty()`
@@ -76,7 +87,7 @@ and realtime objects):
   until the readiness check has been run (section 5).
 
 Consolidating the history and making the setup reproducible is tracked as
-**RN-031**. Until then, do not rename, move, delete or edit existing
+**RN-031 (high priority**, because of the defect in section 3). Until then, do not rename, move, delete or edit existing
 migrations, and do not restructure the baseline.
 
 `src/types/supabase.ts` is maintained by hand, not generated. It lists
@@ -84,14 +95,28 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-**Canonical sequence (until RN-031):** `029_baseline.sql`, then `030` …
-`058` in order. Applied end to end in the isolated environment described
-above, it passes every required check of the readiness check.
+There are two sequences. Both apply without errors up to `062`, checked on
+PostgreSQL 17.12, but only one gives a working application today:
 
-The legacy sequence `001` … `028` followed by `030` … `058` (skipping `029`)
-also applies without errors, but produces a different schema (section 2);
-its only required finding is a WARN for `on_group_dissolution`. Use it only
-to reproduce a database that was built that way.
+| Sequence | Signed-in users can read their retros | Required findings of the readiness check |
+|---|---|---|
+| `001` … `028`, then `030` … `062` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `062` | **no** | `POL-05` FAIL |
+
+**Known defect, RN-031, high priority.** `029` creates the policy
+"Participants can view other participants" on `retro_participants`, whose
+condition reads `retro_participants` itself. PostgreSQL refuses every query it
+applies to, with `infinite recursion detected in policy for relation
+"retro_participants"`, and the policies of `retros` and `action_items` read
+that table too. The incremental history has the same policy in `001` but drops
+it in `008`. The defect is as old as `029`: it is there with `029` … `058` and
+is neither caused nor changed by `059`–`062`. Earlier versions of this document
+called this the canonical sequence; the check that supported that looked at the
+catalog only and did not read as a signed-in user.
+
+**Until RN-031 is done, use the first sequence for a fresh database.** RN-031
+has to correct the policy with a new migration and consolidate the history. It
+does not affect a database whose readiness check shows `POL-05` PASS.
 
 Steps:
 
@@ -100,11 +125,12 @@ Steps:
    `supabase_realtime` publication. Do not create them yourself.
 2. Make sure the `uuid-ossp` extension is enabled (`029` also runs
    `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).
-3. Apply the canonical sequence in order, one file at a time, stopping at
+3. Apply the first sequence in order, one file at a time, stopping at
    the first error. In the SQL editor, run each file as a whole.
 4. Reload the API schema cache (`NOTIFY pgrst, 'reload schema';`, or restart
    the API from the dashboard).
-5. Run the readiness check (section 5). `SUM-00` should be PASS.
+5. Run the readiness check (section 5). `SUM-00` should be WARN, with
+   `TRG-07` as its only finding.
 
 Because `029` sits between `028` and `030`, the Supabase CLI cannot apply
 this directory unattended. Do not "fix" this by editing or renumbering
@@ -249,7 +275,15 @@ delivery, data and configuration outside the schema are not covered.
 Some results need context:
 
 - `TRG-07` WARN on a database built from `001`–`028`: expected, see section 2.
-- `HIST-01` WARN or UNKNOWN: the CLI history does not record `056`–`058`, or
+- `POL-05` FAIL on a database built from `029`: the defect described in
+  section 3. Signed-in users cannot read retros there.
+- `CAR-02`, `FN-18`, `FN-19`, `FN-23`, `TRG-08` and `TRG-09` FAIL between the
+  steps of section 10: expected until `061` and `062` are applied.
+- `CAR-03` FAIL: a constraint of `059` is missing or checks something else;
+  WARN: it is right, but existing rows were never validated.
+- `CAR-04` WARN: action item reviews are paused (section 10).
+- `SEC-02` WARN: a `SECURITY DEFINER` function that no migration creates.
+- `HIST-01` WARN or UNKNOWN: the CLI history does not record `056`–`062`, or
   cannot be read. That is normal if migrations were run in the SQL editor;
   the schema rows decide.
 - `STO-02` UNKNOWN: the current role cannot reliably read `storage.buckets`.
@@ -279,6 +313,10 @@ membership, table settings and the seeded rows before and after:
 data, but only when first applied; when repeated they fail before reaching
 that step. "No measurable change" covers only what was compared; it does not
 make a migration safe to repeat.
+
+Of the later migrations, `059`, `061` and `062` fail when repeated (an object
+already exists) and change nothing. `060` is written to be repeated
+(section 10).
 
 So:
 
@@ -336,3 +374,288 @@ So:
 - [ ] The API schema cache was reloaded after the schema change.
 - [ ] After deployment, the affected flows were checked by hand (sign-in,
       joining a retro, phase changes, action items, moderator hand-over).
+
+## 10. Rolling out `059`–`062` (action item review)
+
+A review decision is one database transaction since `059`, and its outcome is
+kept on the action in `resolution`:
+
+| Outcome | `completed` | `resolution` | Listed and counted |
+|---|---|---|---|
+| Open | false | NULL | yes, as open |
+| Completed on the team page | true | NULL | yes, as completed |
+| Done in a review | true | `done` | yes, as completed; cannot be reopened |
+| Carried over (the original) | false | `carried` | no; its successor is a normal open action |
+| Dropped | false | `dropped` | no |
+
+### What counts as proof
+
+Until `062`, every team member could write a review (`retros.config`) through
+the API. A decision that is only recorded there is therefore never turned into
+a `resolution`: not by the back-fill, and not when someone repeats the decision.
+`action_review_evidence()` decides what the data proves about an action without a
+resolution:
+
+| Result | Condition |
+|---|---|
+| `open` | not completed, no successor, no review says it was decided |
+| `done` | completed, no successor, no review says anything else |
+| `carried` | not completed, exactly one successor, in another retro of the same team, and the intact review of **that** retro says "carried"; no review says anything else |
+| `ambiguous` | everything else, including a malformed review that lists the action |
+
+`060` writes **only** the `carried` category. Nothing is marked as done or
+dropped automatically. An ambiguous action cannot be put into a new review; if it
+is already in one, deciding it fails with "An administrator has to decide it by
+hand", and changes nothing.
+
+### When a review may start, and what stays valid
+
+When a retro leaves the lobby, the database compares the review with the open
+actions of the last finished retro of the team that is not archived. It has to
+list **exactly** those: each one once, pending and with its current text, in any
+order. If there are none, the retro starts writing; if there are any, it cannot
+leave the lobby without the review. When something changed after the application
+read the list, the request is refused and trying again works.
+
+`reviewable_action_items()` returns the list as one value, so the row limit of the
+API does not cut it off. The application loads the texts in parts and refuses to
+start if one is missing. Actions with contradicting records (`ambiguous`) are not
+on the list; the preflight reports them.
+
+Only members and the owner of the team get the list. Someone who has left the team
+and still moderates the retro gets an empty one, and can neither start the review
+nor skip it: the database finds out on its own whether there is one, and only
+says so. A member has to take over as moderator. Without open actions the retro
+starts as usual.
+
+This applies to that moment only. Afterwards the review stays valid when that
+retro is archived, when another one finishes, and when the moderator goes from
+writing back to the review.
+
+### Completing an action that is under review
+
+The moderator of a running review cannot complete an action on the team page while
+that review lists it as pending; the error says to decide it there. The first
+request of "done" in the application from before `059` is the same request, and
+accepting it would leave a decision half saved. Other members can complete the
+action as before, and the review then records it as done.
+
+### Deleting a card
+
+Before `059`, deleting a card deleted the actions made from it. That also
+happened when the author of the card left the team, because their cards are
+deleted then. Now the action stays and only loses its card (`card_id` NULL).
+
+**Changed behaviour for open actions:** they stay as well. They remain on the
+team page and in the next review, without the card's text. The discussion and
+the summary list actions under their card, so they do not show them there.
+A moderator who does not want the action can drop it in the next review.
+
+Considered and not chosen: refusing to delete such a card (breaks deleting one's
+own card and leaving a team); keeping the cascade for open actions only (a card's
+author could still delete an action that only the moderator may delete, `057`);
+marking cards as deleted (every query and policy on cards would have to change).
+
+### Pausing reviews
+
+The old and the new application must never review at the same time.
+`supabase/operations/pause_action_review.sql` makes the database refuse every
+review write, from any version, on the schema before and after `059`:
+
+- a retro with actions to review **waits in the lobby**, with an error that says so.
+  Its review is not skipped. Retros without any start as usual;
+- reviews cannot be started, reopened, decided or edited, and nothing can be
+  carried over. After `059`, retros in their review phase wait;
+- **temporary restriction:** nobody can complete an action on the team page while a
+  running review lists it as pending. The old application's "done" starts with that
+  request, and the database cannot tell the two apart. All other actions can be
+  completed.
+
+It first waits for requests that are being saved; if that takes longer than 10
+seconds it gives up and changes nothing.
+
+**Before `059`, it refuses while any retro is in its review phase**, and names up to
+20 of them. This does not depend on what their review contains, and includes
+archived retros. In the old application, "done" and "carry over" are two requests:
+the action, then the review. Between them a decision is half saved, and looks the
+same as damaged history. So nothing is repaired or guessed: the first rollout waits
+until all reviews are completed. A review that starts at the same moment either
+comes first, and the pause refuses, or it is refused itself.
+
+From `059` on a decision is one transaction. A pause then works with running
+reviews, for example for a rollback, and leaves them as they are.
+
+The script never changes a review or an action. When it refuses, it changes
+nothing at all.
+
+`supabase/operations/resume_action_review.sql` ends the pause. It refuses to while
+the function, the index or a guard is missing. It cannot see which application is
+running: that is for you to check.
+
+### Order
+
+1. Run the preflight (`supabase/checks/994_action_item_review_preflight.sql`) and
+   keep the result. Settle `P-01`, because it blocks `061`, and decide the others
+   (below). This can be done days before.
+2. Take a backup, or confirm point-in-time recovery.
+3. Have all running reviews completed in the application. `P-12` counts them. The
+   moderator decides every item and **continues to writing**; deciding alone is not
+   enough. If the moderator is gone, a participant who opens the retro takes over
+   automatically. A review that cannot be read shows no items; the moderator can
+   continue directly.
+   Announce the window, so that nobody starts a new review.
+4. Run `pause_action_review.sql`. **Never apply `059` without it.** If it says "Not
+   paused", go back to step 3; nothing was changed. From here on, teams with open
+   actions cannot start a retro: keep it short.
+5. Run the preflight again, and settle what is new (see "Two tabs" below).
+6. Apply `059`, `060`, `061` and `062`.
+7. Run the readiness check. `CAR-04` WARN is expected, nothing else may be new.
+8. Deploy the application. **Wait until no instance of the old one is left.**
+9. **Run the preflight once more**, after the last old instance is gone and before
+   resuming: a delayed request may have arrived since step 5. Settle what is new.
+10. Run `resume_action_review.sql`, the readiness check, and try a review by hand.
+
+**Two tabs.** One case can still leave an old decision half saved after a successful
+pause: a moderator decides an item in one tab, and while that request hangs,
+completes the whole review in another tab. The delayed request is refused, but an
+action it had already completed or carried stays that way and contradicts the review.
+The preflight reports it as `P-04` ("done") or `P-03` ("carry over"), and a person
+decides. In the same way, a delayed "done" whose first request arrives after the
+pause completes the action, like ticking it on the team page. Waiting a few minutes
+between steps 3 and 4 makes both unlikely.
+
+`059` and `061` lock `action_items` (and `059` also `retro_cards`) while they scan
+it, which is brief at the size of these tables.
+
+### Which application works with which schema
+
+| | up to `058` | `059` or later, paused | `062`, not paused |
+|---|---|---|---|
+| Old application | works | works; retros with something to review wait | **do not run**: every decision is refused, and a retro whose previous one has resolved actions cannot leave the lobby |
+| New application | **do not run**: no retro of a team can leave the lobby; nothing is half written | works; retros with something to review wait | works |
+
+**An old instance that is still running after step 10** cannot carry an action
+twice, undo or contradict a recorded decision, or skip a review: the guards refuse
+what it writes, normally at the first request. One exception is known. If the
+moderator of a running review changes between the two requests of an old "done",
+the first one is accepted and the second one refused. The action is then completed
+while the review still lists it as pending. The new moderator repairs this by
+deciding the item: whatever they choose, "done" is recorded. The preflight does not
+report it, because nothing contradicts. This is why step 8 waits for the old
+instances, and not only for the new ones.
+
+### Going back to the old application
+
+Never drop the guards of `062`, the columns, or the index. The old application
+ignores `resolution`: without the guards it offers dropped and carried actions
+again and carries them a second time.
+
+**If it will take longer than a few hours, do not go back that far.** Deploy a
+version of the new application with the faulty change reverted, but with
+`resolve_previous_action_item()` still in use. It needs no pause and no database
+change, and nobody waits.
+
+Otherwise:
+
+1. Run `pause_action_review.sql` **first**, while the new application is live.
+2. Deploy the old application. Reviews stay paused for as long as it is live.
+
+Do not move waiting retros on by hand. A review that is left with pending items is
+lost once the retro is past writing, and the next retro only looks at the one
+before it.
+
+What to expect meanwhile:
+
+- Teams with open actions from their last retro cannot start a new one, and retros
+  in their review wait. Nothing they have to review is lost.
+- The restriction on completing actions (above) applies.
+- The old team and health pages show dropped and carried actions as open again and
+  count them, but ticking them off is refused. Nothing that was decided changes.
+
+If a team cannot wait, its members can complete finished actions on the team page,
+as long as no running review lists them. For the others, ask the moderator for each
+decision and record "dropped" with the second statement under "Findings of the
+preflight", with `resolved_at = now()`. When nothing is open any more, the retro can
+start. Carrying over is not possible during a pause; a retro in its review phase
+has to wait.
+
+To go forward again: deploy the new application, wait until no old instance is
+left, run the preflight and the readiness check, then `resume_action_review.sql`.
+Waiting retros start with their review, and interrupted reviews go on.
+
+If a rollout is abandoned before `059` was applied, end the pause with:
+
+```sql
+DROP TRIGGER action_review_paused ON public.action_items;
+DROP TRIGGER action_review_paused ON public.retros;
+DROP FUNCTION public.action_review_paused();
+DROP FUNCTION public.action_item_review_paused();
+```
+
+Do not do this once `059` has been applied.
+
+### Findings of the preflight
+
+Nothing is deleted or guessed. Until a person decides, the application treats
+these actions as if they had never been reviewed, so an original can appear next
+to its copy. A row can have several findings.
+
+| Finding | Changed automatically | Decision needed |
+|---|---|---|
+| `P-01` carried more than once | no | Which copy is the real successor. Unlink the others; they stay as normal actions. **Blocks `061`.** |
+| `P-02` completed and carried | no | Was it done (then unlink the copy) or carried? |
+| `P-03` reviews disagree, or a review and a successor | no | Which decision stands. |
+| `P-04` completed, but a review says dropped or carried | no | Usually `done`: someone completed it afterwards. |
+| `P-05` "carried" without a successor | no | The copy was deleted, or never created. `carried` closes it. |
+| `P-06` successor that does not fit | no | Whether the link is real; otherwise unlink it. |
+| `P-07` malformed review | no | If the retro is still in its review, repair it. |
+| `P-08` review lists an action it had no right to | no | Look into how it got there. |
+| `P-09` "done", but open | no | Reopened on the team page, or the decision was half saved. |
+| `P-10` link and review agree | **yes, `carried`** | None. |
+| `P-11` "dropped", recorded only in the review | no | Approve the list, below. |
+| `P-12` in its review right now | no | Before `059`: complete these reviews, or the pause refuses. |
+| `P-13` successor that no review confirms | no | Was it really carried? |
+| `P-14` review lists a deleted action | no | None. |
+| `P-15` listed by a malformed review | no | Which decision stands. |
+| `P-16` action without a retro or team | no | None. |
+
+After looking at the rows, in the SQL editor. The second statement needs `059`:
+
+```sql
+-- P-01, P-02, P-06, P-13: keep the copy, but no longer as a successor.
+UPDATE public.action_items SET carried_over_from = NULL WHERE id = '<copy>';
+
+-- Record a decision: 'done', 'carried' or 'dropped'. For P-11 this approves
+-- every id that was looked at.
+UPDATE public.action_items
+SET resolution = '<decision>', completed = ('<decision>' = 'done')
+WHERE id = ANY ('{<id>,<id>}') AND resolution IS NULL;
+```
+
+## 11. Tests on a real PostgreSQL
+
+`npm test` uses an in-memory database without row level security, constraints
+or locks. `supabase/tests/` runs the same review scenarios, and tests of
+concurrency, authorization, migrations and both checks, on a local PostgreSQL
+17 with the real migrations.
+
+It needs a throwaway server on `127.0.0.1` with a password-less superuser
+`postgres`, and the `pg` package in a folder outside the repository. `setup.mjs`
+**drops and recreates** the databases `review_058`, `review_060`, `review_062`,
+`review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
+reach a remote database.
+
+```bash
+export PG_DIR=/path/to/folder-with-pg PG_PORT=55432
+# The application from before 059, for mixed-versions.test.ts (skipped without it).
+# It has to be inside the checkout. Delete it afterwards: `npm test` finds its tests too.
+mkdir old-app && git archive 742275a src | tar x -C old-app
+export OLD_APP_DIR="$PWD/old-app"
+node supabase/tests/setup.mjs
+npx vitest run --config supabase/tests/vitest.config.mts
+# The scenarios against another stage of the rollout:
+PG_DATABASE=review_060 npx vitest run --config supabase/tests/vitest.config.mts src/test/action-item-review.test.tsx
+```
+
+`bootstrap.sql` stands in for the roles and schemas Supabase provides. PostgREST
+and realtime are not part of these tests.
