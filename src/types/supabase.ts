@@ -408,6 +408,10 @@ export interface Database {
         Args: { p_group_id: string };
         Returns: undefined;
       };
+      invite_team_name: {
+        Args: { p_token: string };
+        Returns: string | null;
+      };
       join_team_via_invite: {
         Args: { p_token: string };
         Returns: undefined;

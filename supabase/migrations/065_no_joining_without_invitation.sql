@@ -1,0 +1,15 @@
+-- Nobody joins a team without an invitation or a retro link.
+--
+-- The production database has a rule that no migration creates:
+--   "Users can join teams": INSERT on team_members WITH CHECK (auth.uid() = user_id)
+-- It only asks whether people add themselves, not whether they were invited, so
+-- anybody signed in could join every team whose id they know and read its retros.
+--
+-- The application does not need it. Creating a team is covered by "Owners can
+-- add members"; the invite and retro links use join_team_via_invite() and
+-- join_team_via_retro(), which check the link and do not depend on this rule.
+--
+-- Changes no data: existing memberships stay. Safe to repeat, and does nothing
+-- where the rule does not exist. Checked by POL-08 of 995.
+-- Undo: supabase/operations/rollback_065_team_join.sql
+DROP POLICY IF EXISTS "Users can join teams" ON public.team_members;

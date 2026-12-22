@@ -18,14 +18,10 @@ export default async function InvitePage({
   const { token } = await params
   const { retroId } = await searchParams
 
-  const inviteResult = await supabase
-    .from('invite_links')
-    .select('*, teams(name)')
-    .eq('token', token)
-    .single()
-  const invite = inviteResult.data as (typeof inviteResult.data & { teams: { name: string } | null }) | null
+  // Null for a code that does not exist or has expired.
+  const { data: teamName } = await supabase.rpc('invite_team_name', { p_token: token })
 
-  if (!invite || (invite.expires_at && new Date(invite.expires_at) < new Date())) {
+  if (!teamName) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background p-8 text-center">
         <Logo size="md" />
@@ -82,7 +78,7 @@ export default async function InvitePage({
           </div>
           <CardTitle>You&apos;ve been invited!</CardTitle>
           <CardDescription>
-            Join <strong>{invite.teams?.name}</strong> on RetroNot.
+            Join <strong>{teamName}</strong> on RetroNot.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

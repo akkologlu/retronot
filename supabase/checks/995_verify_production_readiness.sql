@@ -280,7 +280,10 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-24', 'required_action_items', 'uuid', 'p_retro_id uuid', 'uuid[]', 'definer', true,
        ARRAY['archived_at', 'action_review_is_valid', 'carried_over_from'], false, false, '059'),
     ('FN-25', 'action_review_is_required', 'uuid', 'p_retro_id uuid', 'boolean', 'definer', true,
-       ARRAY['auth.uid()', 'moderator_id', 'required_action_items'], false, false, '059')
+       ARRAY['auth.uid()', 'moderator_id', 'required_action_items'], false, false, '059'),
+    -- Visitors who are not signed in see an invitation too, so anon may call it.
+    ('FN-26', 'invite_team_name', 'text', 'p_token text', 'text', 'definer', true,
+       ARRAY['invite_links', 'expires_at', 'p_token'], true, false, '066')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -956,6 +959,18 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   ) AS e (tbl, polname, fn)
   LEFT JOIN policies p ON p.tbl = e.tbl AND p.polname = e.polname
   LEFT JOIN board_access b ON b.policy_oid = p.oid AND b.proname = e.fn
+
+  UNION ALL
+  SELECT 'POL-08', 'policies', 'Nobody joins a team without an invitation or a retro link (065)', 'required',
+    CASE WHEN count(*) FILTER (WHERE p.polname = 'Owners can add members' AND p.polcmd = 'a') = 1
+          AND count(*) FILTER (WHERE p.polname <> 'Owners can add members') = 0 THEN 'PASS' ELSE 'FAIL' END,
+    'exactly one permissive INSERT policy on team_members, "Owners can add members"',
+    coalesce(string_agg('"' || p.polname || '"', ', ' ORDER BY p.polname), 'none'),
+    CASE WHEN count(*) FILTER (WHERE p.polname <> 'Owners can add members') > 0
+         THEN 'Permissive policies are combined with OR, so another one can let people add themselves to any team. Apply migration 065; if it was added under another name, review it.'
+         WHEN count(*) = 0 THEN 'Without it nobody can create a team.' ELSE '' END
+  FROM policies p
+  WHERE p.tbl = 'team_members' AND p.polpermissive AND p.polcmd IN ('a', '*')
 
   UNION ALL
   SELECT 'POL-04', 'policies', 'Every application table except retro_presence has policies', 'required',
