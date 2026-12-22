@@ -94,6 +94,7 @@ class FakeChannel {
   handlers: { type: string; filter: Record<string, string>; cb: (payload: unknown) => void }[] = []
   sent: { type: string; event: string; payload: Record<string, unknown> }[] = []
   status: ((status: string) => void) | null = null
+  state = 'joined'
   constructor(public name: string) {}
   on(type: string, filter: Record<string, string>, cb: (payload: unknown) => void) {
     this.handlers.push({ type, filter, cb })
@@ -397,36 +398,43 @@ afterEach(() => {
 // ---------------------------------------------------------------- broadcasts
 
 describe('what the write phase broadcasts', () => {
-  it('sends nothing while someone types, and no card text when the card is added', async () => {
-    h.createCard.mockResolvedValue({ card: card(TEMP, { content: 'secret thought' }) })
+  const sent = () => (store().realtimeChannel as unknown as FakeChannel).sent
+  const openBox = async () => {
     seed(RETRO_A, [])
     seed(RETRO_A, [])
     await mountBoard()
-    const sent = () => (store().realtimeChannel as unknown as FakeChannel).sent
-
     fireEvent.click(screen.getAllByRole('button', { name: /Add Card/ })[0])
-    const box = screen.getByPlaceholderText('Type your thought...')
+    return screen.getByPlaceholderText('Type your thought...')
+  }
+
+  it('announces typing once, not per key, and never sends the text', async () => {
+    h.createCard.mockResolvedValue({ card: card(TEMP, { content: 'secret thought' }) })
+    const box = await openBox()
     for (const value of ['s', 'secret', 'secret thought']) fireEvent.change(box, { target: { value } })
-    fireEvent.blur(box)
     await flush()
-    expect(sent()).toEqual([])
+    expect(sent().map((m) => [m.event, m.payload.draft])).toEqual([['typing', { column: expect.any(String), length: 1 }]])
 
     fireEvent.keyDown(box, { key: 'Enter' })
     await flush()
-    expect(sent().map((m) => m.event)).toEqual(['card_sync'])
-    expect(sent()[0].payload).toMatchObject({ action: 'insert', card: { id: TEMP, content: '' } })
+    // The card itself ends the indicator: no further typing signal.
+    expect(sent().map((m) => m.event)).toEqual(['typing', 'card_sync'])
+    expect(sent()[1].payload).toMatchObject({ action: 'insert', card: { id: TEMP, content: '' } })
     expect(JSON.stringify(sent())).not.toContain('secret')
   })
 
-  it('sends nothing when writing is cancelled', async () => {
-    seed(RETRO_A, [])
-    seed(RETRO_A, [])
-    await mountBoard()
-    fireEvent.click(screen.getAllByRole('button', { name: /Add Card/ })[0])
-    fireEvent.change(screen.getByPlaceholderText('Type your thought...'), { target: { value: 'never mind' } })
+  it.each(['blur', 'Cancel'])('ends the indicator once on %s', async (how) => {
+    const box = await openBox()
+    fireEvent.change(box, { target: { value: 'never mind' } })
+    if (how === 'blur') fireEvent.blur(box)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await flush()
-    expect((store().realtimeChannel as unknown as FakeChannel).sent).toEqual([])
+    expect(sent().map((m) => m.payload.draft)).toEqual([{ column: expect.any(String), length: 10 }, null])
+  })
+
+  it('sends nothing for a text box that was only opened', async () => {
+    fireEvent.blur(await openBox())
+    await flush()
+    expect(sent()).toEqual([])
   })
 })
 

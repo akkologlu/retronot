@@ -16,6 +16,7 @@ import { CardContentSchema, parseRetroConfig } from '@/lib/schemas'
 import PhaseTimer from '@/components/retro/phase-timer'
 import type { MutationOutcome } from '@/lib/store/card-sync'
 import { cardWriteQueue, withWriteTimeout } from '@/lib/store/card-write-queue'
+import { createTypingSignal } from '@/lib/typing-signal'
 import type { Database } from '@/types/supabase'
 
 type CardRow = Database['public']['Tables']['retro_cards']['Row']
@@ -45,6 +46,7 @@ export default function WritePhase() {
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
   const [user, setUser] = useState<{ id: string } | null>(null)
+  const [typing] = useState(() => createTypingSignal(() => useRetroStore.getState().realtimeChannel))
 
   const supabase = createClient()
 
@@ -93,6 +95,7 @@ export default function WritePhase() {
     // Broadcast optimistic card immediately so other users see it instantly
     // (content stripped — write-phase cards must stay anonymous over the wire)
     sendCardSync({ action: 'insert', card: withoutContent(optimisticCard) })
+    typing.submitted()
 
     let save: CreateResult = { outcome: 'unknown' }
     try {
@@ -355,9 +358,12 @@ export default function WritePhase() {
                   <Textarea
                     placeholder="Type your thought..."
                     value={newCardContent}
-                    // Typing is deliberately not broadcast: one signal per keystroke, delivered
-                    // to everybody, is far more than realtime allows with 15 to 20 writers.
-                    onChange={(e) => setNewCardContent(e.target.value.slice(0, CARD_MAX))}
+                    onChange={(e) => {
+                      const content = e.target.value.slice(0, CARD_MAX)
+                      setNewCardContent(content)
+                      if (user) typing.typed(user.id, column, content.length)
+                    }}
+                    onBlur={() => { if (user) typing.stop(user.id) }}
                     className="min-h-[80px]"
                     autoFocus
                     onKeyDown={(e) => {
@@ -375,7 +381,10 @@ export default function WritePhase() {
                       <Button size="sm" onClick={() => handleAddCard(column)} disabled={newCardContent.length === 0 || newCardContent.length > CARD_MAX}>
                         <Send className="mr-2 h-3 w-3" /> Add
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setActiveColumn(null)}>
+                      <Button size="sm" variant="ghost" onClick={() => {
+                        setActiveColumn(null)
+                        if (user) typing.stop(user.id)
+                      }}>
                         Cancel
                       </Button>
                     </div>

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useRetroStore } from "@/lib/store/retro-store";
 import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
+import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { sameData } from "@/lib/same-data";
 import {
@@ -131,6 +132,16 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     let active = true;
     connection.current = { status: "connecting", joins: 0 };
     useRetroStore.getState().beginCardSync(retroId);
+    // Typing indicators end by themselves: the signal that ends one can get lost.
+    const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const showDraft = (uid: string, draft: TypingDraft | null) => {
+      clearTimeout(draftTimers.get(uid));
+      draftTimers.delete(uid);
+      setDraft(uid, draft);
+      if (draft) {
+        draftTimers.set(uid, setTimeout(() => showDraft(uid, null), TYPING_EXPIRES_MS));
+      }
+    };
     // A database event for a row: realtime is delivering it (drift detection).
     const noteEvent = (table: string, payload: { eventType?: string; new?: object; old?: object }) => {
       const deleted = payload.eventType === "DELETE";
@@ -323,7 +334,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           user_id: string;
           draft: { column: string; length: number } | null;
         };
-        setDraft(user_id, draft ?? null);
+        showDraft(user_id, draft ?? null);
       })
       .on("broadcast", { event: "card_sync" }, ({ payload }) => {
         const { action, card, cardId, oldId } = payload as {
@@ -336,7 +347,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         // they add placeholders and hide deletions until a snapshot decides.
         // "update" adds nothing a known card lacks; "replace" comes from
         // clients that still swap a temporary id for the saved one.
-        if (action === "insert" && card) applyBroadcastCard(card);
+        if (action === "insert" && card) {
+          applyBroadcastCard(card);
+          // The card takes the place of its writer's typing indicator.
+          if (card.author_id) showDraft(card.author_id, null);
+        }
         if (action === "update" && card) applyBroadcastCard(card);
         if (action === "delete" && cardId) applyBroadcastCardDelete(cardId);
         if (action === "replace" && oldId && card)
@@ -363,7 +378,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
               offlineTimers.current.delete(p.user_id);
             }
             setParticipantOnline(p.user_id, true);
-            if (p.draft) setDraft(p.user_id, p.draft);
+            if (p.draft) showDraft(p.user_id, p.draft);
           }
         });
       })
@@ -371,7 +386,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         (leftPresences as PresenceEntry[]).forEach((p) => {
           if (p.user_id) {
             const uid = p.user_id;
-            setDraft(uid, null);
+            showDraft(uid, null);
 
             // Debounce offline marking: wait 5s before marking offline.
             // If a 'join' or 'sync' arrives in the meantime, the timer is cancelled.
@@ -437,6 +452,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       if (claimTimer) clearTimeout(claimTimer);
       offlineTimers.current.forEach((t) => clearTimeout(t));
       offlineTimers.current.clear();
+      draftTimers.forEach((t) => clearTimeout(t));
       supabase.removeChannel(channel);
       setRealtimeChannel(null);
       reset();
