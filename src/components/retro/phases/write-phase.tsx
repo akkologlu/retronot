@@ -9,6 +9,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Plus, Send, Pencil, Check, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
+import { z } from 'zod'
 import { TEMPLATE_COLUMNS } from '@/lib/constants'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
@@ -17,7 +18,7 @@ import { CardContentSchema, parseRetroConfig } from '@/lib/schemas'
 import PhaseTimer from '@/components/retro/phase-timer'
 import type { MutationOutcome } from '@/lib/store/card-sync'
 import { cardWriteQueue, withWriteTimeout } from '@/lib/store/card-write-queue'
-import { useKeepText, useKeptText } from '@/lib/kept-text'
+import { useKeptText } from '@/lib/kept-text'
 import { createTypingSignal } from '@/lib/typing-signal'
 import type { Database } from '@/types/supabase'
 
@@ -39,31 +40,48 @@ const NETWORK_ERROR = "Couldn't reach the server. Check your connection."
 const NOT_SAVED = "Your card wasn't saved. Check your connection and try again."
 const SAVE_UNCONFIRMED = "Couldn't confirm your card was saved. It will disappear if it wasn't."
 
-type KeptText = {
-  boxes: { column: string; content: string; id?: string }[]
-  edits: { id: string; content: string }[]
-}
+const KeptText = z.object({
+  boxes: z.array(z.object({ column: z.string(), content: z.string(), id: z.string().optional() })),
+  edits: z.array(z.object({ id: z.string(), content: z.string() })),
+})
+type KeptText = z.infer<typeof KeptText>
 
 type CreateResult = { outcome: MutationOutcome; saved?: CardRow; message?: string }
 
 export default function WritePhase() {
   const { retro, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
-  const kept = useKeptText<KeptText>(`${retro?.id}:write`)
-  // Kept texts are offered one after another; what was saved after all is not.
-  const [[firstBox, ...otherBoxes]] = useState(() => (kept?.boxes ?? []).filter((b) => !b.id || !cards.some((c) => c.id === b.id)))
-  const [waitingBoxes, setWaitingBoxes] = useState(otherBoxes)
-  const [newCardContent, setNewCardContent] = useState(firstBox?.content ?? '')
-  const [activeColumn, setActiveColumn] = useState<string | null>(firstBox?.column ?? null)
-  const [[firstEdit, ...otherEdits]] = useState(() => (kept?.edits ?? []).filter((e) => cards.some((c) => c.id === e.id && c.content !== e.content)))
-  const [waitingEdits, setWaitingEdits] = useState(otherEdits)
-  const [editingCardId, setEditingCardId] = useState<string | null>(firstEdit?.id ?? null)
-  const [editContent, setEditContent] = useState(firstEdit?.content ?? '')
+  const [newCardContent, setNewCardContent] = useState('')
+  const [activeColumn, setActiveColumn] = useState<string | null>(null)
+  const [editingCardId, setEditingCardId] = useState<string | null>(null)
+  const [editContent, setEditContent] = useState('')
+  // Texts brought back by a reload, offered one after another.
+  const [waitingBoxes, setWaitingBoxes] = useState<KeptText['boxes']>([])
+  const [waitingEdits, setWaitingEdits] = useState<KeptText['edits']>([])
   const [user, setUser] = useState<{ id: string } | null>(null)
   const [typing] = useState(() => createTypingSignal(() => useRetroStore.getState().realtimeChannel))
 
+  const openEdit = (next?: KeptText['edits'][number]) => {
+    setEditingCardId(next?.id ?? null)
+    if (next) setEditContent(next.content)
+  }
+  const closeEdit = () => {
+    const [next, ...rest] = waitingEdits
+    setWaitingEdits(rest)
+    openEdit(next)
+  }
+  const openBox = (next?: KeptText['boxes'][number]) => {
+    setActiveColumn(next?.column ?? null)
+    if (next) setNewCardContent(next.content)
+  }
+  const closeBox = () => {
+    const [next, ...rest] = waitingBoxes
+    setWaitingBoxes(rest)
+    openBox(next)
+  }
+
   // Unsent text, over a reload the user asked for: the open box, an open edit,
   // and own cards and edits whose saving had not been confirmed.
-  useKeepText(`${retro?.id}:write`, () => {
+  const currentText = () => {
     const unsaved = cards
       .filter((c) => user && c.author_id === user.id && c.content && (cardSync.pending[c.id]?.creating || cardSync.placeholders[c.id]))
       .map((c) => ({ column: c.column_name, content: c.content, id: c.id }))
@@ -75,19 +93,17 @@ export default function WritePhase() {
       .map((c) => ({ id: c.id, content: c.content }))
     const edits = [...edit, ...waitingEdits, ...unsavedEdits]
     return boxes.length || edits.length ? { boxes, edits } : null
-  })
-  const closeEdit = () => {
-    const [next, ...rest] = waitingEdits
-    setWaitingEdits(rest)
-    setEditingCardId(next?.id ?? null)
-    if (next) setEditContent(next.content)
   }
-  const closeBox = () => {
-    const [next, ...rest] = waitingBoxes
-    setWaitingBoxes(rest)
-    setActiveColumn(next?.column ?? null)
-    if (next) setNewCardContent(next.content)
+  // What was saved after all is not offered, and nothing typed since is replaced.
+  const restoreText = (kept: KeptText) => {
+    const boxes = kept.boxes.filter((b) => !cards.some((c) => c.id === b.id))
+    if (!(activeColumn && newCardContent) && boxes.length) openBox(boxes.shift())
+    setWaitingBoxes(boxes)
+    const edits = kept.edits.filter((e) => cards.some((c) => c.id === e.id && c.content !== e.content))
+    if (!editingCardId && edits.length) openEdit(edits.shift())
+    setWaitingEdits(edits)
   }
+  useKeptText({ userId: user?.id ?? null, visit: retro, schema: KeptText, current: currentText, restore: restoreText })
 
   const supabase = createClient()
 

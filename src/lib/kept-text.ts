@@ -1,47 +1,72 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import type { ZodType } from "zod";
+import type { Visit } from "@/lib/phase-visit";
 
 // Text that was typed but not saved, carried over a reload the user asked for.
 // It is written only for that reload, into this tab's own storage, and removed
-// as soon as the reloaded page has it.
+// as soon as the reloaded page has it. It belongs to one person in one visit of
+// a phase: another account in the same tab, or a later visit, never gets it.
 
 const KEEP = "retronot:keep-text";
 const MAX_AGE_MS = 10 * 60_000;
-const storageKey = (key: string) => `${KEEP}:${key}`;
 
-function read<T>(key: string): T | null {
+const storageKey = (userId: string, { id, phase, phase_started_at }: Visit) =>
+  [KEEP, userId, id, phase, phase_started_at ? Date.parse(phase_started_at) : "none"].join(":");
+
+/** What an entry holds, or null if it is too old or not one of ours. */
+function parse(entry: string | null): unknown {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(storageKey(key)) ?? "null");
-    return kept && Date.now() - kept.at < MAX_AGE_MS ? (kept.value as T) : null;
+    const { at, value } = JSON.parse(entry ?? "null");
+    const age = Date.now() - at;
+    return age >= 0 && age < MAX_AGE_MS ? (value ?? null) : null;
   } catch {
     return null;
   }
 }
 
-/** What was kept under `key` right before the reload, if there was one. */
-export function useKeptText<T>(key: string): T | null {
-  const [kept] = useState(() => read<T>(key));
-  useEffect(() => {
-    try {
-      sessionStorage.removeItem(storageKey(key));
-    } catch {
-      // Without storage there was nothing to remove.
+/** Reads and removes the entry, and removes whatever has expired, whoever wrote it. */
+function take(key: string): unknown {
+  try {
+    const value = parse(sessionStorage.getItem(key));
+    for (const name of Object.keys(sessionStorage)) {
+      if (name === key || (name.startsWith(`${KEEP}:`) && parse(sessionStorage.getItem(name)) === null))
+        sessionStorage.removeItem(name);
     }
-  }, [key]);
-  return kept;
+    return value;
+  } catch {
+    return null; // no storage, nothing kept
+  }
 }
 
-/** Keeps what `current` returns when the reload comes; null: nothing to keep. */
-export function useKeepText(key: string, current: () => unknown) {
-  const latest = useRef(current);
+interface KeptText<T> {
+  /** Null while it is not known who is here: nothing is read or removed then. */
+  userId: string | null;
+  visit: Visit | null;
+  schema: ZodType<T>;
+  /** What to keep when the reload comes; null: nothing. */
+  current: () => T | null;
+  /** Called once with what was kept, as soon as user and visit are known. */
+  restore: (kept: T) => void;
+}
+
+export function useKeptText<T>(options: KeptText<T>) {
+  const latest = useRef(options);
   useEffect(() => {
-    latest.current = current;
+    latest.current = options;
   });
+  const { userId, visit } = options;
+  const key = userId && visit ? storageKey(userId, visit) : null;
   useEffect(() => {
+    if (key) {
+      const kept = latest.current.schema.safeParse(take(key));
+      if (kept.success) latest.current.restore(kept.data);
+    }
     const keep = (event: Event) => {
-      const value = latest.current();
+      const value = latest.current.current();
       if (value === null) return;
       try {
-        sessionStorage.setItem(storageKey(key), JSON.stringify({ at: Date.now(), value }));
+        if (!key) throw new Error("Nobody to keep it for");
+        sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), value }));
       } catch {
         event.preventDefault();
       }

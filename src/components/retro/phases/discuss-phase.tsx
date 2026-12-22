@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useMemo, useRef } from 'react'
-import { useKeepText, useKeptText } from '@/lib/kept-text'
+import { useKeptText } from '@/lib/kept-text'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { createClient } from '@/lib/supabase/client'
 import { ChevronLeft, ChevronRight, CheckCircle, Plus, Trash2, Calendar, User, EyeOff, Sparkles, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 import { setDiscussionCard, revealCardAuthor } from '@/app/actions/retro'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { motion } from 'framer-motion'
@@ -20,18 +21,17 @@ type ParticipantWithUser = Database['public']['Tables']['retro_participants']['R
   users?: { full_name: string | null; email: string | null } | null
 }
 
+const KeptAction = z.object({ content: z.string(), assigneeId: z.string(), dueDate: z.string() })
+
 export default function DiscussPhase() {
   const { retro, cards, votes, actionItems, groups, addActionItem, removeActionItem, participants, participantUsers, updateCard, setLocalDiscussionCard, realtimeChannel } = useRetroStore()
   const [isUpdating, setIsUpdating] = useState(false)
   const [revealingCardId, setRevealingCardId] = useState<string | null>(null)
   const [isDraftingAction, setIsDraftingAction] = useState(false)
   const [isAddingItem, setIsAddingItem] = useState(false)
-  const kept = useKeptText<{ content: string; assigneeId: string; dueDate: string }>(`${retro?.id}:discuss`)
-  const [newActionItem, setNewActionItem] = useState(kept?.content ?? '')
-  const [assigneeId, setAssigneeId] = useState<string>(kept?.assigneeId ?? '')
-  const [dueDate, setDueDate] = useState<string>(kept?.dueDate ?? '')
-  // An unsent action item survives a reload the user asked for.
-  useKeepText(`${retro?.id}:discuss`, () => (newActionItem ? { content: newActionItem, assigneeId, dueDate } : null))
+  const [newActionItem, setNewActionItem] = useState('')
+  const [assigneeId, setAssigneeId] = useState<string>('')
+  const [dueDate, setDueDate] = useState<string>('')
   const supabase = createClient()
   const initializedRef = useRef(false)
 
@@ -87,6 +87,20 @@ export default function DiscussPhase() {
     })
     return () => { cancelled = true }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // An unsent action item survives a reload the user asked for. The form is
+  // shown only once the user is known, so there is nothing typed to replace.
+  useKeptText({
+    userId,
+    visit: retro,
+    schema: KeptAction,
+    current: () => (newActionItem ? { content: newActionItem, assigneeId, dueDate } : null),
+    restore: (kept) => {
+      setNewActionItem(kept.content)
+      setAssigneeId(kept.assigneeId)
+      setDueDate(kept.dueDate)
+    },
+  })
 
   const isModerator = userId && retro && (retro.moderator_id ?? retro.created_by) === userId
 

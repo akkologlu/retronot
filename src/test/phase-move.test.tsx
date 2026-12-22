@@ -36,7 +36,8 @@ const confirm = async () => {
   if (!screen.queryByText('Continue')) fireEvent.click(screen.getByText('Next Phase'))
   await act(async () => { fireEvent.click(screen.getByText('Continue')) })
 }
-const locked = () => (screen.getByText('Cancel') as HTMLButtonElement).disabled
+const leave = () => screen.getByText(/^(Cancel|Close)$/) as HTMLButtonElement // see CR-11
+const locked = () => leave().disabled
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -155,7 +156,7 @@ describe('CR-05: a request that still has no answer blocks the next one', () => 
     await wait(0)
     expect(locked()).toBe(false)
     expect(h.advance).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByText('Cancel'))
+    fireEvent.click(leave())
     await act(async () => end({ error: 'late' }))
     await wait(300_000)
     expect(h.advance).toHaveBeenCalledTimes(1)
@@ -206,6 +207,74 @@ it('CR-05: a move right after another one waits for the answer to the first', as
   await act(async () => answer({ success: true, nextPhase: 'group' }))
   expect(h.advance).toHaveBeenCalledTimes(2)
   expect(h.advance).toHaveBeenLastCalledWith(RETRO, 'group', LATER)
+})
+
+describe('CR-11: Cancel only for what was not sent, Close for what cannot be called back', () => {
+  const open = () => fireEvent.click(screen.getByText('Next Phase'))
+  const warning = () => screen.queryByText(/Closing this dialog does not cancel it.*may still take effect/)
+  const says = (word: string) => expect([leave().textContent, warning() !== null]).toEqual([word, word === 'Close'])
+
+  it('a confirmation that was not sent: Cancel, and nothing is ever sent', async () => {
+    open()
+    says('Cancel')
+    fireEvent.click(leave())
+    await wait(300_000)
+    expect(h.advance).not.toHaveBeenCalled()
+  })
+  it('the word is Close from the moment of sending', async () => {
+    h.advance.mockReturnValue(NEVER)
+    await confirm()
+    expect(leave().textContent).toBe('Close')
+    expect(locked()).toBe(true)
+  })
+  it('no answer in time (the move may wait behind another action): Close, and it says what that means', async () => {
+    h.advance.mockReturnValue(NEVER)
+    await confirm()
+    await wait(PHASE_MOVE_TIMEOUT_MS)
+    says('Close')
+    fireEvent.click(leave())
+    expect(screen.queryByText('Continue')).toBeNull()
+    open() // still true for the request that is out
+    says('Close')
+  })
+  it.each<[string, () => unknown, object | null]>([
+    ['the connection failed, the retro is unchanged so far', () => Promise.reject(new TypeError('Failed to fetch')), row()],
+    ['the connection failed, the retro cannot be read', () => Promise.reject(new TypeError('Failed to fetch')), null],
+    ['the server answered, the retro cannot be read', async () => ({ error: 'The change could not be confirmed.' }), null],
+  ])('%s: Close', async (_what, answer, data) => {
+    h.advance.mockImplementation(answer)
+    h.read.mockResolvedValue({ data, error: data ? null : { message: 'offline' } })
+    await confirm()
+    says('Close')
+    expect(h.toast).not.toHaveBeenCalledWith(expect.stringMatching(/did not change/))
+  })
+  it('the server refused and the retro was read: nothing is out any more, so Cancel', async () => {
+    h.advance.mockResolvedValue({ error: 'Not authorized' })
+    await confirm()
+    says('Cancel')
+  })
+  it('a later attempt with a clear answer settles it', async () => {
+    h.advance.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ error: 'Not authorized' })
+    await confirm()
+    says('Close')
+    await confirm()
+    says('Cancel')
+  })
+  it('the next visit starts with Cancel', async () => {
+    h.advance.mockRejectedValue(new TypeError('Failed to fetch'))
+    await confirm()
+    act(() => void store().applyServerRetro(row('write', { phase_started_at: LATER }) as never))
+    open()
+    says('Cancel')
+  })
+  it('it is still known after the controls were rendered anew', async () => {
+    h.advance.mockRejectedValue(new TypeError('Failed to fetch'))
+    await confirm()
+    cleanup()
+    render(<Board />)
+    open()
+    says('Close')
+  })
 })
 
 describe('CR-07: a confirmation belongs to one visit', () => {

@@ -52,7 +52,7 @@ export function PhaseControls({
   // even if it came back to the same phase.
   const [confirm, setConfirm] = useState<{ direction: Direction; from: Visit } | null>(null)
   // Locked until it is known what became of the move.
-  const { isPending, overdue, move } = usePhaseMove(retro)
+  const { isPending, overdue, submitted, move } = usePhaseMove(retro)
 
   // Another visit: drop the finished dialog so it never comes back if this
   // component outlives the move.
@@ -113,19 +113,29 @@ export function PhaseControls({
             <DialogTitle>{dialogTitle}</DialogTitle>
             <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
-          {overdue && (
+          {submitted && !isPending && (
             <div role="alert" className="space-y-2 rounded-md border border-destructive/50 p-3 text-sm">
               <p>
-                The server has not answered the last phase change yet. It may still go through, and
-                nothing new can be sent before that. Reloading the page ends the wait and shows the
-                current phase. If that is still this one, text you have not sent comes back.
+                {overdue
+                  ? 'The server has not answered the last phase change yet.'
+                  : 'It is not certain what became of the last phase change.'}{' '}
+                Closing this dialog does not cancel it: it may still take effect.
               </p>
-              <Button variant="outline" size="sm" onClick={handleReload}>Reload page</Button>
+              {overdue && (
+                <>
+                  <p>
+                    Nothing new can be sent before the answer. Reloading the page ends the wait and shows
+                    the current phase. If that is still this one, text you have not sent comes back.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={handleReload}>Reload page</Button>
+                </>
+              )}
             </div>
           )}
           <DialogFooter className="flex-row gap-2 sm:justify-end">
             <Button variant="outline" onClick={closeConfirm} disabled={isPending} className="flex-1 sm:flex-none">
-              Cancel
+              {/* Only what was not sent can be cancelled. */}
+              {submitted ? 'Close' : 'Cancel'}
             </Button>
             <Button onClick={handleConfirm} disabled={isPending} className="flex-1 sm:flex-none">
               {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

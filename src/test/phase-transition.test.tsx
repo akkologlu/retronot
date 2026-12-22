@@ -137,7 +137,7 @@ describe('the controls', () => {
     fireEvent.click(screen.getByText('Next Phase'))
     await act(async () => { fireEvent.click(screen.getByText('Continue')) })
   }
-  const usable = () => !(screen.getByText('Cancel') as HTMLButtonElement).disabled
+  const usable = () => !(screen.getByText(/^(Cancel|Close)$/) as HTMLButtonElement).disabled
 
   it('guard: a double click sends one request', async () => {
     h.advance = vi.fn(() => new Promise(() => {}))

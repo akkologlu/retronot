@@ -11,7 +11,7 @@ import type {
   SnapshotHandle,
 } from "@/lib/store/card-sync";
 import { sameData } from "@/lib/same-data";
-import { startedEarlier } from "@/lib/phase-visit";
+import { startedEarlier, type Visit } from "@/lib/phase-visit";
 
 type Retro = Database["public"]["Tables"]["retros"]["Row"];
 type Participant = Database["public"]["Tables"]["retro_participants"]["Row"];
@@ -36,6 +36,9 @@ interface RetroState {
   retro: Retro | null;
   phaseRequest: PhaseRequest | null;
   setPhaseRequest: (request: PhaseRequest | null) => void;
+  /** The visit a move was sent for, until its answer and the retro were seen. */
+  unsettledVisit: Visit | null;
+  setUnsettledVisit: (visit: Visit | null) => void;
   localDiscussionCard: { cardId: string | null; until: number } | null;
   participants: Participant[];
   cards: Card[];
@@ -141,6 +144,7 @@ interface RetroState {
 const initialState = {
   retro: null,
   phaseRequest: null,
+  unsettledVisit: null,
   localDiscussionCard: null,
   participants: [],
   cards: [],
@@ -223,6 +227,7 @@ export const useRetroStore = create<RetroState>((set, get) => {
   cardSync: freshSync(null, 0),
 
   setPhaseRequest: (phaseRequest) => set({ phaseRequest }),
+  setUnsettledVisit: (unsettledVisit) => set({ unsettledVisit }),
   setRetro: (retro) => {
     retroVersion = ++retroClock;
     set({ retro });

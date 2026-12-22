@@ -8,8 +8,11 @@ import { reloadKeepingText } from '@/lib/kept-text'
 import { useRetroStore } from '@/lib/store/retro-store'
 
 const ME = 'u1'
-const h = vi.hoisted(() => ({ create: vi.fn() }))
-vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) } }) }))
+const START = '2026-01-01T10:00:00.000Z'
+const LATER = '2026-01-01T10:20:00.000Z'
+const h = vi.hoisted(() => ({ create: vi.fn(), getUser: vi.fn() }))
+const signIn = (id: string | null) => h.getUser.mockImplementation(async () => ({ data: { user: id && { id } } }))
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser: h.getUser } }) }))
 vi.mock('@/app/actions/card', () => ({ createCard: h.create, updateCardContent: () => new Promise(() => {}) }))
 vi.mock('@/app/actions/retro', () => ({ setDiscussionCard: async () => ({ success: true }) }))
 vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
@@ -21,13 +24,13 @@ const action = () => screen.getByPlaceholderText('Add an action item...') as HTM
 const reload = vi.fn()
 
 /** The page as it opens: the store is filled by the server, then the phase is shown. */
-async function open(Phase: () => React.ReactNode, more: { cards?: object[]; id?: string } = {}) {
+async function open(Phase: () => React.ReactNode, more: { cards?: object[]; id?: string; start?: string | null } = {}) {
   cleanup()
   const phase = Phase === WritePhase ? 'write' : 'discuss'
   useRetroStore.getState().reset()
   useRetroStore.getState().beginCardSync('r1')
   useRetroStore.setState({
-    retro: { id: more.id ?? 'r1', phase, template_type: 'start-stop-continue', moderator_id: ME, created_by: ME, config: {}, current_discussion_card_id: 'c1' } as never,
+    retro: { id: more.id ?? 'r1', phase, template_type: 'start-stop-continue', moderator_id: ME, created_by: ME, config: {}, phase_started_at: more.start === undefined ? START : more.start, current_discussion_card_id: 'c1' } as never,
     cards: (more.cards ?? [card('c1', 'Saved')]) as never,
   })
   await act(async () => { render(<StrictMode><Phase /></StrictMode>) })
@@ -42,6 +45,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   sessionStorage.clear()
   reload.mockReset()
+  signIn(ME)
   h.create.mockReset().mockReturnValue(new Promise(() => {}))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); useRetroStore.getState().reset() })
@@ -121,6 +125,126 @@ describe('writing', () => {
     expect(reloadKeepingText(reload)).toBe(false)
     expect(reload).not.toHaveBeenCalled()
     expect(box()?.value).toBe('Not sent yet')
+  })
+})
+
+describe('CR-10: a kept text belongs to one person and one visit', () => {
+  const keep = async (start?: string | null) => {
+    await open(WritePhase, { start })
+    write(1, 'Not sent yet')
+    expect(reloadKeepingText(reload)).toBe(true)
+  }
+  const plan = () => screen.queryByPlaceholderText('Add an action item...') as HTMLInputElement | null
+
+  it('another account in the same tab does not get to see it; the first one still does', async () => {
+    await keep()
+    signIn('u2')
+    await open(WritePhase)
+    expect(box()).toBeNull()
+    expect(document.body.textContent).not.toContain('Not sent yet')
+    signIn(ME)
+    await open(WritePhase)
+    expect(box()?.value).toBe('Not sent yet')
+  })
+  it('the same for an action item', async () => {
+    await open(DiscussPhase)
+    fireEvent.change(plan()!, { target: { value: 'Shorten the plan' } })
+    reloadKeepingText(reload)
+    signIn('u2')
+    await open(DiscussPhase)
+    act(() => useRetroStore.setState({ retro: { ...useRetroStore.getState().retro!, moderator_id: 'u2' } }))
+    expect(plan()?.value).toBe('')
+    signIn(ME)
+    await open(DiscussPhase)
+    expect(plan()?.value).toBe('Shorten the plan')
+  })
+  it('a later visit of the same phase starts empty', async () => {
+    await keep()
+    await open(WritePhase, { start: LATER })
+    expect(box()).toBeNull()
+  })
+  it('a visit with and one without a start are different ones', async () => {
+    await keep(null)
+    await open(WritePhase)
+    expect(box()).toBeNull()
+    await open(WritePhase, { start: null })
+    expect(box()?.value).toBe('Not sent yet')
+  })
+  it('the same person in the same visit gets it back, however the start is written', async () => {
+    await keep()
+    await open(WritePhase, { start: '2026-01-01T10:00:00+00:00' })
+    expect(box()?.value).toBe('Not sent yet')
+    expect(sessionStorage).toHaveLength(0)
+  })
+  it('it waits, untouched, until it is known who is here', async () => {
+    await keep()
+    let answer: (value: unknown) => void = () => {}
+    h.getUser.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    await open(WritePhase)
+    expect(box()).toBeNull()
+    expect(sessionStorage).toHaveLength(1)
+    await act(async () => answer({ data: { user: { id: ME } } }))
+    expect(box()?.value).toBe('Not sent yet')
+    expect(sessionStorage).toHaveLength(0)
+  })
+  it('nor is it used up when nobody is signed in', async () => {
+    await keep()
+    signIn(null)
+    await open(WritePhase)
+    expect([box(), sessionStorage.length]).toEqual([null, 1])
+  })
+  it('it does not replace what was typed before that was known, but comes next', async () => {
+    await keep()
+    let answer: (value: unknown) => void = () => {}
+    h.getUser.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    await open(WritePhase)
+    write(0, 'Typed at once')
+    await act(async () => answer({ data: { user: { id: ME } } }))
+    expect([box()?.value, columnOf()]).toEqual(['Typed at once', 'Start'])
+    await act(async () => { fireEvent.click(screen.getByText('Add')) })
+    expect([box()?.value, columnOf()]).toEqual(['Not sent yet', 'Stop'])
+  })
+  it('no reload while it is not known whose text it is', async () => {
+    signIn(null)
+    await open(WritePhase)
+    write(0, 'Not sent yet')
+    expect(reloadKeepingText(reload)).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  const at = Date.now()
+  it.each<[string, string]>([
+    ['no JSON', '{'],
+    ['a number', '5'],
+    ['no value', JSON.stringify({ at })],
+    ['another shape', JSON.stringify({ at, value: { boxes: [{ column: 1 }], edits: 'x' } })],
+    ['a list instead of an object', JSON.stringify({ at, value: [] })],
+    ['no time', JSON.stringify({ value: { boxes: [{ column: 'Stop', content: 'Bad' }], edits: [] } })],
+    ['a time in the future', JSON.stringify({ at: at + 86_400_000, value: { boxes: [{ column: 'Stop', content: 'Bad' }], edits: [] } })],
+    ['an expired time', JSON.stringify({ at: at - 600_001, value: { boxes: [{ column: 'Stop', content: 'Bad' }], edits: [] } })],
+  ])('stored data with %s is thrown away, and the phase works', async (_what, stored) => {
+    await keep()
+    sessionStorage.setItem(sessionStorage.key(0)!, stored)
+    await open(WritePhase)
+    expect(box()).toBeNull()
+    expect(sessionStorage).toHaveLength(0)
+    write(0, 'New')
+    expect(box()?.value).toBe('New')
+  })
+  it('expired text of somebody else does not stay in the tab either', async () => {
+    await keep()
+    signIn('u2')
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11 * 60_000)
+    await open(WritePhase)
+    expect(sessionStorage).toHaveLength(0)
+  })
+  it('without any storage the phase works, and text is not lost by a reload', async () => {
+    vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('denied') })
+    await open(WritePhase)
+    write(0, 'New')
+    expect(box()?.value).toBe('New')
+    expect(reloadKeepingText(reload)).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
   })
 })
 
