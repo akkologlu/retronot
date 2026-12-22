@@ -60,7 +60,7 @@ npm ci            # installs exactly what package-lock.json specifies
 
 ### 2. Environment variables
 
-Copy and fill in `.env.local`:
+Copy and fill in `.env.local`. Use a **test** Supabase project here, not production: everything you do in the dev server is written to it.
 
 ```env
 NODE_TLS_REJECT_UNAUTHORIZED=0          # local dev only
@@ -71,6 +71,8 @@ NEXT_PUBLIC_BASE_URL=http://localhost:3000
 UPSTASH_REDIS_REST_URL=...
 UPSTASH_REDIS_REST_TOKEN=...
 ```
+
+On Vercel, `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` have separate values for Production and Preview: preview deployments use the test project.
 
 For Sentry source maps (optional):
 ```env
@@ -118,7 +120,22 @@ npm run build     # Production build
 npm run lint      # ESLint
 npm test          # Vitest watch mode
 npm run test:run  # Vitest single run
+npm run test:e2e  # Browser tests, see below
 ```
+
+### Browser tests
+
+They create teams, retros and cards, so they only run against a test project. Put its address and key, and three accounts that exist there, in `.env.e2e.local`:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://...
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+E2E_MOD_EMAIL=...      # and E2E_MOD_PASSWORD
+E2E_USER2_EMAIL=...    # and E2E_USER2_PASSWORD
+E2E_USER3_EMAIL=...    # and E2E_USER3_PASSWORD
+```
+
+`npm run test:e2e` builds the app for that project and starts it on port 3100. `e2e/target.ts` stops everything before the first test if either the specs or the app under test point at production.
 
 ## Key Files
 
