@@ -56,16 +56,6 @@ export default function WritePhase() {
     return () => { cancelled = true }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleTyping = async (column: string | null, content: string = '') => {
-    if (!realtimeChannel || !user) return
-    const draft = column ? { column, length: content.length } : null
-    await realtimeChannel.send({
-      type: 'broadcast',
-      event: 'typing',
-      payload: { user_id: user.id, draft },
-    })
-  }
-
   if (!retro) return null
 
   const config = parseRetroConfig(retro.config)
@@ -99,7 +89,6 @@ export default function WritePhase() {
     const token = useRetroStore.getState().beginCardCreate(optimisticCard)
     setNewCardContent('')
     setActiveColumn(null)
-    handleTyping(null)
 
     // Broadcast optimistic card immediately so other users see it instantly
     // (content stripped — write-phase cards must stay anonymous over the wire)
@@ -366,12 +355,9 @@ export default function WritePhase() {
                   <Textarea
                     placeholder="Type your thought..."
                     value={newCardContent}
-                    onChange={(e) => {
-                      const content = e.target.value.slice(0, CARD_MAX)
-                      setNewCardContent(content)
-                      handleTyping(column, content)
-                    }}
-                    onBlur={() => handleTyping(null)}
+                    // Typing is deliberately not broadcast: one signal per keystroke, delivered
+                    // to everybody, is far more than realtime allows with 15 to 20 writers.
+                    onChange={(e) => setNewCardContent(e.target.value.slice(0, CARD_MAX))}
                     className="min-h-[80px]"
                     autoFocus
                     onKeyDown={(e) => {
@@ -389,10 +375,7 @@ export default function WritePhase() {
                       <Button size="sm" onClick={() => handleAddCard(column)} disabled={newCardContent.length === 0 || newCardContent.length > CARD_MAX}>
                         <Send className="mr-2 h-3 w-3" /> Add
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => {
-                        setActiveColumn(null)
-                        handleTyping(null)
-                      }}>
+                      <Button size="sm" variant="ghost" onClick={() => setActiveColumn(null)}>
                         Cancel
                       </Button>
                     </div>

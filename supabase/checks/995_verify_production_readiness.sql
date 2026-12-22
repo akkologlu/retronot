@@ -428,6 +428,19 @@ policy_refs AS (
   GROUP BY d.objid
 ),
 
+-- Policies that ask one of the three functions of migration 064. "ok" means the
+-- function still has the properties the policies rely on.
+board_access AS (
+  SELECT d.objid AS policy_oid, f.proname,
+         f.prosecdef AND 'search_path=""' = ANY (f.proconfig) AND f.prosrc ILIKE '%auth.uid()%'
+           AND f.prosrc ILIKE CASE f.proname WHEN 'my_team_retro_ids' THEN '%team_members%' ELSE '%retro_participants%' END AS ok
+  FROM pg_depend d
+  JOIN pg_proc f ON f.oid = d.refobjid
+  JOIN pg_namespace n ON n.oid = f.pronamespace
+  WHERE d.classid = 'pg_policy'::regclass AND d.refclassid = 'pg_proc'::regclass AND n.nspname = 'public'
+    AND f.proname IN ('my_retro_ids', 'my_participant_ids', 'my_team_retro_ids')
+),
+
 functions AS (
   SELECT e.*, p.oid,
          pg_get_function_identity_arguments(p.oid) AS actual_args,
@@ -872,7 +885,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'POL-01', 'policies', 'retro_cards SELECT for team members (056)', 'required',
     CASE WHEN m.by_name THEN 'PASS' WHEN m.by_shape THEN 'WARN' ELSE 'FAIL' END,
-    'permissive SELECT policy "Team members can view cards" referencing retros, team_members and auth.uid()',
+    'permissive SELECT policy "Team members can view cards" referencing retros, team_members and auth.uid(), directly or through my_team_retro_ids() (064)',
     CASE WHEN m.by_name THEN 'found; references match'
          WHEN m.by_shape THEN 'a policy with these references exists under another name'
          WHEN m.name_only THEN 'name found; references differ'
@@ -884,8 +897,10 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
           coalesce(bool_or(shape), false) AS by_shape,
           coalesce(bool_or(p.polname = 'Team members can view cards'), false) AS name_only
         FROM (SELECT p.*, (p.polcmd = 'r' AND p.polpermissive
-                           AND coalesce(pr.tables @> ARRAY['retros', 'team_members'], false)
-                           AND coalesce(pr.uses_auth_uid, false)) AS shape
+                           AND ((coalesce(pr.tables @> ARRAY['retros', 'team_members'], false)
+                                 AND coalesce(pr.uses_auth_uid, false))
+                                OR EXISTS (SELECT 1 FROM board_access b
+                                           WHERE b.policy_oid = p.oid AND b.proname = 'my_team_retro_ids' AND b.ok))) AS shape
                 FROM policies p
                 LEFT JOIN policy_refs pr ON pr.policy_oid = p.oid
                WHERE p.tbl = 'retro_cards') p) m
@@ -916,6 +931,31 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     LEFT JOIN policy_refs pr ON pr.policy_oid = p.oid
     WHERE p.tbl = 'action_items'
   ) m
+
+  -- Policies of migrations 063 and 064 ------------------------------------------------
+  UNION ALL
+  SELECT 'POL-06', 'policies', 'retro_groups SELECT works in the change feed (063)', 'required',
+    CASE WHEN count(*) = 0 OR bool_or(x.headers) THEN 'FAIL' ELSE 'PASS' END,
+    'a SELECT policy that does not read request.headers, which realtime never sets',
+    CASE WHEN count(*) = 0 THEN 'no SELECT policy' WHEN bool_or(x.headers) THEN 'reads request.headers' ELSE 'does not read request.headers' END,
+    CASE WHEN bool_or(x.headers) THEN 'Every group change makes the feed fail, and changes saved at the same moment arrive only with the next poll. Apply migration 063.' ELSE '' END
+  FROM (SELECT pg_get_expr(q.polqual, q.polrelid) LIKE '%request.headers%' AS headers
+        FROM pg_policy q JOIN policies p ON p.oid = q.oid WHERE p.tbl = 'retro_groups' AND p.polcmd IN ('r', '*')) x
+
+  UNION ALL
+  SELECT 'POL-07', 'policies', 'Board policies use the lookup functions (064)', 'required',
+    CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN 'PASS' ELSE 'FAIL' END,
+    'the 8 policies of migration 064 ask my_retro_ids, my_participant_ids or my_team_retro_ids (SECURITY DEFINER, empty search_path, auth.uid())',
+    count(*) FILTER (WHERE b.ok) || ' of 8',
+    CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN '' ELSE 'Without them, reading a board, voting and the change feed get slower with every retro ever held. Apply migration 064.' END
+  FROM (VALUES
+    ('retro_groups', 'Participants can view groups', 'my_retro_ids'), ('retro_votes', 'Participants can view votes', 'my_retro_ids'),
+    ('retro_cards', 'Participants can view cards', 'my_retro_ids'), ('retro_cards', 'Team members can view cards', 'my_team_retro_ids'),
+    ('action_items', 'Participants can view action items', 'my_retro_ids'), ('action_items', 'Team members can view action items', 'my_team_retro_ids'),
+    ('retro_votes', 'Participants can vote', 'my_participant_ids'), ('retro_votes', 'Participants can retract votes', 'my_participant_ids')
+  ) AS e (tbl, polname, fn)
+  LEFT JOIN policies p ON p.tbl = e.tbl AND p.polname = e.polname
+  LEFT JOIN board_access b ON b.policy_oid = p.oid AND b.proname = e.fn
 
   UNION ALL
   SELECT 'POL-04', 'policies', 'Every application table except retro_presence has policies', 'required',
