@@ -289,6 +289,9 @@ afterAll(() => {
   if (process.env.RETRO_BENCH_OUT) writeFileSync(process.env.RETRO_BENCH_OUT, JSON.stringify(results, null, 2))
 })
 
+// 10 minutes of heartbeats: one on mount, two early follow-ups, one every 20 s.
+const HEARTBEATS = 1 + 2 + 30
+
 // Phase 1 baseline (fixed 5 s, six tables): reads per 10 minutes.
 const BEFORE = { small: 720, large: 1080 }
 const reduction = (after: number, before: number) => 1 - after / before
@@ -303,7 +306,7 @@ describe('healthy visible tab, 10 minutes', () => {
     expect(r.steady.reads).toBe(30 * 6 + 30)
     expect(reduction(r.steady.reads, BEFORE.small)).toBeGreaterThanOrEqual(0.7)
     expect(r.initialReads).toBe(6) // one catch-up on the first subscription
-    expect(r.heartbeats).toBe(31) // unchanged
+    expect(r.heartbeats).toBe(HEARTBEATS) // unchanged by the schedule
     expect(r.storeWrites).toBe(0) // unchanged data: nothing written
     expect(r.rendersOfWholeStoreSubscriber).toBe(0)
   })
@@ -331,7 +334,7 @@ describe('hidden, summary and archived: full reconciliation every 60 s', () => {
     expect(r.steady.fullPolls).toBe(10)
     expect(r.steady.retroChecks).toBe(0)
     expect(reduction(r.steady.reads, BEFORE.small)).toBeGreaterThanOrEqual(0.9)
-    expect(r.heartbeats).toBe(31)
+    expect(r.heartbeats).toBe(HEARTBEATS)
     expect(r.rendersOfWholeStoreSubscriber).toBe(0)
   })
 })
@@ -341,7 +344,7 @@ describe('connection changes', () => {
     const r = record('disconnected', await run({ script: (c) => c.at(0, () => c.channel().status!('CHANNEL_ERROR')) }))
     expect(r.steady.fullPolls).toBe(120)
     expect(r.steady.reads).toBe(BEFORE.small)
-    expect(r.heartbeats).toBe(31)
+    expect(r.heartbeats).toBe(HEARTBEATS)
     expect(r.rendersOfWholeStoreSubscriber).toBe(0)
   })
 
@@ -375,7 +378,7 @@ describe('connection changes', () => {
       },
     }))
     expect(r.recoveryLatencyMs).toEqual([0])
-    expect(r.heartbeats).toBe(31) // the heartbeat is not part of the schedule
+    expect(r.heartbeats).toBe(HEARTBEATS) // the heartbeat is not part of the schedule
     expect(r.steady.fullPolls).toBeLessThan(30) // nothing for the 5 offline minutes
   })
 })

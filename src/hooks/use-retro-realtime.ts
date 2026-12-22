@@ -61,6 +61,11 @@ const MODERATOR_CLAIM_RETRY_MS = 20_000;
 // Sending it at once could reach the server after the remount's first beat.
 const AWAY_DELAY_MS = 3_000;
 const pendingAway = new Map<string, ReturnType<typeof setTimeout>>();
+// Opening or reloading a retro signs off the previous page through the app's
+// server, which can take longer than the new page's first beat and then deletes
+// it. Two early extra beats restore it, instead of leaving a present moderator
+// without one until the next regular beat.
+const FOLLOW_UP_BEATS_MS = [2_000, 6_000];
 
 // Presence is the source of truth for online status; the DB column goes stale.
 // An empty presence state means the channel has not synced yet, so keep the fallback.
@@ -456,12 +461,14 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     clearTimeout(pendingAway.get(retroId));
     pendingAway.delete(retroId);
     beat();
+    const followUps = FOLLOW_UP_BEATS_MS.map((ms) => setTimeout(beat, ms));
     const interval = setInterval(beat, HEARTBEAT_MS);
     window.addEventListener("pagehide", markAway);
     // Coming back from the back/forward cache.
     window.addEventListener("pageshow", beat);
     return () => {
       clearInterval(interval);
+      followUps.forEach((t) => clearTimeout(t));
       cancelRetries?.();
       window.removeEventListener("pagehide", markAway);
       window.removeEventListener("pageshow", beat);
