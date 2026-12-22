@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import RetroInitializer from '@/components/retro/retro-initializer'
 import { ParticipantsSidebar } from '@/components/retro/participants-sidebar'
@@ -52,6 +53,9 @@ export default async function RetroLayout({
       'use server'
       const supabase = await createClient()
       await supabase.rpc('join_team_via_retro', { p_retro_id: retroId })
+      // The browser keeps this layout, and with it the join card, across a redirect
+      // below the same address unless it is told that the layout is out of date.
+      revalidatePath(`/retro/${retroId}`, 'layout')
       redirect(`/retro/${retroId}`)
     }
 

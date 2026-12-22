@@ -61,12 +61,10 @@ test.describe.serial('Joining a team from a retro link', () => {
     await expect.poll(members, { timeout: 20000 }).toBe(2)
   })
 
-  // KNOWN DEFECT, tracked as PR 6B: the membership is saved, but the page stays on
-  // the join card until it is reloaded. This test is expected to fail; once the
-  // defect is fixed it is reported as an unexpected pass, and test.fail must go.
   test('joining opens the retro without a reload', async () => {
-    test.fail(true, 'Known defect (PR 6B): the page stays on the join card after joining')
     await expect(page).toHaveURL(/\/retro\/.+\/lobby/, { timeout: 10000 })
+    await expect(page.getByText('Waiting for host to start the retro...')).toBeVisible()
+    await expect(join()).toHaveCount(0)
   })
 
   test('a member who opens the retro link reaches the lobby', async () => {
