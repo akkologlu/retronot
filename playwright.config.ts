@@ -1,21 +1,26 @@
 import { existsSync } from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
+import { testDatabase } from './e2e/target'
 
-// Test accounts (E2E_*) and the Supabase project the specs talk to. Loaded here
-// so every spec sees them; variables already set in the shell win.
-for (const file of ['.env.local', '.env.e2e.local']) {
-  if (existsSync(file)) process.loadEnvFile(file)
-}
+// Test accounts (E2E_*) and the Supabase project the specs and the application
+// under test talk to. Only this file counts, never .env.local; variables already
+// set in the shell win. e2e/target.ts refuses the production database.
+if (existsSync('.env.e2e.local')) process.loadEnvFile('.env.e2e.local')
+testDatabase(process.env)
+
+const PORT = 3100
+const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${PORT}`
 
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/target.ts',
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: 1,
   reporter: 'html',
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000',
+    baseURL: BASE_URL,
     trace: 'on-first-retry',
   },
   projects: [
@@ -24,11 +29,16 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: process.env.CI
-    ? {
-        command: 'npm run start',
-        url: 'http://localhost:3000',
+  // Its own copy of the application, built for the test project: the address of
+  // the database is fixed at build time.
+  webServer: process.env.PLAYWRIGHT_BASE_URL
+    ? undefined
+    : {
+        command: `npm run build && npm run start -- -p ${PORT}`,
+        url: `${BASE_URL}/login`,
+        env: { NEXT_PUBLIC_BASE_URL: BASE_URL },
         reuseExistingServer: false,
-      }
-    : undefined,
+        stdout: 'pipe', // a failed build says why
+        timeout: 300_000,
+      },
 })
