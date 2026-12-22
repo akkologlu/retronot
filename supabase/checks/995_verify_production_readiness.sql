@@ -958,6 +958,18 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   LEFT JOIN board_access b ON b.policy_oid = p.oid AND b.proname = e.fn
 
   UNION ALL
+  SELECT 'POL-08', 'policies', 'Nobody joins a team without an invitation or a retro link (065)', 'required',
+    CASE WHEN count(*) FILTER (WHERE p.polname = 'Owners can add members' AND p.polcmd = 'a') = 1
+          AND count(*) FILTER (WHERE p.polname <> 'Owners can add members') = 0 THEN 'PASS' ELSE 'FAIL' END,
+    'exactly one permissive INSERT policy on team_members, "Owners can add members"',
+    coalesce(string_agg('"' || p.polname || '"', ', ' ORDER BY p.polname), 'none'),
+    CASE WHEN count(*) FILTER (WHERE p.polname <> 'Owners can add members') > 0
+         THEN 'Permissive policies are combined with OR, so another one can let people add themselves to any team. Apply migration 065; if it was added under another name, review it.'
+         WHEN count(*) = 0 THEN 'Without it nobody can create a team.' ELSE '' END
+  FROM policies p
+  WHERE p.tbl = 'team_members' AND p.polpermissive AND p.polcmd IN ('a', '*')
+
+  UNION ALL
   SELECT 'POL-04', 'policies', 'Every application table except retro_presence has policies', 'required',
     CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl <> 'retro_presence'
                                  AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)) = 0

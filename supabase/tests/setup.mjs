@@ -26,7 +26,7 @@ const run = async (database, list) => {
 }
 
 // The two ways to build the schema (docs/database-readiness.md, section 3),
-// each at the stages of the 059-062 rollout. The last stage has 063 and 064 as well.
+// each at the stages of the 059-062 rollout. The last stage has all later ones as well.
 const legacy = files.filter((f) => !f.startsWith('029'))
 const canonical = files.filter((f) => f >= '029')
 const databases = [

@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 064. It contains no
+This document describes the repository as of migration 065. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `064` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `065` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`064` | Incremental changes applied on top of either of the above. |
+| `030`–`065` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data check
@@ -95,13 +95,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors up to `063`, checked on
+There are two sequences. Both apply without errors, except `064` on the second, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `064` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063` (`064` stops there) | **no** | `POL-05` and `POL-07` FAIL |
+| `001` … `028`, then `030` … `065` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063` and `065` (`064` stops there) | **no** | `POL-05` and `POL-07` FAIL |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -275,6 +275,9 @@ delivery, data and configuration outside the schema are not covered.
 Some results need context:
 
 - `TRG-07` WARN on a database built from `001`–`028`: expected, see section 2.
+- `POL-08` FAIL: a rule lets people add themselves to any team whose id they
+  know. Production had "Users can join teams", which no migration created; apply
+  `065`. Under another name, review the rule and drop it;
 - `POL-05` FAIL on a database built from `029`: the defect described in
   section 3. Signed-in users cannot read retros there.
 - `CAR-02`, `FN-18`, `FN-19`, `FN-23`, `TRG-08` and `TRG-09` FAIL between the
