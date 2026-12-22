@@ -1,4 +1,4 @@
-/** Who can become a member of a team (065), on both histories of the schema. */
+/** Who can become a member of a team (065) and read its invite codes (067), on both histories of the schema. */
 import fs from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { MEMBER, MOD, OTHER_TEAM, OUTSIDER, PREV, reset, TEAM } from './fixtures'
@@ -7,6 +7,8 @@ import { createReviewDb, type PgReviewDb } from './review-db'
 const read = (file: string) => fs.readFileSync(`supabase/${file}`, 'utf8')
 const M065 = read('migrations/065_no_joining_without_invitation.sql')
 const UNDO = read('operations/rollback_065_team_join.sql') // the rule production had
+const M067 = read('migrations/067_invite_codes_stay_private.sql')
+const UNDO_067 = read('operations/rollback_067_invite_codes.sql')
 const READINESS = read('checks/995_verify_production_readiness.sql')
 const DENIED = 'new row violates row-level security policy for table "team_members"'
 const NEW_TEAM = '00000000-0000-4000-8000-000000000099'
@@ -50,8 +52,8 @@ describe.each(['review_062', 'baseline_062'])('joining a team on %s', (name) => 
     `INSERT INTO team_members (team_id, user_id, role) VALUES ('${team}', '${user}', '${role}')`
   const invite = (token: string, expires: string) =>
     `INSERT INTO invite_links (team_id, token, created_by, expires_at) VALUES ('${TEAM}', '${token}', '${MOD}', ${expires})`
-  const joinCheck = async (sql: (text: string) => Promise<Record<string, unknown>[]>) =>
-    (await sql(READINESS)).find((r) => r.check_id === 'POL-08')?.status
+  const joinCheck = async (sql: (text: string) => Promise<Record<string, unknown>[]>, check = 'POL-08') =>
+    (await sql(READINESS)).find((r) => r.check_id === check)?.status
 
   it('065 closes the way in that production had, and only that', () => scenario(async ({ sql, as, members }) => {
     await sql(UNDO)
@@ -106,6 +108,28 @@ describe.each(['review_062', 'baseline_062'])('joining a team on %s', (name) => 
       expect(shown.map((r) => r.team)).toEqual([team, team, null, null, null, null, null])
       await sql('RESET ROLE')
     }
+  }))
+
+  it('067: codes can be listed by members only, and the links keep working', () => scenario(async ({ sql, as, members }) => {
+    await sql(invite('good', "now() + interval '1 day'"))
+    const codes = async (user: string | null) => {
+      await sql(`SELECT set_config('request.jwt.claims', '${user ? JSON.stringify({ sub: user }) : ''}', true)`)
+      await sql(`SET LOCAL ROLE ${user ? 'authenticated' : 'anon'}`)
+      const rows = await sql('SELECT token FROM invite_links')
+      await sql('RESET ROLE')
+      return rows.map((r) => r.token)
+    }
+    await sql(UNDO_067)
+    expect(await joinCheck(sql, 'POL-09')).toBe('FAIL')
+    expect([await codes(OUTSIDER), await codes(null)]).toEqual([['good'], ['good']]) // the defect
+
+    await sql(M067)
+    await sql(M067) // safe to repeat
+    expect(await joinCheck(sql, 'POL-09')).toBe('PASS')
+    expect([await codes(OUTSIDER), await codes(null), await codes(MEMBER)]).toEqual([[], [], ['good']])
+    expect(await as(MEMBER, `${invite('by-member', 'NULL').replace(MOD, MEMBER)} RETURNING *`)).toBeNull() // as createInviteLink
+    expect(await as(OUTSIDER, `SELECT join_team_via_invite('good')`)).toBeNull()
+    expect(await members(TEAM)).toContain(OUTSIDER)
   }))
 
   it('a retro link lets people in, and they can leave and come back', () => scenario(async ({ as, members }) => {

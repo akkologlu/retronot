@@ -973,6 +973,18 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   WHERE p.tbl = 'team_members' AND p.polpermissive AND p.polcmd IN ('a', '*')
 
   UNION ALL
+  SELECT 'POL-09', 'policies', 'Invite codes are readable for members of their team only (067)', 'required',
+    CASE WHEN bool_and(x.asks_caller) THEN 'PASS' ELSE 'FAIL' END,
+    'at least one permissive SELECT policy on invite_links, and each asks who is calling',
+    coalesce('not asking: ' || string_agg('"' || x.polname || '"', ', ' ORDER BY x.polname) FILTER (WHERE NOT x.asks_caller),
+             CASE WHEN count(*) = 0 THEN 'no SELECT policy' ELSE 'all ask' END),
+    CASE WHEN bool_and(x.asks_caller) THEN ''
+         ELSE 'Otherwise every invite code can be listed and used to join any team. Apply migration 067 once the application uses invite_team_name() (066).' END
+  FROM (SELECT p.polname, pg_get_expr(q.polqual, q.polrelid) LIKE '%auth.uid()%' OR pg_get_expr(q.polqual, q.polrelid) LIKE '%is_team_member(%' AS asks_caller
+        FROM pg_policy q JOIN policies p ON p.oid = q.oid
+        WHERE p.tbl = 'invite_links' AND p.polpermissive AND p.polcmd IN ('r', '*')) x
+
+  UNION ALL
   SELECT 'POL-04', 'policies', 'Every application table except retro_presence has policies', 'required',
     CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl <> 'retro_presence'
                                  AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)) = 0

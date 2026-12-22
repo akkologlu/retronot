@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -229,6 +229,7 @@ describe('readiness check 995', () => {
     return found
   }
   const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'FN-26 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL'] // 061 to 066
+  const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
   // 064 cannot be applied to the 029 history (RN-031), so POL-07 fails there.
@@ -237,8 +238,8 @@ describe('readiness check 995', () => {
     expect(await problems('baseline_062')).toEqual(['POL-05 FAIL', 'POL-07 FAIL'])
   })
   it('names what is missing at each earlier stage', async () => {
-    expect(await problems('review_060')).toEqual([...REST, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
-    expect(await problems('review_058')).toEqual([...REST, ...M059_MISSING, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
+    expect(await problems('review_060')).toEqual([...REST, CODES, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
+    expect(await problems('review_058')).toEqual([...REST, CODES, ...M059_MISSING, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
     expect(await problems('baseline_058')).toEqual([...REST, ...M059_MISSING, 'POL-05 FAIL'].sort())
   })
 
