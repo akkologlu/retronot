@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 062. It contains no
+This document describes the repository as of migration 064. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `062`.
+All schema changes live in `supabase/migrations/`, numbered `001` to `064` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`062` | Incremental changes applied on top of either of the above. |
+| `030`–`064` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data check
@@ -95,13 +95,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors up to `062`, checked on
+There are two sequences. Both apply without errors up to `063`, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `062` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `062` | **no** | `POL-05` FAIL |
+| `001` … `028`, then `030` … `064` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063` (`064` stops there) | **no** | `POL-05` and `POL-07` FAIL |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose

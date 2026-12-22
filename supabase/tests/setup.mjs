@@ -26,7 +26,7 @@ const run = async (database, list) => {
 }
 
 // The two ways to build the schema (docs/database-readiness.md, section 3),
-// each at the stages of the 059-062 rollout.
+// each at the stages of the 059-062 rollout. The last stage has 063 and 064 as well.
 const legacy = files.filter((f) => !f.startsWith('029'))
 const canonical = files.filter((f) => f >= '029')
 const databases = [
@@ -36,11 +36,12 @@ const databases = [
   ['review_ops', 'review_062', []], // for tests that pause reviews
   ['review_ops_058', 'review_058', []],
   ['baseline_058', null, until('058', canonical)],
-  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059')],
+  // 064 needs rules that the 029 baseline lacks (RN-031): there it stops and changes nothing.
+  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !f.startsWith('064'))],
 ]
 
 const admin = await connect('postgres')
-for (const role of ['anon', 'authenticated'])
+for (const role of ['anon', 'authenticated', 'service_role'])
   await admin.query(`DO $$ BEGIN CREATE ROLE ${role}; EXCEPTION WHEN duplicate_object THEN NULL; END $$`)
 for (const [name] of databases) await admin.query(`DROP DATABASE IF EXISTS ${name}`)
 for (const [name, template, list] of databases) {

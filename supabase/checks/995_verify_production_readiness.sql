@@ -1132,6 +1132,9 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     -- Only in the incremental history (002-022).
     -- action_review_paused: supabase/operations, reported by CAR-04.
     AND p.proname NOT IN ('action_review_paused', 'can_view_participants', 'can_view_retro', 'get_user_team_ids', 'is_team_owner', 'handle_group_dissolution')
+    -- Migration 064, as long as they answer about the caller only (see POL-07).
+    AND NOT (p.proname IN ('my_retro_ids', 'my_participant_ids', 'my_team_retro_ids') AND p.pronargs = 0
+             AND 'search_path=""' = ANY (coalesce(p.proconfig, '{}')) AND p.prosrc ILIKE '%auth.uid()%')
 
   UNION ALL
   SELECT 'PRIV-' || lpad(t.ord::text, 2, '0'), 'privileges', 'Table privileges of authenticated on public.' || e.tbl, 'required',
