@@ -95,6 +95,19 @@ describe.each(['review_062', 'baseline_062'])('joining a team on %s', (name) => 
     expect(await members(OTHER_TEAM)).not.toContain(MEMBER)
   }))
 
+  it('an invite code shows the team name, also before signing in; other codes show nothing', () => scenario(async ({ sql }) => {
+    await sql(invite('good', "now() + interval '1 day'"))
+    await sql(invite('endless', 'NULL'))
+    await sql(invite('old', "now() - interval '1 day'"))
+    const [{ name: team }] = await sql(`SELECT name FROM teams WHERE id = '${TEAM}'`)
+    for (const role of ['anon', 'authenticated']) {
+      await sql(`SET LOCAL ROLE ${role}`)
+      const shown = await sql(`SELECT code, invite_team_name(code) AS team FROM unnest(ARRAY['good', 'endless', 'old', 'unknown', '', '%', NULL]) AS code`)
+      expect(shown.map((r) => r.team)).toEqual([team, team, null, null, null, null, null])
+      await sql('RESET ROLE')
+    }
+  }))
+
   it('a retro link lets people in, and they can leave and come back', () => scenario(async ({ as, members }) => {
     expect(await as(OUTSIDER, `SELECT join_team_via_retro('${PREV}')`)).toBeNull()
     expect(await members(TEAM)).toContain(OUTSIDER)

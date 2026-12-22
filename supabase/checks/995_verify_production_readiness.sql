@@ -280,7 +280,10 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-24', 'required_action_items', 'uuid', 'p_retro_id uuid', 'uuid[]', 'definer', true,
        ARRAY['archived_at', 'action_review_is_valid', 'carried_over_from'], false, false, '059'),
     ('FN-25', 'action_review_is_required', 'uuid', 'p_retro_id uuid', 'boolean', 'definer', true,
-       ARRAY['auth.uid()', 'moderator_id', 'required_action_items'], false, false, '059')
+       ARRAY['auth.uid()', 'moderator_id', 'required_action_items'], false, false, '059'),
+    -- Visitors who are not signed in see an invitation too, so anon may call it.
+    ('FN-26', 'invite_team_name', 'text', 'p_token text', 'text', 'definer', true,
+       ARRAY['invite_links', 'expires_at', 'p_token'], true, false, '066')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).

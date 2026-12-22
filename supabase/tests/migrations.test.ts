@@ -189,7 +189,7 @@ describe('existing data', () => {
     expect(left).not.toHaveProperty('P-11')
   }))
 
-  it('the documented order from 058: pause, 059-064, resume', () => inTransaction(async (c) => {
+  it('the documented order from 058: pause, the later migrations, resume', () => inTransaction(async (c) => {
     const operation = (name: string) => read(`operations/${name}_action_review.sql`).replace(/^(BEGIN|COMMIT);$/gm, '')
     const start = async () => {
       await c.query(`UPDATE retros SET phase = 'lobby', config = '{}' WHERE id = '${CUR}'`)
@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -228,11 +228,11 @@ describe('readiness check 995', () => {
     await inTransaction(async (c) => { found = await problemsIn(c) }, name)
     return found
   }
-  const REST = ['CAR-02 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL'] // 061 to 064
+  const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'FN-26 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL'] // 061 to 066
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
   // 064 cannot be applied to the 029 history (RN-031), so POL-07 fails there.
-  it('after 064 only the known differences of each history remain', async () => {
+  it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
     expect(await problems('baseline_062')).toEqual(['POL-05 FAIL', 'POL-07 FAIL'])
   })
