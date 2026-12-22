@@ -13,6 +13,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRetroRealtime } from '@/hooks/use-retro-realtime'
 import { useRetroStore } from '@/lib/store/retro-store'
+import { TYPING_EXPIRES_MS } from '@/lib/typing-signal'
 
 const RETRO_ID = '00000000-0000-4000-8000-0000000000aa'
 const TOPIC = `realtime:retro:${RETRO_ID}`
@@ -225,6 +226,37 @@ describe('useRetroRealtime with the installed Realtime client', () => {
     expect(useRetroStore.getState().drafts[OTHER]).toBeUndefined()
     expect(Object.keys(useRetroStore.getState().realtimeChannel!.presenceState())).toEqual(['a'])
     hook.unmount()
+  })
+
+  it('ends a typing indicator when the card arrives, or by itself when no signal follows', async () => {
+    const hook = await subscribe()
+    const typing = (length: number) =>
+      act(() => socket().push('broadcast', { type: 'broadcast', event: 'typing', payload: { user_id: OTHER, draft: { column: 'Stop', length } } }))
+    const draft = () => useRetroStore.getState().drafts[OTHER]
+
+    typing(2)
+    act(() =>
+      socket().push('broadcast', {
+        type: 'broadcast',
+        event: 'card_sync',
+        payload: { action: 'insert', card: { ...CARD, id: 'c9', content: '', author_id: OTHER } },
+      })
+    )
+    expect(draft()).toBeUndefined()
+
+    vi.useFakeTimers()
+    try {
+      typing(2)
+      act(() => void vi.advanceTimersByTime(TYPING_EXPIRES_MS - 1_000))
+      typing(30) // still typing: the time starts again
+      act(() => void vi.advanceTimersByTime(TYPING_EXPIRES_MS - 1_000))
+      expect(draft()).toEqual({ column: 'Stop', length: 30 })
+      act(() => void vi.advanceTimersByTime(1_000))
+      expect(draft()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      hook.unmount()
+    }
   })
 
   it('receives broadcasts and sends them as binary user broadcast frames', async () => {
