@@ -79,7 +79,7 @@ beforeEach(() => {
   db.results = {
     'retros.maybeSingle': { data: { id: PREV_ID, name: 'Önceki retro', config: {} }, error: null },
     'action_items.list': { data: [openItem], error: null },
-    'retros.update': { error: null },
+    'retros.update': { data: [{ id: RETRO_ID }], error: null }, // the row it changed
   }
 })
 
@@ -96,7 +96,11 @@ describe('advancePhase: config and phase updates', () => {
       phase_started_at: expect.any(String),
     })
     // Still guarded against a double advance.
-    expect(calls).toEqual([['eq', ['id', RETRO_ID]], ['eq', ['phase', 'lobby']]])
+    expect(calls).toEqual([
+      ['eq', ['id', RETRO_ID]], ['eq', ['phase', 'lobby']],
+      // ...and against a later visit of the phase or a new moderator; the changed rows are asked for.
+      ['is', ['phase_started_at', null]], ['eq', ['moderator_id', MODERATOR]], ['select', ['id']],
+    ])
   })
 
   it('replaces an earlier review rather than nesting it', async () => {

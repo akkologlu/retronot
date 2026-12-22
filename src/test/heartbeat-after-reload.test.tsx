@@ -13,16 +13,23 @@ const RETRO_ID = '00000000-0000-4000-8000-0000000000aa'
 const ME = '00000000-0000-4000-8000-000000000001'
 
 /** What retro_presence holds for this user, as touch_participant and mark_participant_away leave it. */
-const server = vi.hoisted(() => ({ heartbeat: false, beats: 0 }))
+const server = vi.hoisted(() => ({ heartbeat: false, beats: 0, listed: {} as object, connect: null as null | (() => void) }))
 
 vi.mock('@/app/actions/retro', () => ({ autoTransferModerator: vi.fn() }))
 vi.mock('@/lib/supabase/client', () => {
   const unanswered: object = new Proxy({}, {
     get: (_, key) => (key === 'then' ? () => {} : () => unanswered),
   })
-  const channel: Record<string, unknown> = { presenceState: () => ({}), track: async () => 'ok', send: async () => 'ok' }
-  channel.on = () => channel
-  channel.subscribe = () => channel
+  const channel: Record<string, unknown> = { presenceState: () => server.listed, track: async () => 'ok', send: async () => 'ok' }
+  let sync = () => {}
+  channel.on = (type: string, filter: { event: string }, callback: () => void) => {
+    if (type === 'presence' && filter.event === 'sync') sync = callback
+    return channel
+  }
+  channel.subscribe = (callback: (status: string) => void) => {
+    server.connect = () => { callback('SUBSCRIBED'); sync() }
+    return channel
+  }
   return {
     createClient: () => ({
       from: () => unanswered,
@@ -46,6 +53,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   server.heartbeat = false
   server.beats = 0
+  server.listed = {}
   Object.defineProperty(navigator, 'sendBeacon', {
     value: vi.fn(() => { awayArrives(); return true }),
     configurable: true,
@@ -72,6 +80,8 @@ describe('heartbeat after a page load', () => {
   it('stays gone once the user has left the retro', async () => {
     const hook = renderHook(() => useRetroRealtime(RETRO_ID, ME))
     await pass(500)
+    server.listed = { tab: [{ user_id: ME }] } // presence knows this tab, and no other
+    server.connect!()
     hook.unmount()
     await pass(60_000)
     expect(server.heartbeat).toBe(false)

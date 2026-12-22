@@ -1,6 +1,7 @@
 'use client'
 
 import { useRetroStore } from '@/lib/store/retro-store'
+import { usePresenceStore } from '@/lib/store/presence-store'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -10,6 +11,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { use, useState, useEffect } from 'react'
 import { createInviteLink } from '@/app/actions/team'
+import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { Loader2, Play, UserPlus, QrCode, Copy } from 'lucide-react'
 import type { User } from '@supabase/supabase-js'
@@ -33,6 +35,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
     createClient().auth.getUser().then(({ data: { user } }) => setUser(user))
   }, [])
 
+  const known = usePresenceStore((s) => s.presence) === 'synced'
   const isOwner = user && retro && (retro.moderator_id ?? retro.created_by) === user.id
 
 
@@ -73,8 +76,8 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
       <Card className="w-full max-w-2xl min-h-0">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
-            <CardTitle>Participants ({participants.filter(p => p.online).length})</CardTitle>
-            <CardDescription>People currently in the lobby</CardDescription>
+            <CardTitle><ParticipantCount /></CardTitle>
+            <CardDescription>{known ? 'People currently in the lobby' : 'People who have joined'}</CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={handleInvite} disabled={isInviting}>
@@ -113,7 +116,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         </CardHeader>
         <CardContent className="min-h-0 overflow-y-auto thin-scrollbar">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-            {participants.filter(p => p.online).map((p) => (
+            {participants.filter(p => p.online || !known).map((p) => (
               <motion.div
                 key={p.id}
                 initial={{ scale: 0.8, opacity: 0 }}
@@ -124,7 +127,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
                   <AvatarFallback>{(p as ParticipantWithUser).users?.full_name?.[0] || p.guest_name?.[0] || 'U'}</AvatarFallback>
                 </Avatar>
                 <span className="text-sm font-medium text-center w-full">{(p as ParticipantWithUser).users?.full_name || (p as ParticipantWithUser).users?.email || p.guest_name || 'User'}</span>
-                {p.online && <span className="h-2 w-2 rounded-full bg-green-500" />}
+                {known && p.online && <span className="h-2 w-2 rounded-full bg-green-500" />}
               </motion.div>
             ))}
           </div>

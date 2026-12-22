@@ -78,9 +78,10 @@ export default function PhaseTimer({ durationMinutes, startedAt, isHost, retroId
   const handleAdjust = async (remainingMin: number) => {
     if (!retroId || !phase) return
     setSaving(true)
-    const result = await adjustPhaseTimer(retroId, remainingMin)
+    const result = await adjustPhaseTimer(retroId, remainingMin, startedAt)
+      .catch(() => ({ error: 'Could not adjust the timer. Check your connection.' }))
     setSaving(false)
-    if (result?.error) {
+    if ('error' in result) {
       toast.error(result.error)
     } else {
       setOpen(false)

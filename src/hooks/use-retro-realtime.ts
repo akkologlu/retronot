@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRetroStore } from "@/lib/store/retro-store";
+import { usePresenceStore } from "@/lib/store/presence-store";
 import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { sameData } from "@/lib/same-data";
+import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import {
   DRIFT_CONFIRM_MS,
   DRIFT_WINDOW_MS,
@@ -28,16 +30,11 @@ type PresenceEntry = {
   draft?: { column: string; length: number } | null;
 };
 
-function getOnlineUserIds(channel: RealtimeChannel | null) {
-  const online = new Set<string>();
-  if (!channel) return online;
-  Object.values(channel.presenceState())
+function presentUserIds(channel: RealtimeChannel) {
+  return Object.values(channel.presenceState())
     .flat()
-    .forEach((entry) => {
-      const uid = (entry as PresenceEntry).user_id;
-      if (uid) online.add(uid);
-    });
-  return online;
+    .map((entry) => (entry as PresenceEntry).user_id)
+    .filter((uid): uid is string => !!uid);
 }
 
 // The safety poll follows an adaptive schedule (poll-schedule.ts). A poll that
@@ -52,10 +49,10 @@ const MAX_EVENT_KEYS = 5_000;
 const CARD_PAGE_SIZE = 1_000;
 const MAX_CARD_PAGES = 100;
 
-// Time a departed moderator gets to reconnect before someone claims the role.
-const MODERATOR_GRACE_MS = 10_000;
-// The server refuses a claim until the moderator's heartbeat expires.
-const MODERATOR_CLAIM_RETRY_MS = 20_000;
+/** Time a user who left presence still counts as online: a refresh or a short network loss is no departure. */
+const OFFLINE_GRACE_MS = 5_000;
+/** Waits before another try when the server did not take note of this user's presence. */
+const TRACK_RETRY_MS = 5_000;
 
 // An unmount may be followed by a remount (Back can briefly leave the retro
 // route), so the away signal waits and is cancelled if the retro mounts again.
@@ -67,18 +64,6 @@ const pendingAway = new Map<string, ReturnType<typeof setTimeout>>();
 // it. Two early extra beats restore it, instead of leaving a present moderator
 // without one until the next regular beat.
 const FOLLOW_UP_BEATS_MS = [2_000, 6_000];
-
-// Presence is the source of truth for online status; the DB column goes stale.
-// An empty presence state means the channel has not synced yet, so keep the fallback.
-function resolveOnline(
-  channel: RealtimeChannel | null,
-  userId: string | null,
-  fallback: boolean,
-) {
-  const online = getOnlineUserIds(channel);
-  if (!userId || online.size === 0) return fallback;
-  return online.has(userId);
-}
 
 export function useRetroRealtime(retroId: string, userId?: string) {
   const supabase = createClient();
@@ -109,10 +94,12 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     reset,
   } = useRetroStore();
 
-  // Debounce timers for offline marking — prevents flickering on transient disconnects
-  const offlineTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
-    new Map(),
-  );
+  // This user's tabs in the retro, as presence lists them; null while unknown.
+  const ownTabs = useRef<number | null>(null);
+  // Whether a user counts as online, for participant rows that arrive.
+  const isOnline = useRef((uid: string | null) => !!uid && uid === userId);
+  // Participant rows realtime reported: a list read before that is older for them.
+  const participantEvents = useRef({ count: 0, last: new Map<string, number>() });
   // The channel's state, as the poll's schedule needs it.
   const connection = useRef<{ status: "connecting" | "subscribed" | "disconnected"; joins: number }>({
     status: "connecting",
@@ -121,6 +108,8 @@ export function useRetroRealtime(retroId: string, userId?: string) {
   // Set by the poll effect: what the channel tells it.
   const pollControl = useRef<{
     subscribed: () => void;
+    /** Realtime sent a retro row that seems outdated: the database decides. */
+    checkRetro: () => void;
     inputsChanged: () => void;
     /** A realtime event for a row: its new values, or null for a deletion. */
     noteEvent: (key: string, row: object | null) => void;
@@ -154,43 +143,96 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     const channel = supabase.channel(`retro:${retroId}`);
     setRealtimeChannel(channel);
 
-    // Claims the moderator role once the moderator has left presence and this
-    // user is the longest-joined participant still online.
-    let claimTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleModeratorClaim = (delayMs: number) => {
-      if (!userId || claimTimer) return;
-      claimTimer = setTimeout(async () => {
-        claimTimer = null;
-        const state = useRetroStore.getState();
-        const retro = state.retro;
-        if (!retro) return;
+    // ---- presence: the only source for who is online. The database column is
+    // set once, at joining, and never cleared.
+    const leaving = new Map<string, ReturnType<typeof setTimeout>>();
+    let listed = false; // the server has sent its list on this connection
+    let present: Set<string> | null = null; // null: not known at the moment
+    const { setPresence } = usePresenceStore.getState();
+    setPresence("connecting");
+    ownTabs.current = null;
+    participantEvents.current = { count: 0, last: new Map() };
+    isOnline.current = (uid) =>
+      !!uid && (uid === userId || leaving.has(uid) || !!present?.has(uid));
+
+    // Claims the moderator role once the moderator has been absent for a while
+    // and this user is the longest-joined participant present.
+    const claim = createModeratorClaim(
+      () => {
+        const { retro, participants } = useRetroStore.getState();
+        if (!present || !userId || retro?.id !== retroId) return null;
+        if (retro.phase === "summary" || retro.archived_at) return null;
         const moderatorId = retro.moderator_id ?? retro.created_by;
-        const onlineUserIds = getOnlineUserIds(state.realtimeChannel);
-        if (
-          moderatorId === userId ||
-          (moderatorId && onlineUserIds.has(moderatorId))
-        )
-          return;
+        if (!moderatorId || moderatorId === userId || present.has(moderatorId)) return null;
+        const [successor] = participants
+          .filter((p) => p.user_id && present!.has(p.user_id))
+          .sort((a, b) => new Date(a.joined_at).getTime() - new Date(b.joined_at).getTime());
+        return successor?.user_id === userId ? moderatorId : null;
+      },
+      () => autoTransferModerator(retroId, userId!),
+    );
 
-        const successor = state.participants
-          .filter(
-            (pt) =>
-              pt.user_id &&
-              pt.user_id !== moderatorId &&
-              onlineUserIds.has(pt.user_id),
-          )
-          .sort(
-            (a, b) =>
-              new Date(a.joined_at).getTime() -
-              new Date(b.joined_at).getTime(),
-          )[0];
-        if (successor?.user_id !== userId) return;
+    // Known only while the channel is joined, the server's list has arrived and
+    // this user is on it: the first list is sent before one's own arrival and
+    // may still lack others. Until then nobody's absence means anything, and
+    // the last known values stay as they are.
+    const updatePresence = () => {
+      const ids = presentUserIds(channel);
+      const known =
+        connection.current.status === "subscribed" &&
+        listed &&
+        navigator.onLine !== false &&
+        (!userId || ids.includes(userId));
+      present = known ? new Set(ids) : null;
+      ownTabs.current = known ? ids.filter((uid) => uid === userId).length : null;
+      if (!present) {
+        leaving.forEach((t) => clearTimeout(t));
+        leaving.clear();
+        const down = connection.current.status === "disconnected" || navigator.onLine === false;
+        const was = usePresenceStore.getState().presence;
+        setPresence(was === "connecting" && !down ? "connecting" : "disconnected");
+      } else {
+        const here = present;
+        useRetroStore.getState().participants.forEach(({ user_id: uid, online }) => {
+          if (!uid || uid === userId) return;
+          if (here.has(uid)) {
+            clearTimeout(leaving.get(uid));
+            leaving.delete(uid);
+            setParticipantOnline(uid, true);
+          } else if (online && !leaving.has(uid)) {
+            leaving.set(
+              uid,
+              setTimeout(() => {
+                leaving.delete(uid);
+                setParticipantOnline(uid, false);
+              }, OFFLINE_GRACE_MS),
+            );
+          }
+        });
+        setPresence("synced", [...here].sort());
+      }
+      claim.update();
+    };
+    // The page starts with the database's values.
+    useRetroStore.getState().participants.forEach(({ user_id: uid }) => {
+      if (uid) setParticipantOnline(uid, isOnline.current(uid));
+    });
+    const unsubscribeClaim = useRetroStore.subscribe((state, prev) => {
+      if (state.retro !== prev.retro || state.participants !== prev.participants) claim.update();
+    });
+    window.addEventListener("online", updatePresence);
+    window.addEventListener("offline", updatePresence);
 
-        const result = await autoTransferModerator(retro.id, userId);
-        if (result?.error === "A moderator is already active") {
-          scheduleModeratorClaim(MODERATOR_CLAIM_RETRY_MS);
-        }
-      }, delayMs);
+    // Re-track presence on every (re)connect so the user stays visible.
+    let trackTimer: ReturnType<typeof setTimeout> | undefined;
+    const track = async () => {
+      clearTimeout(trackTimer);
+      const joins = connection.current.joins;
+      const current = () =>
+        active && connection.current.status === "subscribed" && connection.current.joins === joins;
+      const answer = await channel.track({ user_id: userId, draft: null }).catch(() => "error");
+      if (answer !== "ok" && current())
+        trackTimer = setTimeout(() => { if (current()) void track(); }, TRACK_RETRY_MS);
     };
 
     channel
@@ -241,6 +283,8 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         },
         (payload) => {
           noteEvent("retro_participants", payload);
+          const changed = (payload.eventType === "DELETE" ? payload.old : payload.new) as { id: string };
+          participantEvents.current.last.set(changed.id, ++participantEvents.current.count);
           if (payload.eventType === "INSERT") {
             supabase
               .from("retro_participants")
@@ -251,7 +295,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
                 if (active && data)
                   addParticipant({
                     ...(data as ParticipantRow & { users: unknown }),
-                    online: resolveOnline(channel, data.user_id, data.online),
+                    online: isOnline.current(data.user_id),
                   });
               });
           }
@@ -260,7 +304,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
             const existing = useRetroStore
               .getState()
               .participants.find((p) => p.id === row.id);
-            updateParticipant({ ...row, online: existing?.online ?? row.online });
+            updateParticipant({ ...row, online: existing?.online ?? isOnline.current(row.user_id) });
           }
           if (payload.eventType === "DELETE")
             removeParticipant((payload.old as Partial<ParticipantRow>).id!);
@@ -308,7 +352,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         },
         (payload) => {
           noteEvent("retros", payload);
-          applyServerRetro(payload.new as RetroRow);
+          if (!applyServerRetro(payload.new as RetroRow)) pollControl.current?.checkRetro();
         },
       )
       .on(
@@ -370,67 +414,18 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       })
       .on("presence", { event: "join" }, ({ newPresences }) => {
         (newPresences as PresenceEntry[]).forEach((p) => {
-          if (p.user_id) {
-            // Cancel any pending offline timer — user is back
-            const timer = offlineTimers.current.get(p.user_id);
-            if (timer) {
-              clearTimeout(timer);
-              offlineTimers.current.delete(p.user_id);
-            }
-            setParticipantOnline(p.user_id, true);
-            if (p.draft) showDraft(p.user_id, p.draft);
-          }
+          if (p.user_id && p.draft) showDraft(p.user_id, p.draft);
         });
       })
       .on("presence", { event: "leave" }, ({ leftPresences }) => {
         (leftPresences as PresenceEntry[]).forEach((p) => {
-          if (p.user_id) {
-            const uid = p.user_id;
-            showDraft(uid, null);
-
-            // Debounce offline marking: wait 5s before marking offline.
-            // If a 'join' or 'sync' arrives in the meantime, the timer is cancelled.
-            const existingTimer = offlineTimers.current.get(uid);
-            if (existingTimer) clearTimeout(existingTimer);
-
-            const offlineTimer = setTimeout(() => {
-              offlineTimers.current.delete(uid);
-              // Re-check presence state before marking offline
-              const ch = useRetroStore.getState().realtimeChannel;
-              if (getOnlineUserIds(ch).has(uid)) return; // Still online, don't mark offline
-              setParticipantOnline(uid, false);
-            }, 5000);
-            offlineTimers.current.set(uid, offlineTimer);
-
-            const retro = useRetroStore.getState().retro;
-            if (uid === (retro?.moderator_id ?? retro?.created_by)) {
-              scheduleModeratorClaim(MODERATOR_GRACE_MS);
-            }
-          }
+          if (p.user_id) showDraft(p.user_id, null);
         });
       })
+      // Follows every list and every change, after its joins and leaves.
       .on("presence", { event: "sync" }, () => {
-        const onlineUserIds = getOnlineUserIds(channel);
-        // Cancel offline timers for users confirmed online by sync
-        onlineUserIds.forEach((uid) => {
-          const timer = offlineTimers.current.get(uid);
-          if (timer) {
-            clearTimeout(timer);
-            offlineTimers.current.delete(uid);
-          }
-        });
-        useRetroStore.getState().participants.forEach((p) => {
-          if (p.user_id)
-            setParticipantOnline(p.user_id, onlineUserIds.has(p.user_id));
-        });
-
-        // Covers a moderator who was already gone when this user arrived,
-        // so no leave event will ever fire for them.
-        const retro = useRetroStore.getState().retro;
-        const moderatorId = retro?.moderator_id ?? retro?.created_by;
-        if (moderatorId && onlineUserIds.size > 0 && !onlineUserIds.has(moderatorId)) {
-          scheduleModeratorClaim(MODERATOR_GRACE_MS);
-        }
+        listed = true;
+        updatePresence();
       })
       .subscribe(async (status) => {
         if (!active) return;
@@ -439,19 +434,23 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           // this client: the poll catches up at once on every (re)join.
           connection.current = { status: "subscribed", joins: connection.current.joins + 1 };
           pollControl.current?.subscribed();
-          // Re-track presence on every (re)connect so the user stays visible
-          if (userId) await channel.track({ user_id: userId, draft: null });
+          if (userId) await track();
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           connection.current = { ...connection.current, status: "disconnected" };
+          listed = false;
+          updatePresence();
           pollControl.current?.inputsChanged();
         }
       });
 
     return () => {
       active = false;
-      if (claimTimer) clearTimeout(claimTimer);
-      offlineTimers.current.forEach((t) => clearTimeout(t));
-      offlineTimers.current.clear();
+      unsubscribeClaim();
+      claim.stop();
+      window.removeEventListener("online", updatePresence);
+      window.removeEventListener("offline", updatePresence);
+      clearTimeout(trackTimer);
+      leaving.forEach((t) => clearTimeout(t));
       draftTimers.forEach((t) => clearTimeout(t));
       supabase.removeChannel(channel);
       setRealtimeChannel(null);
@@ -471,7 +470,10 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         supabase.rpc("touch_participant", { p_retro_id: retroId }),
       );
     };
-    const markAway = () => {
+    const markAway = (tabs: number | null) => {
+      // The heartbeat is one per user: another tab of theirs may still need it.
+      // Unless this is known to be the last one, it is left to expire.
+      if (tabs !== 1) return;
       navigator.sendBeacon(`/api/retro/${retroId}/away`);
     };
     clearTimeout(pendingAway.get(retroId));
@@ -479,20 +481,24 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     beat();
     const followUps = FOLLOW_UP_BEATS_MS.map((ms) => setTimeout(beat, ms));
     const interval = setInterval(beat, HEARTBEAT_MS);
-    window.addEventListener("pagehide", markAway);
+    const onPageHide = () => markAway(ownTabs.current);
+    // Capture: the Realtime client hangs up on this event too, after which the
+    // number of tabs is no longer known.
+    window.addEventListener("pagehide", onPageHide, { capture: true });
     // Coming back from the back/forward cache.
     window.addEventListener("pageshow", beat);
     return () => {
       clearInterval(interval);
       followUps.forEach((t) => clearTimeout(t));
       cancelRetries?.();
-      window.removeEventListener("pagehide", markAway);
+      window.removeEventListener("pagehide", onPageHide, { capture: true });
+      const tabs = ownTabs.current;
       window.removeEventListener("pageshow", beat);
       pendingAway.set(
         retroId,
         setTimeout(() => {
           pendingAway.delete(retroId);
-          markAway();
+          markAway(tabs);
         }, AWAY_DELAY_MS),
       );
     };
@@ -673,6 +679,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
 
       // Participants — joins between the SSR snapshot and the channel subscribing
       // never produce an event for this client, so the list has to converge here.
+      const eventsBefore = participantEvents.current.count;
       const { data: serverParticipants } = await supabase
         .from("retro_participants")
         .select("*, users(*)")
@@ -681,21 +688,23 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       if (!live()) return;
       progress();
       if (serverParticipants) {
-        const { participants: current, realtimeChannel: ch } =
-          useRetroStore.getState();
+        const { participants: current } = useRetroStore.getState();
+        // Reported by realtime while this list was read: the event is newer.
+        const newer = (id: string) => (participantEvents.current.last.get(id) ?? 0) > eventsBefore;
         const currentById = new Map(current.map((p) => [p.id, p]));
         const serverIds = new Set(serverParticipants.map((p) => p.id));
         serverParticipants.forEach((p) => {
+          if (newer(p.id)) return;
           const existing = currentById.get(p.id);
           const row = {
             ...(p as ParticipantRow & { users: unknown }),
-            online: resolveOnline(ch, p.user_id, existing?.online ?? p.online),
+            online: existing?.online ?? isOnline.current(p.user_id),
           };
           if (existing) updateParticipant(row);
           else addParticipant(row);
         });
         current.forEach((p) => {
-          if (!serverIds.has(p.id)) removeParticipant(p.id);
+          if (!serverIds.has(p.id) && !newer(p.id)) removeParticipant(p.id);
         });
         // Online status comes from presence, not from the database.
         diff("retro_participants", current, useRetroStore.getState().participants, changes, ["online"]);
@@ -951,6 +960,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     };
 
     pollControl.current = {
+      checkRetro: () => (inFlight ? trigger(false) : void run("retro", false)),
       subscribed: () => {
         suspects.clear(); // whatever was missed meanwhile is expected now
         trigger(true);

@@ -10,12 +10,14 @@ import { Plus, Send, Pencil, Check, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { TEMPLATE_COLUMNS } from '@/lib/constants'
+import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { createCard, updateCardContent, deleteCard } from '@/app/actions/card'
 import { CardContentSchema, parseRetroConfig } from '@/lib/schemas'
 import PhaseTimer from '@/components/retro/phase-timer'
 import type { MutationOutcome } from '@/lib/store/card-sync'
 import { cardWriteQueue, withWriteTimeout } from '@/lib/store/card-write-queue'
+import { useKeepText, useKeptText } from '@/lib/kept-text'
 import { createTypingSignal } from '@/lib/typing-signal'
 import type { Database } from '@/types/supabase'
 
@@ -37,16 +39,55 @@ const NETWORK_ERROR = "Couldn't reach the server. Check your connection."
 const NOT_SAVED = "Your card wasn't saved. Check your connection and try again."
 const SAVE_UNCONFIRMED = "Couldn't confirm your card was saved. It will disappear if it wasn't."
 
+type KeptText = {
+  boxes: { column: string; content: string; id?: string }[]
+  edits: { id: string; content: string }[]
+}
+
 type CreateResult = { outcome: MutationOutcome; saved?: CardRow; message?: string }
 
 export default function WritePhase() {
-  const { retro, cards, participants, drafts, realtimeChannel, cardSync } = useRetroStore()
-  const [newCardContent, setNewCardContent] = useState('')
-  const [activeColumn, setActiveColumn] = useState<string | null>(null)
-  const [editingCardId, setEditingCardId] = useState<string | null>(null)
-  const [editContent, setEditContent] = useState('')
+  const { retro, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
+  const kept = useKeptText<KeptText>(`${retro?.id}:write`)
+  // Kept texts are offered one after another; what was saved after all is not.
+  const [[firstBox, ...otherBoxes]] = useState(() => (kept?.boxes ?? []).filter((b) => !b.id || !cards.some((c) => c.id === b.id)))
+  const [waitingBoxes, setWaitingBoxes] = useState(otherBoxes)
+  const [newCardContent, setNewCardContent] = useState(firstBox?.content ?? '')
+  const [activeColumn, setActiveColumn] = useState<string | null>(firstBox?.column ?? null)
+  const [[firstEdit, ...otherEdits]] = useState(() => (kept?.edits ?? []).filter((e) => cards.some((c) => c.id === e.id && c.content !== e.content)))
+  const [waitingEdits, setWaitingEdits] = useState(otherEdits)
+  const [editingCardId, setEditingCardId] = useState<string | null>(firstEdit?.id ?? null)
+  const [editContent, setEditContent] = useState(firstEdit?.content ?? '')
   const [user, setUser] = useState<{ id: string } | null>(null)
   const [typing] = useState(() => createTypingSignal(() => useRetroStore.getState().realtimeChannel))
+
+  // Unsent text, over a reload the user asked for: the open box, an open edit,
+  // and own cards and edits whose saving had not been confirmed.
+  useKeepText(`${retro?.id}:write`, () => {
+    const unsaved = cards
+      .filter((c) => user && c.author_id === user.id && c.content && (cardSync.pending[c.id]?.creating || cardSync.placeholders[c.id]))
+      .map((c) => ({ column: c.column_name, content: c.content, id: c.id }))
+    const box = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent }] : []
+    const boxes = [...box, ...waitingBoxes, ...unsaved]
+    const edit = editingCardId ? [{ id: editingCardId, content: editContent }] : []
+    const unsavedEdits = cards
+      .filter((c) => c.id !== editingCardId && (cardSync.pending[c.id]?.visibleRev ?? 0) > (cardSync.pending[c.id]?.confirmedRev ?? 0))
+      .map((c) => ({ id: c.id, content: c.content }))
+    const edits = [...edit, ...waitingEdits, ...unsavedEdits]
+    return boxes.length || edits.length ? { boxes, edits } : null
+  })
+  const closeEdit = () => {
+    const [next, ...rest] = waitingEdits
+    setWaitingEdits(rest)
+    setEditingCardId(next?.id ?? null)
+    if (next) setEditContent(next.content)
+  }
+  const closeBox = () => {
+    const [next, ...rest] = waitingBoxes
+    setWaitingBoxes(rest)
+    setActiveColumn(next?.column ?? null)
+    if (next) setNewCardContent(next.content)
+  }
 
   const supabase = createClient()
 
@@ -90,7 +131,7 @@ export default function WritePhase() {
 
     const token = useRetroStore.getState().beginCardCreate(optimisticCard)
     setNewCardContent('')
-    setActiveColumn(null)
+    closeBox()
 
     // Broadcast optimistic card immediately so other users see it instantly
     // (content stripped — write-phase cards must stay anonymous over the wire)
@@ -157,7 +198,7 @@ export default function WritePhase() {
 
     const token = useRetroStore.getState().beginCardEdit(cardId, parsed.data)
     if (!token) return
-    setEditingCardId(null)
+    closeEdit()
 
     // No broadcast: it could only carry metadata, which an edit does not
     // change; the saved row reaches others through postgres_changes.
@@ -233,7 +274,7 @@ export default function WritePhase() {
         </div>
         <div className="flex items-center gap-4">
           <div className="text-sm text-muted-foreground">
-            {participants.length} participants online
+            <ParticipantCount />
           </div>
           <PhaseControls retro={retro} isModerator={!!isOwner} />
         </div>
@@ -277,7 +318,7 @@ export default function WritePhase() {
                                   autoFocus
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleEditCard(card.id) }
-                                    if (e.key === 'Escape') setEditingCardId(null)
+                                    if (e.key === 'Escape') closeEdit()
                                   }}
                                 />
                                 <div className="flex items-center justify-between">
@@ -286,7 +327,7 @@ export default function WritePhase() {
                                     <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => handleEditCard(card.id)}>
                                       <Check className="h-3 w-3" />
                                     </Button>
-                                    <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => setEditingCardId(null)}>
+                                    <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => closeEdit()}>
                                       <X className="h-3 w-3" />
                                     </Button>
                                   </div>
@@ -382,7 +423,7 @@ export default function WritePhase() {
                         <Send className="mr-2 h-3 w-3" /> Add
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => {
-                        setActiveColumn(null)
+                        closeBox()
                         if (user) typing.stop(user.id)
                       }}>
                         Cancel

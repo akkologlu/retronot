@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useMemo, useRef } from 'react'
+import { useKeepText, useKeptText } from '@/lib/kept-text'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -25,9 +26,12 @@ export default function DiscussPhase() {
   const [revealingCardId, setRevealingCardId] = useState<string | null>(null)
   const [isDraftingAction, setIsDraftingAction] = useState(false)
   const [isAddingItem, setIsAddingItem] = useState(false)
-  const [newActionItem, setNewActionItem] = useState('')
-  const [assigneeId, setAssigneeId] = useState<string>('')
-  const [dueDate, setDueDate] = useState<string>('')
+  const kept = useKeptText<{ content: string; assigneeId: string; dueDate: string }>(`${retro?.id}:discuss`)
+  const [newActionItem, setNewActionItem] = useState(kept?.content ?? '')
+  const [assigneeId, setAssigneeId] = useState<string>(kept?.assigneeId ?? '')
+  const [dueDate, setDueDate] = useState<string>(kept?.dueDate ?? '')
+  // An unsent action item survives a reload the user asked for.
+  useKeepText(`${retro?.id}:discuss`, () => (newActionItem ? { content: newActionItem, assigneeId, dueDate } : null))
   const supabase = createClient()
   const initializedRef = useRef(false)
 
@@ -94,11 +98,16 @@ export default function DiscussPhase() {
     setLocalDiscussionCard(cardId)
     realtimeChannel?.send({ type: 'broadcast', event: 'discussion_card', payload: { card_id: cardId } })
     try {
-      const result = await setDiscussionCard(retro.id, cardId)
+      const start = retro.phase_started_at
+      const result = await (start ? setDiscussionCard(retro.id, cardId, start) : setDiscussionCard(retro.id, cardId))
       if (result?.error) throw new Error(result.error)
     } catch {
-      setLocalDiscussionCard(prevCardId)
-      realtimeChannel?.send({ type: 'broadcast', event: 'discussion_card', payload: { card_id: prevCardId } })
+      // Not over what somebody else has chosen since, or a later phase.
+      const now = useRetroStore.getState().retro
+      if (now?.id === retro.id && now.phase_started_at === retro.phase_started_at && now.current_discussion_card_id === cardId) {
+        setLocalDiscussionCard(prevCardId)
+        realtimeChannel?.send({ type: 'broadcast', event: 'discussion_card', payload: { card_id: prevCardId } })
+      }
       toast.error('Failed to update discussion card')
     } finally {
       setIsUpdating(false)
