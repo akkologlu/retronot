@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { ArrowLeft, Users, Clock, CheckCircle, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { COUNTED_ACTIONS } from '@/lib/action-review'
 import InviteCopyButton from '../_components/invite-copy-button'
 import LeaveTeamButton from './_components/leave-team-button'
 import RemoveMemberButton from './_components/remove-member-button'
@@ -88,44 +89,31 @@ export default async function TeamDetailPage({ params }: PageProps) {
   const retroNameMap = new Map(retrosStats.map((r: { id: string; name: string }) => [r.id, r.name]))
 
   // Round 2: action items (needs retro IDs). HEAD queries for accurate counts without fetching all rows.
-  let actionItems: { id: string; content: string; completed: boolean; retro_id: string; card_id: string | null; assigned_to_user_id: string | null; users: { full_name: string | null; email: string } | null; retro_cards: { content: string } | null }[] = []
+  let actionItems: { id: string; content: string; completed: boolean; resolution: string | null; retro_id: string; card_id: string | null; assigned_to_user_id: string | null; users: { full_name: string | null; email: string } | null; retro_cards: { content: string } | null }[] = []
   let totalActions = 0
   let completedActions = 0
 
   if (retroIds.length > 0) {
-    // A carried item lives on as its copy, so the original must not be listed or counted again.
-    const { data: carriedRows } = await supabase
-      .from('action_items')
-      .select('carried_over_from')
-      .in('retro_id', retroIds)
-      .not('carried_over_from', 'is', null)
-    const replacedIds = (carriedRows ?? []).map(row => row.carried_over_from)
-    const withoutReplaced = <Q extends { not: (column: 'id', operator: 'in', value: string) => Q }>(query: Q) =>
-      replacedIds.length > 0 ? query.not('id', 'in', `(${replacedIds.join(',')})`) : query
-
     const [displayResult, totalCountResult, completedCountResult] = await Promise.all([
-      withoutReplaced(
-        supabase
-          .from('action_items')
-          .select('id, content, completed, created_at, retro_id, card_id, assigned_to_user_id, users!action_items_assigned_to_user_id_fkey(full_name, email), retro_cards(content)')
-          .in('retro_id', retroIds),
-      )
+      supabase
+        .from('action_items')
+        .select('id, content, completed, resolution, created_at, retro_id, card_id, assigned_to_user_id, users!action_items_assigned_to_user_id_fkey(full_name, email), retro_cards(content)')
+        .in('retro_id', retroIds)
+        .or(COUNTED_ACTIONS)
         .order('completed', { ascending: true })
         .order('created_at', { ascending: false })
         .limit(ACTION_ITEMS_DISPLAY_LIMIT),
-      withoutReplaced(
-        supabase
-          .from('action_items')
-          .select('*', { count: 'exact', head: true })
-          .in('retro_id', retroIds),
-      ),
-      withoutReplaced(
-        supabase
-          .from('action_items')
-          .select('*', { count: 'exact', head: true })
-          .in('retro_id', retroIds)
-          .eq('completed', true),
-      ),
+      supabase
+        .from('action_items')
+        .select('*', { count: 'exact', head: true })
+        .in('retro_id', retroIds)
+        .or(COUNTED_ACTIONS),
+      supabase
+        .from('action_items')
+        .select('*', { count: 'exact', head: true })
+        .in('retro_id', retroIds)
+        .or(COUNTED_ACTIONS)
+        .eq('completed', true),
     ])
     actionItems = displayResult.data ?? []
     totalActions = totalCountResult.count ?? 0
@@ -230,7 +218,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
             <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Actions Done</CardTitle>
           </CardHeader>
           <CardContent className="px-4 pb-4">
-            <div className="text-2xl font-bold">{totalActions > 0 ? `${completedActions}/${totalActions}` : '—'}</div>
+            <div className="text-2xl font-bold">{totalActions > 0 ? `${completedActions}/${totalActions}` : 'N/A'}</div>
             {totalActions > 0 && (
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-muted overflow-hidden">
                 <div
@@ -419,6 +407,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
                           id: string
                           content: string
                           completed: boolean
+                          resolution: string | null
                           assigned_to_user_id: string | null
                           // eslint-disable-next-line @typescript-eslint/no-explicit-any
                           users: any
@@ -430,7 +419,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
                           const cardContent = item.retro_cards?.content || null
                           return (
                             <div key={item.id} className="flex items-start gap-3 px-3 py-2.5">
-                              <ActionItemCheckbox itemId={item.id} completed={item.completed} />
+                              <ActionItemCheckbox itemId={item.id} completed={item.completed} locked={item.resolution !== null} />
                               <div className="flex-1 min-w-0 space-y-0.5">
                                 {cardContent && (
                                   <p className="text-xs text-muted-foreground italic truncate" title={cardContent}>

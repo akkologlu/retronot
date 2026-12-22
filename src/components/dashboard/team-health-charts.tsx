@@ -23,7 +23,8 @@ export interface RetroHealthPoint {
   cards: number
   actionsTotal: number
   actionsDone: number
-  completionRate: number
+  /** Percentage, or null when the retro has no action that counts. */
+  completionRate: number | null
 }
 
 interface Props {
@@ -47,6 +48,12 @@ const CHART_COLORS = {
   success: '#34d399',   // emerald-400
   muted: '#60a5fa',     // blue-400
   accent: '#fb923c',    // orange-400
+}
+
+/** Average over the retros that have a rate; the others are neither 0% nor 100%. */
+export function averageCompletion(data: RetroHealthPoint[]): string {
+  const rates = data.flatMap(d => d.completionRate ?? [])
+  return rates.length > 0 ? `${Math.round(rates.reduce((s, r) => s + r, 0) / rates.length)}%` : 'N/A'
 }
 
 export default function TeamHealthCharts({ data }: Props) {
@@ -88,9 +95,7 @@ export default function TeamHealthCharts({ data }: Props) {
           </CardHeader>
           <CardContent className="px-4 pb-4">
             <div className="text-2xl font-bold">
-              {data.length > 0
-                ? `${Math.round(data.filter(d => d.actionsTotal > 0).reduce((s, d) => s + d.completionRate, 0) / Math.max(data.filter(d => d.actionsTotal > 0).length, 1))}%`
-                : '—'}
+              {averageCompletion(data)}
             </div>
           </CardContent>
         </Card>

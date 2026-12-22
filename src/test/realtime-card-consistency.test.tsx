@@ -394,6 +394,42 @@ afterEach(() => {
   store().reset()
 })
 
+// ---------------------------------------------------------------- broadcasts
+
+describe('what the write phase broadcasts', () => {
+  it('sends nothing while someone types, and no card text when the card is added', async () => {
+    h.createCard.mockResolvedValue({ card: card(TEMP, { content: 'secret thought' }) })
+    seed(RETRO_A, [])
+    seed(RETRO_A, [])
+    await mountBoard()
+    const sent = () => (store().realtimeChannel as unknown as FakeChannel).sent
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Add Card/ })[0])
+    const box = screen.getByPlaceholderText('Type your thought...')
+    for (const value of ['s', 'secret', 'secret thought']) fireEvent.change(box, { target: { value } })
+    fireEvent.blur(box)
+    await flush()
+    expect(sent()).toEqual([])
+
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await flush()
+    expect(sent().map((m) => m.event)).toEqual(['card_sync'])
+    expect(sent()[0].payload).toMatchObject({ action: 'insert', card: { id: TEMP, content: '' } })
+    expect(JSON.stringify(sent())).not.toContain('secret')
+  })
+
+  it('sends nothing when writing is cancelled', async () => {
+    seed(RETRO_A, [])
+    seed(RETRO_A, [])
+    await mountBoard()
+    fireEvent.click(screen.getAllByRole('button', { name: /Add Card/ })[0])
+    fireEvent.change(screen.getByPlaceholderText('Type your thought...'), { target: { value: 'never mind' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await flush()
+    expect((store().realtimeChannel as unknown as FakeChannel).sent).toEqual([])
+  })
+})
+
 // ---------------------------------------------------------------- RN-006
 
 describe('S1 missed DELETE followed by a successful poll', () => {
