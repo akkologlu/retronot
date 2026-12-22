@@ -68,10 +68,10 @@ async function createRetro(page: Page, name: string) {
   await expect(page).toHaveURL(/\/retro\/.+\/lobby/, { timeout: 20000 })
 }
 
-async function joinRetro(page: Page, retroId: string) {
+// Opens a retro as a member of its team. Joining the team from the retro link has
+// its own spec, retro-join.spec.ts.
+async function openRetro(page: Page, retroId: string) {
   await page.goto(`/retro/${retroId}`)
-  const join = page.getByRole('button', { name: 'Join Team & Retro' })
-  if (await join.isVisible()) await join.click()
   await expect(page).toHaveURL(/\/retro\/.+\/(lobby|board)/, { timeout: 20000 })
 }
 
@@ -187,6 +187,12 @@ test.describe.serial('Retro smoke (3 users)', () => {
     if (memberError) throw memberError
   })
 
+  // Membership through the same function the "Join Team & Retro" button calls.
+  const joinTeam = async (user: UserKey, retroId: string) => {
+    const { error } = await clients[user].rpc('join_team_via_retro', { p_retro_id: retroId })
+    if (error) throw error
+  }
+
   test.afterAll(async () => {
     await Promise.all(contexts.map(context => context.close()))
   })
@@ -194,7 +200,8 @@ test.describe.serial('Retro smoke (3 users)', () => {
   test('participants who join at the same time see the same list', async () => {
     await createRetro(pages.mod, `E2E Smoke Retro A ${RUN}`)
     retroA = retroIdOf(pages.mod)
-    await Promise.all([joinRetro(pages.u2, retroA), joinRetro(pages.u3, retroA)])
+    await Promise.all([joinTeam('u2', retroA), joinTeam('u3', retroA)])
+    await Promise.all([openRetro(pages.u2, retroA), openRetro(pages.u3, retroA)])
 
     for (const page of Object.values(pages)) {
       await expect(sidebarTitle(page)).toHaveText('Participants (3)', { timeout: 15000 })
@@ -443,14 +450,14 @@ test.describe.serial('Retro smoke (3 users)', () => {
     const offlinePage = await contexts[1].newPage()
     trackErrors(offlinePage, 'u2-no-realtime')
     await offlinePage.routeWebSocket(/realtime/, ws => ws.close())
-    await joinRetro(offlinePage, retroB)
+    await openRetro(offlinePage, retroB)
     await expect(sidebarTitle(offlinePage)).toHaveText('Participants (2)', { timeout: 15000 })
 
-    await joinRetro(pages.u3, retroB)
+    await openRetro(pages.u3, retroB)
     await expect(sidebarTitle(offlinePage)).toHaveText('Participants (3)', { timeout: 12000 })
     await offlinePage.close()
 
-    await joinRetro(pages.u2, retroB)
+    await openRetro(pages.u2, retroB)
     for (const page of Object.values(pages)) {
       await expect(sidebarTitle(page)).toHaveText('Participants (3)', { timeout: 15000 })
     }
@@ -503,7 +510,26 @@ test.describe.serial('Retro smoke (3 users)', () => {
     for (const page of everyone) await expect(resolvedRow(page, 'done')).toBeVisible({ timeout: 10000 })
 
     expect(await replayAction(pages.u2, resolveActionId, [retroB, idOf(ITEMS.carry), 'done'])).toContain('Not authorized')
-    expect(await replayAction(pages.mod, resolveActionId, [retroB, idOf(ITEMS.done), 'carried'])).toContain('already reviewed')
+
+    // Repeating a decision is safe and changes nothing; a different one is refused
+    // with the outcome on record.
+    const stored = async () => {
+      const items = await clients.mod.from('action_items').select('*').in('retro_id', [retroA, retroB]).order('id')
+      const retro = await clients.mod.from('retros').select('config').eq('id', retroB).single()
+      expect(items.error ?? retro.error).toBeNull()
+      return { items: items.data, config: retro.data!.config }
+    }
+    const expectSettled = async (item: string, decision: string, other: string) => {
+      const before = await stored()
+      const repeated = await replayAction(pages.mod, resolveActionId, [retroB, idOf(item), decision])
+      expect(repeated).toContain('"success":true')
+      expect(repeated).not.toContain('"error"')
+      const conflicting = await replayAction(pages.mod, resolveActionId, [retroB, idOf(item), other])
+      expect(conflicting).toContain(`already marked as ${decision}`)
+      expect(conflicting).not.toContain('"success":true')
+      expect(await stored()).toEqual(before)
+    }
+    await expectSettled(ITEMS.done, 'done', 'carried')
 
     // Decisions survive a reload.
     await pages.u3.reload()
@@ -520,21 +546,27 @@ test.describe.serial('Retro smoke (3 users)', () => {
 
     await rowOf(pages.mod, ITEMS.drop).getByRole('button', { name: /^Drop/ }).click()
     for (const page of everyone) await expect(resolvedRow(page, 'dropped')).toBeVisible({ timeout: 10000 })
+    await expectSettled(ITEMS.carry, 'carried', 'dropped')
+    await expectSettled(ITEMS.drop, 'dropped', 'done')
 
     await expect(pages.mod.getByText('3 of 3 reviewed')).toBeVisible()
     await expect(proceed).toBeEnabled()
 
-    const { data: after } = await clients.mod.from('action_items').select('content, completed').eq('retro_id', retroA)
+    const { data: after } = await clients.mod.from('action_items').select('content, completed, resolution').eq('retro_id', retroA)
     const completed = (content: string) => after!.find(i => i.content === content)!.completed
     expect(completed(ITEMS.done)).toBe(true)
     expect(completed(ITEMS.carry)).toBe(false)
     expect(completed(ITEMS.drop)).toBe(false)
+    const resolution = (content: string) => after!.find(i => i.content === content)!.resolution
+    expect(resolution(ITEMS.done)).toBe('done')
+    expect(resolution(ITEMS.carry)).toBe('carried')
+    expect(resolution(ITEMS.drop)).toBe('dropped')
 
     const { data: carried } = await clients.mod.from('action_items').select('content, carried_over_from').eq('retro_id', retroB)
     expect(carried).toEqual([{ content: ITEMS.carry, carried_over_from: idOf(ITEMS.carry) }])
   })
 
-  test('carried items are dated during review, without the old due date', async () => {
+  test('a carried item without a due date can be dated during review', async () => {
     const dueDate = (await clients.mod.from('action_items').select('due_date').eq('retro_id', retroB).single()).data
     expect(dueDate?.due_date).toBeNull()
 
@@ -619,15 +651,23 @@ test.describe.serial('Retro smoke (3 users)', () => {
     await pages.mod.goto(`/teams/${teamId}`)
     await expect(pages.mod.getByText(ITEMS.done)).toBeVisible({ timeout: 15000 })
     await expect(pages.mod.getByText(ITEMS.carry)).toHaveCount(1)
-    await expect(pages.mod.getByText(ITEMS.drop)).toHaveCount(1)
+    // Dropped actions are closed: not listed, and not counted as open or done.
+    await expect(pages.mod.getByText(ITEMS.drop)).toHaveCount(0)
+    await expect(pages.mod.getByText('1 done', { exact: true })).toHaveCount(1)
+    await expect(pages.mod.getByText('1 open', { exact: true })).toHaveCount(1)
+
+    // Retro A: 1 of 1 done, as its carried and dropped items do not count. Retro B: 0 of 1.
+    await pages.mod.goto(`/teams/${teamId}/health`)
+    const completion = pages.mod.locator('[data-slot="card"]', { hasText: 'Avg Action Completion' })
+    await expect(completion.getByText('50%', { exact: true })).toBeVisible({ timeout: 15000 })
   })
 
   test('the moderator role can only be claimed once the moderator is gone', async () => {
     test.setTimeout(300_000)
     await createRetro(pages.mod, `E2E Smoke Retro C ${RUN}`)
     const retroC = retroIdOf(pages.mod)
-    await joinRetro(pages.u2, retroC)
-    await joinRetro(pages.u3, retroC)
+    await openRetro(pages.u2, retroC)
+    await openRetro(pages.u3, retroC)
     await expect(sidebar(pages.mod).getByText('Online', { exact: true })).toHaveCount(3, { timeout: 15000 })
     const moderatorOf = async () => {
       const { data } = await clients.mod.from('retros').select('moderator_id, created_by').eq('id', retroC).single()
@@ -652,7 +692,7 @@ test.describe.serial('Retro smoke (3 users)', () => {
     await expect.poll(moderatorOf, { timeout: 30000 }).toBe(userIds.u3)
 
     // A crash sends no close signal: the claim is refused until the heartbeat expires, then retried.
-    await joinRetro(pages.mod, retroC)
+    await openRetro(pages.mod, retroC)
     await expect(sidebar(pages.u3).getByText('Online', { exact: true })).toHaveCount(2, { timeout: 15000 })
     const cdp = await pages.u3.context().newCDPSession(pages.u3)
     const crashed = pages.u3.waitForEvent('crash')

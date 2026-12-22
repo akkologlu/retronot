@@ -259,6 +259,8 @@ export interface Database {
           created_at: string;
           card_id: string | null;
           carried_over_from: string | null;
+          resolution: "done" | "carried" | "dropped" | null;
+          resolved_at: string | null;
         };
         Insert: {
           id?: string;
@@ -377,6 +379,14 @@ export interface Database {
           retro_name: string;
           is_team_member: boolean;
         }[];
+      };
+      reviewable_action_items: {
+        Args: { p_retro_id: string };
+        Returns: string[];
+      };
+      resolve_previous_action_item: {
+        Args: { p_retro_id: string; p_item_id: string; p_decision: string };
+        Returns: Json;
       };
       claim_moderator: {
         Args: { p_retro_id: string };

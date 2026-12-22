@@ -3,6 +3,7 @@ import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { ArrowLeft } from 'lucide-react'
+import { COUNTED_ACTIONS } from '@/lib/action-review'
 import TeamHealthCharts from '@/components/dashboard/team-health-charts'
 import type { RetroHealthPoint } from '@/components/dashboard/team-health-charts'
 
@@ -56,7 +57,8 @@ export default async function TeamHealthPage({ params }: PageProps) {
       supabase
         .from('action_items')
         .select('retro_id, completed')
-        .in('retro_id', retroIds),
+        .in('retro_id', retroIds)
+        .or(COUNTED_ACTIONS),
     ])
 
     const participantCounts: Record<string, number> = {}
@@ -85,7 +87,7 @@ export default async function TeamHealthPage({ params }: PageProps) {
         cards: cardCounts[r.id] ?? 0,
         actionsTotal: total,
         actionsDone: done,
-        completionRate: total > 0 ? Math.round((done / total) * 100) : 0,
+        completionRate: total > 0 ? Math.round((done / total) * 100) : null,
       }
     })
   }
