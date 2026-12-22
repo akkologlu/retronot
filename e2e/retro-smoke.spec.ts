@@ -204,7 +204,7 @@ test.describe.serial('Retro smoke (3 users)', () => {
     await Promise.all([openRetro(pages.u2, retroA), openRetro(pages.u3, retroA)])
 
     for (const page of Object.values(pages)) {
-      await expect(sidebarTitle(page)).toHaveText('Participants (3)', { timeout: 15000 })
+      await expect(sidebarTitle(page)).toHaveText('Participants (3/3 online)', { timeout: 15000 })
     }
     const lists = await Promise.all(Object.values(pages).map(sidebarNames))
     console.warn('[smoke] sidebar names:', lists[0])
@@ -451,15 +451,15 @@ test.describe.serial('Retro smoke (3 users)', () => {
     trackErrors(offlinePage, 'u2-no-realtime')
     await offlinePage.routeWebSocket(/realtime/, ws => ws.close())
     await openRetro(offlinePage, retroB)
-    await expect(sidebarTitle(offlinePage)).toHaveText('Participants (2)', { timeout: 15000 })
+    await expect(sidebarTitle(offlinePage)).toHaveText('Participants (2) Reconnecting…', { timeout: 15000 })
 
     await openRetro(pages.u3, retroB)
-    await expect(sidebarTitle(offlinePage)).toHaveText('Participants (3)', { timeout: 12000 })
+    await expect(sidebarTitle(offlinePage)).toHaveText('Participants (3) Reconnecting…', { timeout: 12000 })
     await offlinePage.close()
 
     await openRetro(pages.u2, retroB)
     for (const page of Object.values(pages)) {
-      await expect(sidebarTitle(page)).toHaveText('Participants (3)', { timeout: 15000 })
+      await expect(sidebarTitle(page)).toHaveText('Participants (3/3 online)', { timeout: 15000 })
     }
     const lists = await Promise.all(Object.values(pages).map(sidebarNames))
     expect(lists[1]).toEqual(lists[0])

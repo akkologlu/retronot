@@ -12,13 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { advancePhase, goToPreviousPhase } from '@/app/actions/retro'
-import { getPreviousPhase, NEXT_PHASE, PHASE_LABELS, type Phase } from '@/lib/phases'
-
-type Direction = 'next' | 'back'
+import { usePhaseMove, type Direction } from '@/hooks/use-phase-move'
+import { reloadKeepingText } from '@/lib/kept-text'
+import { sameVisit, type Visit } from '@/lib/phase-visit'
+import { getPreviousPhase, NEXT_PHASE, PHASE_LABELS } from '@/lib/phases'
 
 interface PhaseControlsProps {
-  retro: { id: string; phase: Phase; config: unknown }
+  retro: Visit & { config: unknown }
   isModerator: boolean
   showBack?: boolean
   showNext?: boolean
@@ -32,7 +32,7 @@ interface PhaseControlsProps {
 }
 
 // Moderator-only phase navigation. Every move goes through a confirmation
-// dialog, and the request carries the phase the moderator was looking at so a
+// dialog, and the request carries the visit the moderator was looking at so a
 // repeated click can never skip a phase.
 export function PhaseControls({
   retro,
@@ -47,41 +47,31 @@ export function PhaseControls({
   confirmTitle,
   confirmDescription,
 }: PhaseControlsProps) {
-  // The dialog belongs to the phase it was opened in: it stays open while the
-  // move is in flight and closes by itself once the retro has left that phase.
-  const [confirm, setConfirm] = useState<{ direction: Direction; from: Phase } | null>(null)
-  // The phase a request was sent from. Controls stay locked until the retro
-  // actually leaves that phase, which closes the gap between the server
-  // response and the realtime update.
-  const [pendingFrom, setPendingFrom] = useState<Phase | null>(null)
+  // The dialog belongs to the visit it was opened in: it stays open while the
+  // move is in flight and closes by itself once the retro has left that visit,
+  // even if it came back to the same phase.
+  const [confirm, setConfirm] = useState<{ direction: Direction; from: Visit } | null>(null)
+  // Locked until it is known what became of the move.
+  const { isPending, overdue, submitted, move } = usePhaseMove(retro)
 
-  // Phase changed: drop the finished dialog and lock so they never come back
-  // if this component outlives the move.
-  if (confirm && confirm.from !== retro.phase) setConfirm(null)
-  if (pendingFrom && pendingFrom !== retro.phase) setPendingFrom(null)
+  // Another visit: drop the finished dialog so it never comes back if this
+  // component outlives the move.
+  if (confirm && !sameVisit(confirm.from, retro)) setConfirm(null)
 
   if (!isModerator) return null
 
-  const isPending = pendingFrom === retro.phase
   const direction = confirm?.direction ?? null
   const previousPhase = showBack ? getPreviousPhase(retro) : null
   const nextPhase = NEXT_PHASE[retro.phase]
 
-  const openConfirm = (direction: Direction) => setConfirm({ direction, from: retro.phase })
+  const openConfirm = (direction: Direction) => setConfirm({ direction, from: retro })
   const closeConfirm = () => { if (!isPending) setConfirm(null) }
 
-  const handleConfirm = async () => {
-    if (!direction || isPending) return
-    const fromPhase = retro.phase
-    setPendingFrom(fromPhase)
-    const result = direction === 'next'
-      ? await advancePhase(retro.id, fromPhase)
-      : await goToPreviousPhase(retro.id, fromPhase)
-    if (result?.error) {
-      // Keep the dialog open so the moderator can retry or cancel.
-      toast.error(result.error)
-      setPendingFrom(null)
-    }
+  // The dialog stays open if the retro did not move, to try again or cancel.
+  const handleConfirm = () => { if (direction && !isPending) void move(direction) }
+
+  const handleReload = () => {
+    if (!reloadKeepingText()) toast.error('Your unsent text could not be kept. Copy it before you reload the page.')
   }
 
   const dialogTitle = direction === 'back'
@@ -123,9 +113,29 @@ export function PhaseControls({
             <DialogTitle>{dialogTitle}</DialogTitle>
             <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
+          {submitted && !isPending && (
+            <div role="alert" className="space-y-2 rounded-md border border-destructive/50 p-3 text-sm">
+              <p>
+                {overdue
+                  ? 'The server has not answered the last phase change yet.'
+                  : 'It is not certain what became of the last phase change.'}{' '}
+                Closing this dialog does not cancel it: it may still take effect.
+              </p>
+              {overdue && (
+                <>
+                  <p>
+                    Nothing new can be sent before the answer. Reloading the page ends the wait and shows
+                    the current phase. If that is still this one, text you have not sent comes back.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={handleReload}>Reload page</Button>
+                </>
+              )}
+            </div>
+          )}
           <DialogFooter className="flex-row gap-2 sm:justify-end">
             <Button variant="outline" onClick={closeConfirm} disabled={isPending} className="flex-1 sm:flex-none">
-              Cancel
+              {/* Only what was not sent can be cancelled. */}
+              {submitted ? 'Close' : 'Cancel'}
             </Button>
             <Button onClick={handleConfirm} disabled={isPending} className="flex-1 sm:flex-none">
               {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

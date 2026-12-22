@@ -11,6 +11,7 @@ import {
 } from "@/lib/schemas";
 import { isValidUUID } from "@/lib/schemas";
 import { getPreviousPhase, NEXT_PHASE, type Phase } from "@/lib/phases";
+import { nextStart, sameStart } from "@/lib/phase-visit";
 import {
   isDecision,
   type Decision,
@@ -97,6 +98,9 @@ export async function createRetro(formData: FormData) {
 const REVIEW_UNAVAILABLE = "Action item review is not available right now";
 const REVIEW_INCOMPLETE =
   "Not all open action items of the previous retro could be loaded. Try again, or let another team member moderate.";
+
+const UNVERIFIED = "The change could not be confirmed. Reload the page to see the current state.";
+const RETRO_CHANGED = "The phase or the moderator changed in the meantime.";
 
 // Well below the most rows one answer of the API can hold (max-rows), and short
 // enough for a URL.
@@ -194,10 +198,49 @@ async function loadPreviousActionReview(
   };
 }
 
-// fromPhase is the phase the caller saw when it asked to move. If the retro has
-// already left that phase (double click, stale tab), the request is a no-op —
-// otherwise a second click would skip a whole phase.
-export async function advancePhase(retroId: string, fromPhase: Phase) {
+/**
+ * Writes over exactly the state that was read: the same visit of the phase, and
+ * the moderator who was checked. Anything else in between leaves the row alone,
+ * which `changed` tells. An answer that does not name the one row it changed
+ * proves nothing and is an error.
+ */
+async function updateVisit(
+  supabase: ServerSupabase,
+  retro: RetroRow,
+  values: Database["public"]["Tables"]["retros"]["Update"],
+) {
+  let query = supabase
+    .from("retros")
+    .update(values)
+    .eq("id", retro.id)
+    .eq("phase", retro.phase);
+  if (retro.phase_started_at)
+    query = query.eq("phase_started_at", retro.phase_started_at);
+  else if (retro.phase_started_at === null)
+    query = query.is("phase_started_at", null);
+  query = retro.moderator_id
+    ? query.eq("moderator_id", retro.moderator_id)
+    : query.is("moderator_id", null);
+  const { data, error } = await query.select("id");
+  if (error) return { error, changed: false };
+  if (!Array.isArray(data) || data.length > 1)
+    return { error: { message: UNVERIFIED }, changed: false };
+  return { error: null, changed: data.length === 1 };
+}
+
+// fromPhase and fromStart are the visit the caller saw when it asked to move. If
+// the retro has already left it (double click, stale tab, delayed request), the
+// request is a no-op — otherwise a second click would skip a whole phase. Pages
+// from before fromStart existed do not send it.
+const isOver = (retro: RetroRow, fromPhase: Phase, fromStart?: string | null) =>
+  retro.phase !== fromPhase ||
+  (fromStart !== undefined && !sameStart(retro.phase_started_at, fromStart));
+
+export async function advancePhase(
+  retroId: string,
+  fromPhase: Phase,
+  fromStart?: string | null,
+) {
   if (!isValidUUID(retroId)) return { error: "Invalid retro ID" };
   const supabase = await createClient();
   const {
@@ -215,7 +258,7 @@ export async function advancePhase(retroId: string, fromPhase: Phase) {
 
   const moderatorId = retro.moderator_id ?? retro.created_by;
   if (moderatorId !== user.id) return { error: "Not authorized" };
-  if (retro.phase !== fromPhase) return { success: true, stale: true };
+  if (isOver(retro, fromPhase, fromStart)) return { success: true, stale: true };
 
   let nextPhase = NEXT_PHASE[retro.phase];
   if (!nextPhase) return { error: "No next phase" };
@@ -247,22 +290,21 @@ export async function advancePhase(retroId: string, fromPhase: Phase) {
 
   updatePayload.phase = nextPhase;
   if ("phase_started_at" in retro)
-    updatePayload.phase_started_at = new Date().toISOString();
+    updatePayload.phase_started_at = nextStart(retro.phase_started_at);
 
-  // Use .eq('phase', retro.phase) to prevent double-advance race: if two
-  // concurrent calls race, the second sees the phase already changed → 0 rows
-  // updated → no error, silently ignored.
-  const { error } = await supabase
-    .from("retros")
-    .update(updatePayload)
-    .eq("id", retroId)
-    .eq("phase", retro.phase);
+  // Of two calls that race, the second changes no row and must not report a move.
+  const { error, changed } = await updateVisit(supabase, retro, updatePayload);
 
   if (error) return { error: error.message };
+  if (!changed) return { success: true, stale: true };
   return { success: true, nextPhase };
 }
 
-export async function goToPreviousPhase(retroId: string, fromPhase: Phase) {
+export async function goToPreviousPhase(
+  retroId: string,
+  fromPhase: Phase,
+  fromStart?: string | null,
+) {
   if (!isValidUUID(retroId)) return { error: "Invalid retro ID" };
   const supabase = await createClient();
   const {
@@ -280,27 +322,25 @@ export async function goToPreviousPhase(retroId: string, fromPhase: Phase) {
 
   const moderatorId = retro.moderator_id ?? retro.created_by;
   if (moderatorId !== user.id) return { error: "Not authorized" };
-  if (retro.phase !== fromPhase) return { success: true, stale: true };
+  if (isOver(retro, fromPhase, fromStart)) return { success: true, stale: true };
 
   const previousPhase = getPreviousPhase(retro);
   if (!previousPhase) return { error: "No previous phase" };
 
-  const { error } = await supabase
-    .from("retros")
-    .update({
-      phase: previousPhase,
-      phase_started_at: new Date().toISOString(),
-    })
-    .eq("id", retroId)
-    .eq("phase", retro.phase);
+  const { error, changed } = await updateVisit(supabase, retro, {
+    phase: previousPhase,
+    phase_started_at: nextStart(retro.phase_started_at),
+  });
 
   if (error) return { error: error.message };
+  if (!changed) return { success: true, stale: true };
   return { success: true, previousPhase };
 }
 
 export async function setDiscussionCard(
   retroId: string,
   cardId: string | null,
+  fromStart?: string | null,
 ) {
   if (!isValidUUID(retroId)) return { error: "Invalid retro ID" };
   if (cardId !== null && !isValidUUID(cardId))
@@ -323,13 +363,14 @@ export async function setDiscussionCard(
   if (moderatorId !== user.id) return { error: "Not authorized" };
 
   if (retro.phase !== "discuss") return { error: "Wrong phase" };
+  if (isOver(retro, "discuss", fromStart)) return { error: RETRO_CHANGED };
 
-  const { error } = await supabase
-    .from("retros")
-    .update({ current_discussion_card_id: cardId })
-    .eq("id", retroId);
+  const { error, changed } = await updateVisit(supabase, retro, {
+    current_discussion_card_id: cardId,
+  });
 
   if (error) return { error: error.message };
+  if (!changed) return { error: RETRO_CHANGED };
   return { success: true };
 }
 
@@ -394,6 +435,7 @@ export async function unarchiveRetro(
 export async function adjustPhaseTimer(
   retroId: string,
   remainingMinutes: number,
+  fromStart?: string | null,
 ) {
   const supabase = await createClient();
   const {
@@ -416,6 +458,7 @@ export async function adjustPhaseTimer(
   if (phase !== "write" && phase !== "vote")
     return { error: "No timer for this phase" };
   if (!retro.phase_started_at) return { error: "Phase not started" };
+  if (isOver(retro, phase, fromStart)) return { error: RETRO_CHANGED };
 
   const elapsedMs = Date.now() - new Date(retro.phase_started_at).getTime();
   // Round total (elapsed + remaining) to nearest minute to minimise drift
@@ -438,16 +481,12 @@ export async function adjustPhaseTimer(
 
   // The whole config is written, so only over the state it was read from. The
   // start time also changes when the retro went back to its review in between.
-  const { data: saved, error } = await supabase
-    .from("retros")
-    .update({ config: newConfig })
-    .eq("id", retroId)
-    .eq("phase", phase)
-    .eq("phase_started_at", retro.phase_started_at)
-    .select("id");
+  const { error, changed } = await updateVisit(supabase, retro, {
+    config: newConfig,
+  });
 
   if (error) return { error: error.message };
-  if (!saved?.length) return { error: "The phase changed. Try again." };
+  if (!changed) return { error: RETRO_CHANGED };
   return { success: true };
 }
 

@@ -11,6 +11,7 @@ import type {
   SnapshotHandle,
 } from "@/lib/store/card-sync";
 import { sameData } from "@/lib/same-data";
+import { startedEarlier, type Visit } from "@/lib/phase-visit";
 
 type Retro = Database["public"]["Tables"]["retros"]["Row"];
 type Participant = Database["public"]["Tables"]["retro_participants"]["Row"];
@@ -28,8 +29,16 @@ export interface ParticipantUser {
 // Polls and realtime echoes started before the change can still deliver the old card.
 export const LOCAL_DISCUSSION_CARD_GUARD_MS = 3000;
 
+/** The last phase move sent, until it is answered. Overdue: it was given up waiting for. */
+export type PhaseRequest = { sentAt: number; overdue: boolean; ended: Promise<void> };
+
 interface RetroState {
   retro: Retro | null;
+  phaseRequest: PhaseRequest | null;
+  setPhaseRequest: (request: PhaseRequest | null) => void;
+  /** The visit a move was sent for, until its answer and the retro were seen. */
+  unsettledVisit: Visit | null;
+  setUnsettledVisit: (visit: Visit | null) => void;
   localDiscussionCard: { cardId: string | null; until: number } | null;
   participants: Participant[];
   cards: Card[];
@@ -39,7 +48,12 @@ interface RetroState {
   participantUsers: Record<string, ParticipantUser>;
 
   setRetro: (retro: Retro) => void;
-  applyServerRetro: (retro: Retro) => void;
+  /**
+   * Applies a row from realtime. A row of an earlier visit of a phase arrived
+   * late: it is left out, and false returned. The caller then reads the retro,
+   * because the start times come from servers whose clocks may differ.
+   */
+  applyServerRetro: (retro: Retro) => boolean;
   /** Version of the retro row at the start of a read (see applyRetroSnapshot). */
   beginRetroSnapshot: () => number;
   /**
@@ -129,6 +143,8 @@ interface RetroState {
 
 const initialState = {
   retro: null,
+  phaseRequest: null,
+  unsettledVisit: null,
   localDiscussionCard: null,
   participants: [],
   cards: [],
@@ -186,7 +202,10 @@ export const useRetroStore = create<RetroState>((set, get) => {
   // Bumped by every realtime or local change to the retro row: a poll that
   // read the row before a newer change must not overwrite it. Bookkeeping
   // only, so it lives outside the observable state like the card internals.
-  let retroVersion = 0;
+  // Reads are ordered as well: of two reads, an answer to the one that began
+  // earlier does not replace what the later one brought.
+  let retroClock = 0;
+  let retroVersion = 0; // of the change or read now shown
   const mergeServerRetro = (state: RetroState, retro: Retro) => {
     const guard = state.localDiscussionCard;
     const active = !!guard && Date.now() < guard.until;
@@ -207,22 +226,30 @@ export const useRetroStore = create<RetroState>((set, get) => {
   ...initialState,
   cardSync: freshSync(null, 0),
 
+  setPhaseRequest: (phaseRequest) => set({ phaseRequest }),
+  setUnsettledVisit: (unsettledVisit) => set({ unsettledVisit }),
   setRetro: (retro) => {
-    retroVersion++;
+    retroVersion = ++retroClock;
     set({ retro });
   },
   applyServerRetro: (retro) => {
-    retroVersion++;
+    const current = get().retro;
+    // Not a newer change: a read that is under way stays valid.
+    if (current?.id === retro.id && startedEarlier(retro.phase_started_at, current.phase_started_at))
+      return false;
+    retroVersion = ++retroClock;
     set((state) => mergeServerRetro(state, retro));
+    return true;
   },
-  beginRetroSnapshot: () => retroVersion,
+  beginRetroSnapshot: () => ++retroClock,
   applyRetroSnapshot: (retro, version) => {
-    if (version !== retroVersion) return false;
+    if (version < retroVersion) return false;
+    retroVersion = version;
     set((state) => mergeServerRetro(state, retro));
     return true;
   },
   setLocalDiscussionCard: (cardId) => {
-    retroVersion++;
+    retroVersion = ++retroClock;
     set((state) =>
       state.retro
         ? {
@@ -422,7 +449,7 @@ export const useRetroStore = create<RetroState>((set, get) => {
 
   // A new epoch, so answers to anything started before the reset are ignored.
   reset: () => {
-    retroVersion++;
+    retroVersion = ++retroClock;
     set((state) => ({
       ...initialState,
       cardSync: freshSync(null, state.cardSync.epoch + 1),

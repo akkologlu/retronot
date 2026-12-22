@@ -291,3 +291,35 @@ describe('React Strict Mode', () => {
     errors.mockRestore()
   })
 })
+
+describe('a card change that is refused', () => {
+  const START = '2026-01-01T10:00:00.000Z'
+  const LATER = '2026-01-01T10:20:00.000Z'
+  const send = vi.fn(async () => 'ok')
+  let refuse: () => void
+  beforeEach(async () => {
+    setup({ cards: [card('a'), card('b')], votes: [...votesFor('a', 2), ...votesFor('b', 1)], current: 'a' })
+    act(() => useRetroStore.setState({ retro: { ...retro('a'), phase_started_at: START }, realtimeChannel: { send } as never }))
+    await waitFor(() => expect(nextButton()).not.toBeNull())
+    mocks.setDiscussionCard.mockImplementation(() => new Promise((resolve) => { refuse = () => resolve({ error: 'changed' }) }))
+    fireEvent.click(nextButton()!)
+    expect(current()).toBe('b')
+    send.mockClear()
+  })
+
+  it('names the visit, and goes back to the card before', async () => {
+    expect(mocks.setDiscussionCard).toHaveBeenLastCalledWith('retro-1', 'b', START)
+    await act(async () => refuse())
+    expect(current()).toBe('a')
+    expect(send).toHaveBeenCalledOnce()
+  })
+  it.each([
+    ['a card the new moderator has chosen', { current_discussion_card_id: 'c' }],
+    ['a later discussion', { phase_started_at: LATER, current_discussion_card_id: 'b' }],
+  ])('does not undo %s, here or for the others', async (_name, change) => {
+    act(() => useRetroStore.setState((s) => ({ retro: { ...s.retro!, ...change } })))
+    await act(async () => refuse())
+    expect(current()).toBe(change.current_discussion_card_id)
+    expect(send).not.toHaveBeenCalled()
+  })
+})
