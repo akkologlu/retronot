@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -46,7 +46,27 @@ const KeptText = z.object({
 })
 type KeptText = z.infer<typeof KeptText>
 
-type CreateResult = { outcome: MutationOutcome; saved?: CardRow; message?: string }
+type CreateResult = { outcome: MutationOutcome; saved?: CardRow; message?: string; writingOver?: boolean }
+
+const SHOWN_OF_TEXT = 140
+
+/** For a text that has no box to go back to at the moment. Stays until it is closed. */
+function offerCopy(message: string, content: string) {
+  toast.error(message, {
+    description: content.length > SHOWN_OF_TEXT ? `${content.slice(0, SHOWN_OF_TEXT)}…` : content,
+    duration: Infinity,
+    closeButton: true,
+    action: {
+      label: 'Copy text',
+      onClick: () => {
+        navigator.clipboard.writeText(content).then(
+          () => toast.success('Copied!'),
+          () => toast.error("Couldn't copy the text."),
+        )
+      },
+    },
+  })
+}
 
 export default function WritePhase() {
   const { retro, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
@@ -105,6 +125,32 @@ export default function WritePhase() {
   }
   useKeptText({ userId: user?.id ?? null, visit: retro, schema: KeptText, current: currentText, restore: restoreText })
 
+  // Texts that were not saved, or not sent when the phase ended, are offered as
+  // soon as there is a box for them: now, or when the retro is back in writing.
+  const unsavedTexts = useRetroStore((s) => s.unsavedTexts)
+  const latest = useRef({ offer: () => {}, leave: () => {} })
+  useEffect(() => {
+    latest.current = {
+      offer: () => {
+        if (!user || !retro) return
+        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, user.id).map(({ column, content }) => ({ column, content }))
+        if (!boxes.length) return
+        if (!(activeColumn && newCardContent)) openBox(boxes.shift())
+        setWaitingBoxes([...waitingBoxes, ...boxes])
+      },
+      leave: () => {
+        if (!user || !retro) return
+        const open = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent }] : []
+        useRetroStore.getState().keepUnsavedTexts(
+          [...open, ...waitingBoxes].map(({ column, content }) => ({ retroId: retro.id, userId: user.id, column, content })),
+        )
+      },
+    }
+  })
+  const userId = user?.id
+  useEffect(() => { if (userId && unsavedTexts.length) latest.current.offer() }, [userId, unsavedTexts])
+  useEffect(() => () => latest.current.leave(), [])
+
   const supabase = createClient()
 
   useEffect(() => {
@@ -160,7 +206,9 @@ export default function WritePhase() {
     } finally {
       const { live, saved } = useRetroStore.getState().settleCardCreate(token, save.outcome, save.saved)
       if (live && !saved && save.outcome === 'failed') {
-        toast.error(save.message ?? NOT_SAVED)
+        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId: user.id, column, content: parsed.data }])
+        if (save.writingOver || useRetroStore.getState().retro?.phase !== 'write') offerCopy(save.message ?? NOT_SAVED, parsed.data)
+        else toast.error(save.message ?? NOT_SAVED)
         // Notify others to remove the card
         sendCardSync({ action: 'delete', cardId })
       } else if (live && !saved && save.outcome === 'unknown') {
@@ -186,7 +234,7 @@ export default function WritePhase() {
         createCard(card.retro_id!, card.content, card.column_name, card.id),
       )
       if (result.card) return { outcome: 'ok', saved: result.card }
-      return { outcome: 'failed', message: result.error ?? 'Failed to add card' }
+      return { outcome: 'failed', message: result.error ?? 'Failed to add card', writingOver: result.writingOver }
     } catch {
       // No answer: the insert may or may not have committed.
     }

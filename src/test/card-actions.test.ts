@@ -103,6 +103,19 @@ describe('createCard', () => {
     expect(inserted()).toBeUndefined()
   })
 
+  describe('a card the rules of the database refuse', () => {
+    const refused = { data: null, error: { message: 'new row violates row-level security policy for table "retro_cards"', code: '42501' } }
+    beforeEach(() => { db.insert = refused })
+    it('says that the writing phase is over, if it is', async () => {
+      db.existing = { data: { phase: 'group' }, error: null }
+      expect(await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID)).toEqual({ error: 'The writing phase ended before your card was saved.', writingOver: true })
+    })
+    it.each([['the retro is in writing', { phase: 'write' }], ['the retro cannot be read', null]])('names no reason and no rule when %s', async (_, data) => {
+      db.existing = { data, error: null }
+      expect(await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID)).toEqual({ error: 'Could not save card' })
+    })
+  })
+
   it('still applies the rate limit, retries included', async () => {
     db.limit.mockResolvedValue({ success: false })
     expect(await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID)).toEqual({ error: 'Too many cards. Slow down.' })
@@ -140,8 +153,8 @@ describe('createCard', () => {
   })
 
   it('other insert errors are reported as before', async () => {
-    db.insert = { data: null, error: { message: 'new row violates row-level security policy', code: '42501' } }
-    expect(await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID)).toEqual({ error: 'new row violates row-level security policy' })
+    db.insert = { data: null, error: { message: 'value too long', code: '22001' } }
+    expect(await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID)).toEqual({ error: 'value too long' })
   })
 })
 

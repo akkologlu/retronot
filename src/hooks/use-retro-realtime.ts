@@ -401,6 +401,15 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         if (action === "replace" && oldId && card)
           applyBroadcastCardReplace(oldId, card);
       })
+      .on("broadcast", { event: "vote_sync" }, ({ payload }) => {
+        // Shows a vote before it is saved. Like card_sync it proves nothing: the
+        // row, or the next complete read, decides. It does not say whose it is.
+        const { action, id, card_id } = (payload ?? {}) as Record<string, unknown>;
+        if (typeof id !== "string") return;
+        if (action === "delete") removeVote(id, "notice");
+        if (action === "insert" && typeof card_id === "string")
+          addVote({ id, card_id, retro_id: retroId, participant_id: null, created_at: new Date().toISOString() }, "notice");
+      })
       .on("broadcast", { event: "discussion_card" }, ({ payload }) => {
         const { card_id } = payload as { card_id: string };
         setLocalDiscussionCard(card_id);
@@ -751,7 +760,9 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         removed.forEach((id) => changes.push({ key: `retro_cards:${id}`, now: null }));
       }
 
-      // Votes — add missing, remove phantom (missed INSERT/DELETE events)
+      // Votes — add missing, remove phantom (missed INSERT/DELETE events), but
+      // nothing that changed while they were read.
+      const votesReadAt = Date.now();
       const { data: serverVotes } = await supabase
         .from("retro_votes")
         .select("*")
@@ -761,15 +772,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       progress();
       if (serverVotes) {
         const currentVotes = useRetroStore.getState().votes;
-        const pendingIds = useRetroStore.getState().pendingVoteIds;
-        const storeIds = new Set(currentVotes.map((v) => v.id));
-        const serverIds = new Set(serverVotes.map((v) => v.id));
-        serverVotes.forEach((v) => {
-          if (!storeIds.has(v.id)) addVote(v as VoteRow);
-        });
-        currentVotes.forEach((v) => {
-          if (!serverIds.has(v.id) && !pendingIds.has(v.id)) removeVote(v.id);
-        });
+        useRetroStore.getState().applyVoteSnapshot(serverVotes as VoteRow[], votesReadAt);
         diff("retro_votes", currentVotes, useRetroStore.getState().votes, changes);
       }
 

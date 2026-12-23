@@ -10,6 +10,9 @@ const UNIQUE_VIOLATION = "23505";
 // purpose: it must not tell the caller anything about the existing row.
 const CARD_CONFLICT_ERROR = "Could not save card";
 
+const NOT_ALLOWED = "42501";
+const WRITING_OVER_ERROR = "The writing phase ended before your card was saved.";
+
 /**
  * Inserts a card. `cardId`, when given, is the id the client already shows
  * the card under; a retry with the same id succeeds only when the saved row
@@ -69,6 +72,13 @@ export async function createCard(
         existing.content === parsed.data &&
         existing.column_name === columnName;
       return sameCard ? { card: existing } : { error: CARD_CONFLICT_ERROR };
+    }
+    if (error.code === NOT_ALLOWED) {
+      // Cards are accepted only while writing: say so instead of naming the rule.
+      const { data: retro } = await supabase.from("retros").select("phase").eq("id", retroId).maybeSingle();
+      return retro && retro.phase !== "write"
+        ? { error: WRITING_OVER_ERROR, writingOver: true }
+        : { error: CARD_CONFLICT_ERROR };
     }
     return { error: error.message };
   }
