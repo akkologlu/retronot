@@ -44,6 +44,9 @@ export const CreateRetroSchema = z.object({
   voteLimit: z.coerce.number().int().min(1).max(20).default(5),
   writeTimerMinutes: z.coerce.number().int().min(0).max(120).default(0),
   voteTimerMinutes: z.coerce.number().int().min(0).max(120).default(0),
+  // Chosen by the page and used as the id of the retro, so that a repeated request
+  // does not create a second one. Pages from before do not send it.
+  requestId: z.string().uuid().optional(),
 });
 
 export const CreateTeamSchema = z.object({

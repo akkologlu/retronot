@@ -4,6 +4,7 @@ import type { Metadata } from 'next'
 import type { Database } from '@/types/supabase'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import ProfileForm from './_components/profile-form'
+import { NotificationsCard } from './_components/notifications-card'
 
 type UserProfile = Database['public']['Tables']['users']['Row']
 
@@ -27,7 +28,7 @@ export default async function SettingsPage() {
       <div>
         <h3 className="text-lg font-medium">Profile</h3>
         <p className="text-sm text-muted-foreground">
-          Manage your public profile settings.
+          Manage your public profile and your notifications.
         </p>
       </div>
       <div className="grid gap-6 md:grid-cols-2">
@@ -45,6 +46,7 @@ export default async function SettingsPage() {
             />
           </CardContent>
         </Card>
+        <NotificationsCard userId={user.id} />
       </div>
     </div>
   )

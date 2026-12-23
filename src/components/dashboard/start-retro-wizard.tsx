@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Loader2, ChevronLeft, ChevronRight, CheckCircle2, Plus, Users, Play } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -64,6 +64,8 @@ export default function StartRetroWizard({ teams, open, onOpenChange }: StartRet
   const [writeTimer, setWriteTimer] = useState(0)
   const [voteTimer, setVoteTimer] = useState(0)
   const [isLoading, setIsLoading] = useState(false)
+  // The same for every attempt to start this one retro.
+  const requestId = useRef<string | null>(null)
   const [customTemplates, setCustomTemplates] = useState<CustomTemplate[]>([])
 
   useEffect(() => {
@@ -91,6 +93,7 @@ export default function StartRetroWizard({ teams, open, onOpenChange }: StartRet
     setNewTeamName('')
     setLocalTeams(teams)
     setIsLoading(false)
+    requestId.current = null
   }
 
   const handleOpenChange = (val: boolean) => {
@@ -130,6 +133,8 @@ export default function StartRetroWizard({ teams, open, onOpenChange }: StartRet
     const formData = new FormData()
     formData.set('name', retroName.trim())
     formData.set('teamId', selectedTeamId)
+    requestId.current ??= crypto.randomUUID()
+    formData.set('requestId', requestId.current)
     formData.set('templateType', selectedTemplate)
     formData.set('voteLimit', String(voteLimit))
     if (writeTimer > 0) formData.set('writeTimerMinutes', String(writeTimer))

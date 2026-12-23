@@ -1167,6 +1167,12 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     AND NOT EXISTS (SELECT 1 FROM expected_functions e
                      WHERE e.name = p.proname AND e.argtypes = oidvectortypes(p.proargtypes))
     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+    -- Migration 072 (notifications, optional; its own check is 989): not for visitors, and with a fixed search_path.
+    AND NOT (p.proname || '(' || oidvectortypes(p.proargtypes) || ')' IN (
+               'save_push_subscription(text, text, text)', 'remove_push_subscription(text, text, text)', 'assert_push_sender(text)',
+               'claim_retro_notification(text, uuid)', 'claim_test_notification(text, text)', 'drop_push_subscriptions(text, uuid[])')
+             AND 'search_path=""' = ANY (coalesce(p.proconfig, '{}'))
+             AND NOT has_function_privilege((SELECT anon_oid FROM roles), p.oid, 'EXECUTE'))
     -- Only in the incremental history (002-022).
     -- action_review_paused: supabase/operations, reported by CAR-04.
     AND p.proname NOT IN ('action_review_paused', 'can_view_participants', 'can_view_retro', 'get_user_team_ids', 'is_team_owner', 'handle_group_dissolution')

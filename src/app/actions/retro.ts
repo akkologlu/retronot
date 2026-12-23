@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { cardTexts } from "@/lib/card-texts";
+import { announceRetro } from "@/lib/push/retro-started";
 import { redirect } from "next/navigation";
 import type { Database } from "@/types/supabase";
 import {
@@ -40,6 +42,7 @@ export async function createRetro(formData: FormData) {
     voteLimit,
     writeTimerMinutes,
     voteTimerMinutes,
+    requestId,
   } = parsed.data;
 
   const BUILT_IN = new Set([
@@ -72,6 +75,7 @@ export async function createRetro(formData: FormData) {
   const { data: retro, error } = await supabase
     .from("retros")
     .insert({
+      ...(requestId ? { id: requestId } : {}),
       name,
       team_id: teamId,
       template_type: templateType,
@@ -82,6 +86,20 @@ export async function createRetro(formData: FormData) {
     .select()
     .single();
 
+  // The same request again, because its answer was lost or it was sent twice: the
+  // retro is there already. It is announced once, however often this is asked.
+  if (error?.code === "23505" && requestId) {
+    const { data: existing } = await supabase
+      .from("retros")
+      .select("id")
+      .eq("id", requestId)
+      .eq("created_by", user.id)
+      .maybeSingle();
+    if (existing) {
+      after(() => announceRetro(supabase, existing.id));
+      redirect(`/retro/${existing.id}`);
+    }
+  }
   if (error) return { error: error.message };
 
   await supabase.from("retro_participants").insert({
@@ -89,6 +107,10 @@ export async function createRetro(formData: FormData) {
     user_id: user.id,
     online: true,
   });
+
+  // Runs once the answer is on its way: nobody waits for it, and a failure cannot
+  // touch the retro.
+  after(() => announceRetro(supabase, retro.id));
 
   revalidatePath("/");
   redirect(`/retro/${retro.id}/lobby`);

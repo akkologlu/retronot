@@ -1,4 +1,5 @@
 /* eslint-disable no-console */
+import { pushConfigProblems } from "@/lib/push/config";
 
 /**
  * Validates required environment variables at application startup.
@@ -32,6 +33,13 @@ export function validateEnv() {
       `Missing required environment variables:\n  ${missing.join("\n  ")}\n\nSee .env.example for reference.`,
     );
   }
+
+  // Without any of them notifications are not set up, which is fine. With only some it is a mistake.
+  const push = pushConfigProblems();
+  if (push.length > 0 && (push.length < 4 || push.some((key) => process.env[key])))
+    console.warn(
+      `[env] Notifications are off, missing or malformed:\n  ${push.join("\n  ")}`,
+    );
 
   if (process.env.NODE_ENV === "production") {
     const warnings: string[] = [];

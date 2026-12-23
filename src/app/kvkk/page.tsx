@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
+import { PRIVACY_CONTACT_EMAIL } from '@/lib/legal-contact'
 
 export default function KVKKPage() {
   return (
@@ -27,7 +28,7 @@ export default function KVKKPage() {
           <h1 className="text-4xl font-bold tracking-tight text-foreground">
             KVKK Aydınlatma Metni
           </h1>
-          <p className="text-muted-foreground text-sm">Son güncelleme: 28 Mayıs 2026</p>
+          <p className="text-muted-foreground text-sm">Son güncelleme: 23 Aralık 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -49,7 +50,7 @@ export default function KVKKPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot</p>
-              <p className="text-foreground/80">E-posta: privacy@retronot.app</p>
+              <p className="text-foreground/80">E-posta: {PRIVACY_CONTACT_EMAIL}</p>
               <p className="text-foreground/80">Web: retronot.app</p>
             </div>
           </section>
@@ -90,6 +91,39 @@ export default function KVKKPage() {
               <li>Oturum açma zaman damgaları</li>
               <li>Çerez ve yerel depolama verileri</li>
             </ul>
+
+            <h3 id="bildirimler" className="scroll-mt-8 text-lg font-medium text-foreground">
+              2.5 Bildirim Verileri (İsteğe Bağlı)
+            </h3>
+            <p>
+              RetroNot, takımınızda yeni bir retrospektif başlatıldığında size bildirim gönderebilir.
+              Bu özellik, siz bir tarayıcıda açana ve tarayıcınızın sorduğu izni verene kadar
+              kapalıdır. Açtığınızda aşağıdaki veriler işlenir:
+            </p>
+            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
+              <li>
+                <strong>Tarayıcı aboneliği:</strong> Tarayıcınızın bildirim servisinin, bu tarayıcı
+                için mesaj kabul ettiği adres ve mesajları şifrelemekte kullanılan iki anahtar;
+                bunlarla birlikte hesabınız, geçerli oturumunuz ve kayıt zamanı. Bildirimleri
+                açtığınız her tarayıcı için ayrı bir abonelik tutulur.
+              </li>
+              <li>
+                <strong>Tercihleriniz:</strong> Bildirimlerin hesabınız için açık olup olmadığı,
+                kapattığınız takımlar, bildirim sorumuzu ne zaman kapattığınız (&quot;Maybe
+                later&quot;) ve kendinize en son ne zaman deneme bildirimi gönderdiğiniz. Tarayıcıya
+                ilişkin tercihiniz, o tarayıcının yerel depolamasında da tutulur.
+              </li>
+              <li>
+                <strong>Duyuru kaydı:</strong> Her retrospektifin yalnızca bir kez duyurulması için,
+                hangi retrospektifin, hangi takımda, kim tarafından ve ne zaman duyurulduğu.
+                Bildirimin kimlere gönderildiğinin listesi tutulmaz.
+              </li>
+            </ul>
+            <p>
+              Bildirimleri Ayarlar (Settings) sayfasından dilediğiniz zaman tek bir tarayıcı, tek bir
+              takım veya hesabınızın tamamı için kapatabilirsiniz. Platform, bildirimler olmadan da
+              aynı şekilde çalışır.
+            </p>
           </section>
 
           {/* 3 */}
@@ -110,6 +144,10 @@ export default function KVKKPage() {
               </li>
               <li>
                 Şifre sıfırlama, takım davetleri gibi işlemsel e-postaların gönderilmesi
+              </li>
+              <li>
+                Bildirimleri açtıysanız, takımlarınızdaki yeni retrospektiflerin size bildirilmesi ve
+                istediğiniz deneme bildirimlerinin gönderilmesi
               </li>
               <li>Platformun güvenliğinin sağlanması ve kötüye kullanımın önlenmesi</li>
               <li>Kullanım trendlerinin analiz edilerek hizmet kalitesinin artırılması</li>
@@ -204,10 +242,20 @@ export default function KVKKPage() {
                 </tbody>
               </table>
             </div>
-            <p>
-              Yurt dışı aktarımlar, KVKK&apos;nın 9. maddesi kapsamında yeterli koruma bulunan
-              ülkelere veya veri sorumlusunun yeterli korunmayı taahhüt ettiği durumlarda
-              gerçekleştirilmektedir.
+
+            <h3 className="text-lg font-medium text-foreground">5.3 Tarayıcı Bildirim Servisleri</h3>
+            <p className="text-foreground/80">
+              Bildirimleri açtıysanız, bildirimler tarayıcınızın kendi bildirim servisi üzerinden
+              iletilir: Google (Chrome ve onu temel alan çoğu tarayıcı), Microsoft (Edge), Mozilla
+              (Firefox) veya Apple (Safari ile iPhone ve iPad&apos;deki tüm tarayıcılar). Hangi
+              servisin kullanılacağını tarayıcınız belirler. Bu servisler verileri yurt dışında
+              işleyebilir ve kendi koşullarına tabidir; 5.2&apos;deki tabloda yer almazlar.
+            </p>
+            <p className="text-foreground/80">
+              Bildirimde retrospektifi başlatan kişinin görünen adı, retrospektifin ve takımın adı ile
+              retrospektifin bağlantısı yer alır. İçerik tarayıcınız için şifrelenir; bildirim servisi
+              içeriği okuyamaz. Servis, bildirimin hangi tarayıcıya gönderildiğini, RetroNot&apos;tan
+              geldiğini, gönderim zamanını ve boyutunu görebilir.
             </p>
           </section>
 
@@ -225,6 +273,27 @@ export default function KVKKPage() {
                 <strong>Retrospektif içerikleri:</strong> İlgili takım veya retrospektif var olduğu
                 sürece saklanır. Arşivlenen retrospektifler, takım yöneticisi tarafından silinene
                 kadar muhafaza edilir.
+              </li>
+              <li>
+                <strong>Bildirim abonelikleri:</strong> O tarayıcıda bildirimleri kapattığınızda,
+                çıkış yaptığınızda veya başka bir hesap kullandığınızda, bildirim servisi aboneliğin
+                artık var olmadığını bildirdiğinde ve hesabınızla birlikte silinir. Hesap başına en
+                fazla on abonelik tutulur. Her durumda, RetroNot&apos;u o tarayıcıda 90 gün boyunca
+                açmazsanız abonelik silinir; bu kontrol günde bir kez yapılır. Çıkış yapmak tüm
+                cihazlarınızdaki oturumları sonlandırır ve oturumu sona ermiş bir tarayıcıya bildirim
+                gönderilmez. Bildirimleri yalnızca tarayıcınızın ayarlarından engellerseniz artık
+                bildirim gösterilmez, ancak abonelik bu durumlardan biri gerçekleşene kadar kayıtlı
+                kalır.
+              </li>
+              <li>
+                <strong>Bildirim tercihleri ve duyuru kayıtları:</strong> Tercihleriniz hesabınızla
+                birlikte, bir takıma ilişkin tercihiniz en fazla takım var olduğu sürece saklanır.
+                Duyuru kaydı, ilgili retrospektifle birlikte silinir.
+              </li>
+              <li>
+                <strong>İletilemeyen bildirimler:</strong> Bildirim servisinden, 15 dakika içinde
+                iletilemeyen bildirimi silmesi istenir. Servisin kendi tuttuğu kayıtlar, kendi
+                politikasına tabidir.
               </li>
               <li>
                 <strong>Günlük kayıtları:</strong> Sunucu günlükleri ve anonimleştirilmiş analitik
@@ -291,7 +360,7 @@ export default function KVKKPage() {
               <div>
                 <p className="font-medium text-foreground">E-posta ile başvuru:</p>
                 <p className="text-foreground/80">
-                  privacy@retronot.app adresine, kimliğinizi doğrulayan bilgilerle birlikte
+                  {PRIVACY_CONTACT_EMAIL} adresine, kimliğinizi doğrulayan bilgilerle birlikte
                   talebinizi içeren bir e-posta gönderebilirsiniz.
                 </p>
               </div>
@@ -329,7 +398,7 @@ export default function KVKKPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot — Kişisel Veri Koruma Birimi</p>
-              <p className="text-foreground/80">E-posta: privacy@retronot.app</p>
+              <p className="text-foreground/80">E-posta: {PRIVACY_CONTACT_EMAIL}</p>
               <p className="text-foreground/80">Genel: support@retronot.app</p>
             </div>
             <p>

@@ -1,6 +1,9 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import Sidebar from '@/components/layout/sidebar'
+import { NotificationListener } from '@/components/notifications/notification-listener'
+import { NotificationPrompt } from '@/components/notifications/notification-prompt'
+import { pushConfig } from '@/lib/push/config'
 
 export default async function DashboardLayout({
   children,
@@ -20,6 +23,8 @@ export default async function DashboardLayout({
     .eq('id', user.id)
     .single()
 
+  const publicKey = pushConfig()?.publicKey
+
   return (
     <div className="flex h-screen bg-muted/20">
       <Sidebar
@@ -30,6 +35,12 @@ export default async function DashboardLayout({
       <main id="main-content" className="flex-1 overflow-y-auto p-8 pt-20 md:pt-8">
         {children}
       </main>
+      {publicKey && (
+        <>
+          <NotificationListener userId={user.id} publicKey={publicKey} />
+          <NotificationPrompt userId={user.id} publicKey={publicKey} />
+        </>
+      )}
     </div>
   )
 }
