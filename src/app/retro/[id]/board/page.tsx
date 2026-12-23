@@ -21,6 +21,8 @@ function PhaseComponent({ phase }: { phase: string }) {
     case 'group': return <GroupPhase />
     case 'vote': return <VotePhase />
     case 'discuss': return <DiscussPhase />
+    // On the way to the page of this phase (RetroInitializer).
+    case 'lobby':
     case 'summary': return <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin" /></div>
     default: return <div>Unknown phase: {phase}</div>
   }

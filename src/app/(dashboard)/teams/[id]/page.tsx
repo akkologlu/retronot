@@ -4,6 +4,7 @@ import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { RetroLink } from '@/components/retro/retro-link'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { ArrowLeft, Users, Clock, CheckCircle, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -316,10 +317,11 @@ export default async function TeamDetailPage({ params }: PageProps) {
                     const doneCount = items.filter((a: { completed: boolean }) => a.completed).length
 
                     return (
-                      <Link
+                      <RetroLink
                         key={retro.id}
-                        prefetch={false}
-                        href={`/retro/${retro.id}`}
+                        retroId={retro.id}
+                        phase={retro.phase}
+                        feedback="append"
                         className="group flex items-center gap-3 rounded-lg p-2.5 hover:bg-accent transition-colors"
                       >
                         <div className="flex-1 min-w-0">
@@ -341,7 +343,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
                             )}
                           </div>
                         </div>
-                      </Link>
+                      </RetroLink>
                     )
                   })}
                 </div>
@@ -385,7 +387,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
             <div className="space-y-3">
               {retrosStats
                 .filter((r: { id: string }) => (actionsByRetro[r.id] ?? []).length > 0)
-                .map((retro: { id: string; name: string }) => {
+                .map((retro) => {
                   const items = actionsByRetro[retro.id] ?? []
                   const doneCount = items.filter((a: { completed: boolean }) => a.completed).length
                   const openCount = items.length - doneCount
@@ -393,13 +395,13 @@ export default async function TeamDetailPage({ params }: PageProps) {
                     <div key={retro.id} className="rounded-lg border overflow-hidden">
                       {/* Retro header */}
                       <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b">
-                        <Link
-                          prefetch={false}
-                          href={`/retro/${retro.id}`}
+                        <RetroLink
+                          retroId={retro.id}
+                          phase={retro.phase}
                           className="text-sm font-medium hover:underline underline-offset-2 truncate"
                         >
                           {retro.name}
-                        </Link>
+                        </RetroLink>
                         <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 ml-2">
                           {openCount > 0 && <span>{openCount} open</span>}
                           {openCount > 0 && doneCount > 0 && <span>·</span>}

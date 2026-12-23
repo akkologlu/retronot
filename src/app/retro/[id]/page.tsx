@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { retroPath } from '@/lib/retro-path'
 
 export default async function RetroPage({ params }: { params: Promise<{ id: string }> }) {
   const supabase = await createClient()
@@ -23,11 +24,5 @@ export default async function RetroPage({ params }: { params: Promise<{ id: stri
   }
 
   // Redirect to the current phase
-  if (retro.phase === 'lobby') {
-    redirect(`/retro/${id}/lobby`)
-  } else if (retro.phase === 'summary') {
-    redirect(`/retro/${id}/summary`)
-  } else {
-    redirect(`/retro/${id}/board`)
-  }
+  redirect(retroPath(id, retro.phase))
 }
