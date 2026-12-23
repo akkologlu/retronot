@@ -18,7 +18,7 @@ import { draftActionItem } from '@/lib/ai'
 import { Database } from '@/types/supabase'
 
 type ParticipantWithUser = Database['public']['Tables']['retro_participants']['Row'] & {
-  users?: { full_name: string | null; email: string | null } | null
+  users?: { full_name: string | null; email: string | null; avatar_url?: string | null } | null
 }
 
 const KeptAction = z.object({ content: z.string(), assigneeId: z.string(), dueDate: z.string() })
@@ -101,6 +101,13 @@ export default function DiscussPhase() {
       setDueDate(kept.dueDate)
     },
   })
+
+  // participantUsers is read when the page opens. Who joined later is known from
+  // their participant row.
+  const nameOf = (id: string) => {
+    const joined = (participants as ParticipantWithUser[]).find((p) => p.user_id === id)?.users
+    return participantUsers[id] ?? (joined ? { fullName: joined.full_name, avatarUrl: joined.avatar_url ?? null } : null)
+  }
 
   const isModerator = userId && retro && (retro.moderator_id ?? retro.created_by) === userId
 
@@ -292,7 +299,7 @@ export default function DiscussPhase() {
           {activeItem.cards.map((card) => {
             const cardVoteCount = votes.filter(v => v.card_id === card.id).length
             const isCardAuthor = userId !== null && card.author_id !== null && card.author_id === userId
-            const authorUser = card.author_revealed && card.author_id ? participantUsers[card.author_id] : null
+            const authorUser = card.author_revealed && card.author_id ? nameOf(card.author_id) : null
             const authorInitial = authorUser?.fullName?.[0]?.toUpperCase() ?? '?'
             return (
               <Card key={card.id} className="shadow-lg border-2 border-primary/20">

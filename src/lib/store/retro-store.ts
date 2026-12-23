@@ -10,6 +10,7 @@ import type {
   MutationOutcome,
   SnapshotHandle,
 } from "@/lib/store/card-sync";
+import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { sameData } from "@/lib/same-data";
 import { startedEarlier, type Visit } from "@/lib/phase-visit";
 
@@ -28,6 +29,22 @@ export interface ParticipantUser {
 // How long a local discussion card change wins over rows coming from the server.
 // Polls and realtime echoes started before the change can still deliver the old card.
 export const LOCAL_DISCUSSION_CARD_GUARD_MS = 3000;
+
+/**
+ * Who says so. A row: the database. A notice: a broadcast, or a request that got
+ * no answer; reads that begin within the grace period may not know of it yet.
+ * One's own: a request under way, which stands until it is answered.
+ */
+export type VoteSource = "row" | "notice" | "own";
+const VOTE_HOLD_MS: Record<VoteSource, number> = { row: 0, notice: BROADCAST_GRACE_MS, own: Infinity };
+
+/** A text of one's own that was not saved, or not sent before the phase ended. */
+export interface UnsavedText {
+  retroId: string;
+  userId: string;
+  column: string;
+  content: string;
+}
 
 /** The last phase move sent, until it is answered. Overdue: it was given up waiting for. */
 export type PhaseRequest = { sentAt: number; overdue: boolean; ended: Promise<void> };
@@ -120,11 +137,16 @@ interface RetroState {
   updateGroup: (group: Group) => void;
   removeGroup: (id: string) => void;
 
-  addVote: (vote: Vote) => void;
-  removeVote: (id: string) => void;
-  pendingVoteIds: Set<string>;
-  addPendingVoteId: (id: string) => void;
-  removePendingVoteId: (id: string) => void;
+  addVote: (vote: Vote, source?: VoteSource) => void;
+  removeVote: (id: string, source?: VoteSource) => void;
+  /** All votes of the retro, as read by a request that began at `startedAt`. */
+  applyVoteSnapshot: (rows: Vote[], startedAt: number) => void;
+
+  /** Texts to offer again as soon as cards can be written. */
+  unsavedTexts: UnsavedText[];
+  keepUnsavedTexts: (texts: UnsavedText[]) => void;
+  /** Hands them over, once. */
+  takeUnsavedTexts: (retroId: string, userId: string) => UnsavedText[];
 
   drafts: Record<string, { column: string; length: number }>;
   setDraft: (
@@ -154,7 +176,7 @@ const initialState = {
   participantUsers: {},
   drafts: {},
   realtimeChannel: null,
-  pendingVoteIds: new Set<string>(),
+  unsavedTexts: [],
 };
 
 type CardSlice = { cards: Card[]; cardSync: CardSyncState };
@@ -199,6 +221,11 @@ export const useRetroStore = create<RetroState>((set, get) => {
     if (next.cards !== current.cards || viewChanged)
       set({ cards: next.cards, cardSync: viewChanged ? toView(next.cardSync) : current.cardSync });
   };
+  // The last word on each vote, and until when it stands against reads that
+  // began before then. Bookkeeping only, outside the observable state.
+  const voteWord = new Map<string, { here: boolean; until: number }>();
+  const setVoteWord = (id: string, here: boolean, source: VoteSource) =>
+    voteWord.set(id, { here, until: Date.now() + VOTE_HOLD_MS[source] });
   // Bumped by every realtime or local change to the retro row: a poll that
   // read the row before a newer change must not overwrite it. Bookkeeping
   // only, so it lives outside the observable state like the card internals.
@@ -407,30 +434,56 @@ export const useRetroStore = create<RetroState>((set, get) => {
       return groups === state.groups ? state : { groups };
     }),
 
-  addVote: (vote) =>
+  addVote: (vote, source = "row") => {
+    const word = voteWord.get(vote.id);
+    // Its row arrives after the vote was taken back: the deletion is on its way.
+    if (source === "row" && word && !word.here && Date.now() < word.until) return;
+    setVoteWord(vote.id, true, source);
     set((state) => {
-      const votes = addById(state.votes, vote);
+      const known = state.votes.some((v) => v.id === vote.id);
+      // A row says more than a notice, which does not tell whose vote it is.
+      if (known && source === "notice") return state;
+      const votes = known ? replaceById(state.votes, vote) : [...state.votes, vote];
       return votes === state.votes ? state : { votes };
-    }),
-  removeVote: (id) =>
+    });
+  },
+  removeVote: (id, source = "row") => {
+    setVoteWord(id, false, source);
     set((state) => {
       const votes = removeById(state.votes, id);
       return votes === state.votes ? state : { votes };
-    }),
-  addPendingVoteId: (id) =>
+    });
+  },
+  applyVoteSnapshot: (rows, startedAt) => {
+    // Words that this read, and with it every later one, already includes.
+    voteWord.forEach((word, id) => {
+      if (word.until < startedAt) voteWord.delete(id);
+    });
     set((state) => {
-      if (state.pendingVoteIds.has(id)) return state;
-      const next = new Set(state.pendingVoteIds);
-      next.add(id);
-      return { pendingVoteIds: next };
-    }),
-  removePendingVoteId: (id) =>
-    set((state) => {
-      if (!state.pendingVoteIds.has(id)) return state;
-      const next = new Set(state.pendingVoteIds);
-      next.delete(id);
-      return { pendingVoteIds: next };
-    }),
+      const read = new Map(rows.map((v) => [v.id, v]));
+      const kept = state.votes
+        .filter((v) => read.has(v.id) || voteWord.get(v.id)?.here)
+        .map((v) => {
+          const row = read.get(v.id);
+          return row && !sameData(v, row) ? row : v;
+        });
+      const known = new Set(state.votes.map((v) => v.id));
+      const votes = [...kept, ...rows.filter((v) => !known.has(v.id) && voteWord.get(v.id)?.here !== false)];
+      const same = votes.length === state.votes.length && votes.every((v, i) => v === state.votes[i]);
+      return same ? state : { votes };
+    });
+  },
+
+  keepUnsavedTexts: (texts) => {
+    if (texts.length) set((state) => ({ unsavedTexts: [...state.unsavedTexts, ...texts] }));
+  },
+  takeUnsavedTexts: (retroId, userId) => {
+    const mine = (t: UnsavedText) => t.retroId === retroId && t.userId === userId;
+    const { unsavedTexts } = get();
+    const taken = unsavedTexts.filter(mine);
+    if (taken.length) set({ unsavedTexts: unsavedTexts.filter((t) => !mine(t)) });
+    return taken;
+  },
 
   setDraft: (userId, draft) =>
     set((state) => {
@@ -450,6 +503,7 @@ export const useRetroStore = create<RetroState>((set, get) => {
   // A new epoch, so answers to anything started before the reset are ignored.
   reset: () => {
     retroVersion = ++retroClock;
+    voteWord.clear();
     set((state) => ({
       ...initialState,
       cardSync: freshSync(null, state.cardSync.epoch + 1),

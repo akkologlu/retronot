@@ -16,8 +16,19 @@ import type { Database } from '@/types/supabase'
 
 type VoteRow = Database['public']['Tables']['retro_votes']['Row']
 
+const NO_ANSWER = "Couldn't confirm your vote. Check your connection."
+
+// Tells the others at once; the vote itself is saved by a request of its own,
+// and those go out one after another. The broadcast is not RLS-scoped, so it
+// does not say who voted.
+const announceVote = (action: 'insert' | 'delete', { id, card_id }: VoteRow) => {
+  useRetroStore.getState().realtimeChannel?.send({
+    type: 'broadcast', event: 'vote_sync', payload: action === 'insert' ? { action, id, card_id } : { action, id },
+  })
+}
+
 export default function VotePhase() {
-  const { retro, cards, votes, participants, groups, addVote, removeVote, addPendingVoteId, removePendingVoteId } = useRetroStore()
+  const { retro, cards, votes, participants, groups, addVote, removeVote } = useRetroStore()
   const [userId, setUserId] = useState<string | null>(null)
   const supabase = createClient()
 
@@ -60,18 +71,28 @@ export default function VotePhase() {
       cardId = sortedCards[0].id
     }
 
-    const tempId = crypto.randomUUID()
-    addPendingVoteId(tempId)
-    addVote({ id: tempId, retro_id: retro.id, card_id: cardId, participant_id: currentParticipant.id, created_at: new Date().toISOString() } as VoteRow)
+    // The vote keeps this id once saved, so its broadcast, its row and the
+    // answer all refer to the same vote.
+    const vote: VoteRow = { id: crypto.randomUUID(), retro_id: retro.id, card_id: cardId, participant_id: currentParticipant.id, created_at: new Date().toISOString() }
+    addVote(vote, 'own')
+    announceVote('insert', vote)
 
-    const result = await createVote(retro.id, cardId)
+    const result = await createVote(retro.id, cardId, vote.id).catch(() => null)
 
-    removePendingVoteId(tempId)
-    removeVote(tempId)
-    if (result.error) {
-      toast.error(result.error)
+    const now = useRetroStore.getState()
+    if (now.retro?.id !== retro.id) return
+    // Taken back meanwhile: that request has the last word.
+    const shown = now.votes.some((v) => v.id === vote.id)
+    if (!result) {
+      // No answer: it may have been saved. The next reads decide.
+      if (shown) addVote(vote, 'notice')
+      toast.warning(NO_ANSWER)
     } else if (result.vote) {
-      addVote(result.vote)
+      if (shown) addVote(result.vote)
+    } else {
+      removeVote(vote.id)
+      announceVote('delete', vote)
+      if (shown) toast.error(result.error)
     }
   }
 
@@ -92,14 +113,22 @@ export default function VotePhase() {
 
     if (!voteToRemoveId) return
 
-    const rollbackVote = votes.find(v => v.id === voteToRemoveId)
-    removeVote(voteToRemoveId)
+    const vote = votes.find(v => v.id === voteToRemoveId)!
+    removeVote(vote.id, 'own')
+    announceVote('delete', vote)
 
-    const result = await removeVoteAction(voteToRemoveId)
+    const result = await removeVoteAction(vote.id).catch(() => null)
 
-    if (result.error) {
-      if (rollbackVote) addVote(rollbackVote)
+    if (useRetroStore.getState().retro?.id !== retro.id) return
+    if (!result) {
+      removeVote(vote.id, 'notice')
+      toast.warning(NO_ANSWER)
+    } else if (result.error) {
+      addVote(vote, 'notice')
+      announceVote('insert', vote)
       toast.error('Failed to remove vote')
+    } else {
+      removeVote(vote.id, 'notice')
     }
   }
 

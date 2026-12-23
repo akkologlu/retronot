@@ -2911,3 +2911,93 @@ describe('PR5 CR-03 going offline during a poll', () => {
     expect(pollsSince(m)).toEqual({ full: 1, retro: 0 })
   })
 })
+
+// ---------------------------------------------------------------- votes
+
+describe('votes on the other screens', () => {
+  const vote = (id: string, over: Row = {}) => ({ id, retro_id: RETRO_A, card_id: 'c1', participant_id: 'p-other', created_at: AT, ...over })
+  const votes = () => store().votes.map((v) => v.id).sort()
+  const start = async (rows: Row[] = []) => {
+    seed(RETRO_A, [card('c1')])
+    server.db.retro_votes.push(...rows)
+    useRetroStore.setState({ votes: rows.map((r) => ({ ...r })) as never })
+    mountHook()
+    await flush()
+  }
+  /** A read of the votes that began before `change` and is answered after it. */
+  const readAround = async (change: () => void) => {
+    server.held.add('retro_votes')
+    await poll()
+    change()
+    await tick(10)
+    await release('retro_votes')
+    server.held.delete('retro_votes')
+  }
+
+  it('a vote is shown when it is announced, before it is saved, and becomes its row', async () => {
+    await start()
+    channel().broadcast('vote_sync', { action: 'insert', id: 'v1', card_id: 'c1' })
+    expect(store().votes).toMatchObject([{ id: 'v1', card_id: 'c1', retro_id: RETRO_A, participant_id: null }])
+    channel().db('retro_votes', 'INSERT', vote('v1'))
+    expect(store().votes).toEqual([vote('v1')])
+    channel().broadcast('vote_sync', { action: 'insert', id: 'v1', card_id: 'c1' })
+    expect(store().votes).toEqual([vote('v1')])
+  })
+  it('a vote taken back disappears at once, and its late row does not bring it back', async () => {
+    await start()
+    channel().broadcast('vote_sync', { action: 'insert', id: 'v1', card_id: 'c1' })
+    channel().broadcast('vote_sync', { action: 'delete', id: 'v1' })
+    channel().db('retro_votes', 'INSERT', vote('v1'))
+    expect(votes()).toEqual([])
+    channel().db('retro_votes', 'DELETE', undefined, { id: 'v1' })
+    expect(votes()).toEqual([])
+  })
+  it('taking it back failed: announced again, it is there again', async () => {
+    await start([vote('v1')])
+    channel().broadcast('vote_sync', { action: 'delete', id: 'v1' })
+    expect(votes()).toEqual([])
+    channel().broadcast('vote_sync', { action: 'insert', id: 'v1', card_id: 'c1' })
+    expect(votes()).toEqual(['v1'])
+  })
+  it('an announced vote that is never saved goes with a read after the grace period, not before', async () => {
+    disconnectedChannel()
+    await start()
+    channel().broadcast('vote_sync', { action: 'insert', id: 'v1', card_id: 'c1' })
+    await tick(BROADCAST_GRACE_MS - 1000)
+    expect(votes()).toEqual(['v1'])
+    await tick(POLL_MS + 1000)
+    expect(votes()).toEqual([])
+  })
+  it('an announced deletion that never happened is undone the same way', async () => {
+    disconnectedChannel()
+    await start([vote('v1')])
+    channel().broadcast('vote_sync', { action: 'delete', id: 'v1' })
+    await tick(BROADCAST_GRACE_MS - 1000)
+    expect(votes()).toEqual([])
+    await tick(POLL_MS + 1000)
+    expect(votes()).toEqual(['v1'])
+  })
+  it('a vote that arrives while the votes are read is not removed by that read', async () => {
+    await start()
+    await readAround(() => { server.db.retro_votes.push(vote('v1')); channel().db('retro_votes', 'INSERT', vote('v1')) })
+    expect(votes()).toEqual(['v1'])
+  })
+  it('a vote deleted while the votes are read is not brought back by that read', async () => {
+    await start([vote('v1')])
+    await readAround(() => { server.db.retro_votes = []; channel().db('retro_votes', 'DELETE', undefined, { id: 'v1' }) })
+    expect(votes()).toEqual([])
+  })
+  it('missed events are still caught up on: new, gone and, for an announced one, whose it is', async () => {
+    await start([vote('gone')])
+    channel().broadcast('vote_sync', { action: 'insert', id: 'v1', card_id: 'c1' })
+    server.db.retro_votes = [vote('v1'), vote('new')]
+    await poll()
+    expect(votes()).toEqual(['new', 'v1'])
+    expect(store().votes.every((v) => v.participant_id === 'p-other')).toBe(true)
+  })
+  it.each([[undefined], [{}], [{ action: 'insert', id: 'v1' }], [{ action: 'insert', id: 1, card_id: 'c1' }], [{ action: 'other', id: 'v0', card_id: 'c1' }]])('ignores a malformed announcement: %j', async (payload) => {
+    await start([vote('v0')])
+    channel().broadcast('vote_sync', payload as never)
+    expect(store().votes).toEqual([vote('v0')])
+  })
+})

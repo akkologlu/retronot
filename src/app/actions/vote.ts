@@ -4,8 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { voteRatelimit } from "@/lib/ratelimit";
 import { isValidUUID } from "@/lib/schemas";
 
-export async function createVote(retroId: string, cardId: string) {
-  if (!isValidUUID(retroId) || !isValidUUID(cardId))
+/** `voteId`, when given, is the id the client already shows the vote under. */
+export async function createVote(retroId: string, cardId: string, voteId?: string) {
+  if (!isValidUUID(retroId) || !isValidUUID(cardId) || (voteId !== undefined && !isValidUUID(voteId)))
     return { error: "Invalid ID" };
   const supabase = await createClient();
   const {
@@ -33,6 +34,7 @@ export async function createVote(retroId: string, cardId: string) {
   const { data: vote, error } = await supabase
     .from("retro_votes")
     .insert({
+      ...(voteId ? { id: voteId } : {}),
       retro_id: retroId,
       card_id: cardId,
       participant_id: participant.id,
@@ -53,13 +55,15 @@ export async function removeVote(voteId: string) {
   if (!user) return { error: "Not authenticated" };
 
   // Look up the vote to find its retro_id for correct participant resolution
-  const { data: vote } = await supabase
+  const { data: vote, error: lookupError } = await supabase
     .from("retro_votes")
     .select("retro_id, participant_id")
     .eq("id", voteId)
-    .single();
+    .maybeSingle();
 
-  if (!vote) return { error: "Vote not found" };
+  if (lookupError) return { error: lookupError.message };
+  // Already gone, or never saved: nothing is left to remove.
+  if (!vote) return { success: true };
 
   // Get participant id scoped to the correct retro
   const { data: participant } = await supabase

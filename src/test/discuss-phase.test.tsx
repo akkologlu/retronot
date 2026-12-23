@@ -323,3 +323,28 @@ describe('a card change that is refused', () => {
     expect(send).not.toHaveBeenCalled()
   })
 })
+
+describe('the name on a revealed card', () => {
+  const onCard = { selector: 'span.text-amber-700' } // the name is also in the list of assignees
+  const late = { id: 'p-late', retro_id: 'retro-1', user_id: PARTICIPANT, users: { full_name: 'Late Comer', email: 'late@example.test', avatar_url: null } }
+  const show = (revealed: boolean, participants: object[]) => {
+    setup({ cards: [{ ...card('a'), author_id: PARTICIPANT, author_revealed: revealed }], votes: [], current: 'a' })
+    // As the page opened, only the moderator was there.
+    act(() => useRetroStore.setState({ participants: participants as never, participantUsers: { [MODERATOR]: { fullName: 'Mod Erator', avatarUrl: null } } }))
+  }
+  it('is shown for somebody who joined after this page was opened', async () => {
+    show(true, [late])
+    expect(await screen.findByText('Late Comer', onCard)).toBeTruthy()
+  })
+  it('appears as soon as their entry is known', async () => {
+    show(true, [])
+    expect(screen.queryByText('Late Comer', onCard)).toBeNull()
+    act(() => useRetroStore.setState({ participants: [late] as never }))
+    expect(await screen.findByText('Late Comer', onCard)).toBeTruthy()
+  })
+  it('is not shown before they reveal the card', async () => {
+    show(false, [late])
+    await settle()
+    expect(screen.queryByText('Late Comer', onCard)).toBeNull()
+  })
+})
