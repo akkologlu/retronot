@@ -97,4 +97,15 @@ describe('handing over the role', () => {
     await waitFor(() => expect(transferModerator).toHaveBeenCalledWith('r1', 'u3'))
     await waitFor(() => expect((screen.getByText('Cancel') as HTMLButtonElement).disabled).toBe(false))
   })
+  // The database refuses a handover there (migration 068); leaving must not depend on it.
+  it.each([['finished', { phase: 'summary' }], ['archived', { archived_at: '2026-01-02T00:00:00Z' }]])('is not offered in a retro that is %s, and leaving does not try it', async (what, values) => {
+    useRetroStore.setState({ retro: { ...retro('write'), ...values } as never })
+    await show(<ParticipantsSidebar />)
+    expect(screen.queryByLabelText(/^Make /)).toBeNull()
+    if (what === 'finished') return // has no "Leave session"
+    fireEvent.click(screen.getAllByText('Leave session')[0])
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/moderator/)
+    await act(async () => { fireEvent.click(screen.getByText('Leave')) })
+    expect(transferModerator).not.toHaveBeenCalled()
+  })
 })

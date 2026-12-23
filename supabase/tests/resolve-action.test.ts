@@ -283,9 +283,9 @@ describe('direct API writes (061, 062)', () => {
     await ok(retros().update({ phase: 'write', phase_started_at: new Date().toISOString() }).eq('id', CUR).select('id'))
     await ok(retros().update({ config: { ...config, phaseTimers: { write: 5 } } }).eq('id', CUR).select('id')) // timer
     await ok(retros().update({ phase: 'review' }).eq('id', CUR).select('id')) // back
-    await ok(retros().update({ archived_at: new Date().toISOString() }).eq('id', CUR).select('id'))
     expect((await api(db).rpc('transfer_moderator', { p_retro_id: CUR, p_new_user_id: MEMBER })).error).toBeNull()
     expect((await api(db).rpc('claim_moderator', { p_retro_id: CUR })).error).toBeNull()
+    await ok(retros().update({ archived_at: new Date().toISOString() }).eq('id', CUR).select('id'))
   })
   it('an author can still delete a card whose action was resolved, and the action stays', async () => {
     const [{ id: participant }] = await db.sql(`SELECT id FROM retro_participants WHERE retro_id = '${CUR}' AND user_id = '${MOD}'`)

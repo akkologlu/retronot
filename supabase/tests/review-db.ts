@@ -9,7 +9,7 @@ import { embedded, ReviewDbBase, type Filter, type Query, type Result, type Row 
 const pg = createRequire(`${process.env.PG_DIR}/package.json`)('pg')
 type Client = { query: (q: string, v?: unknown[]) => Promise<{ rows: Row[] }> }
 type Pool = Client & { connect: () => Promise<Client & { release: () => void }>; end: () => Promise<void> }
-const TABLES = 'action_items, retro_votes, retro_cards, retro_groups, retro_participants, retros, team_members, teams, public.users, auth.users'
+const TABLES = 'action_items, retro_presence, retro_votes, retro_cards, retro_groups, retro_participants, retros, team_members, teams, public.users, auth.users'
 const FKS: Record<string, string> = { users: 'assigned_to_user_id', retro_cards: 'card_id' }
 
 export class PgReviewDb extends ReviewDbBase {
