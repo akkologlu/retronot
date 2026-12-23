@@ -1,4 +1,5 @@
 /** Two teams, a finished retro each, and two retros of one team reviewing the same three actions. */
+import { deleteVote, saveVote } from '@/lib/votes'
 import type { PgReviewDb } from './review-db'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -66,3 +67,13 @@ export const actionOf = async (db: PgReviewDb, item: string) => (await db.rows('
 export const successorsOf = async (db: PgReviewDb, item: string) => (await db.rows('action_items')).filter((a) => a.carried_over_from === item)
 /** Everything a refused request must leave as it was. */
 export const everything = async (db: PgReviewDb) => [await db.rows('action_items'), await db.rows('retros')]
+
+/** Voting as the page does it, for the user who is set on the database. */
+export const voteActions = (db: () => PgReviewDb) => ({
+  createVote: async (retro_id: string, card_id: string) => {
+    const own = (await db().rows('retro_participants')).find((p) => p.retro_id === retro_id && p.user_id === db().user)
+    const answer = await saveVote(db().client() as never, { id: crypto.randomUUID(), retro_id, card_id, participant_id: (own?.id ?? null) as string, created_at: '' })
+    return answer as { vote?: { id: string }; error?: string }
+  },
+  removeVote: async (id: string) => (await deleteVote(db().client() as never, id)) as { success?: boolean; error?: string },
+})

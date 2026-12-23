@@ -9,7 +9,7 @@ import { motion } from 'framer-motion'
 import { Minus, Plus, ThumbsUp } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { PhaseControls } from '@/components/retro/phase-controls'
-import { createVote, removeVote as removeVoteAction } from '@/app/actions/vote'
+import { deleteVote, saveVote } from '@/lib/votes'
 import { parseRetroConfig } from '@/lib/schemas'
 import PhaseTimer from '@/components/retro/phase-timer'
 import type { Database } from '@/types/supabase'
@@ -18,8 +18,8 @@ type VoteRow = Database['public']['Tables']['retro_votes']['Row']
 
 const NO_ANSWER = "Couldn't confirm your vote. Check your connection."
 
-// Tells the others at once; the vote itself is saved by a request of its own,
-// and those go out one after another. The broadcast is not RLS-scoped, so it
+// Tells the others at once; the vote itself is saved by a request of its own.
+// The broadcast is not RLS-scoped, so it
 // does not say who voted.
 const announceVote = (action: 'insert' | 'delete', { id, card_id }: VoteRow) => {
   useRetroStore.getState().realtimeChannel?.send({
@@ -77,7 +77,7 @@ export default function VotePhase() {
     addVote(vote, 'own')
     announceVote('insert', vote)
 
-    const result = await createVote(retro.id, cardId, vote.id).catch(() => null)
+    const result = await saveVote(supabase, vote)
 
     const now = useRetroStore.getState()
     if (now.retro?.id !== retro.id) return
@@ -117,7 +117,7 @@ export default function VotePhase() {
     removeVote(vote.id, 'own')
     announceVote('delete', vote)
 
-    const result = await removeVoteAction(vote.id).catch(() => null)
+    const result = await deleteVote(supabase, vote.id)
 
     if (useRetroStore.getState().retro?.id !== retro.id) return
     if (!result) {

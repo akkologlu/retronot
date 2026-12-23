@@ -7,14 +7,13 @@
 import fs from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as retroActions from '@/app/actions/retro'
-import * as voteActions from '@/app/actions/vote'
 import { getPreviousPhase, NEXT_PHASE, PHASE_ORDER, type Phase } from '@/lib/phases'
-import { A, api, B, C, CUR, MEMBER, MOD, NEXT, OPEN, OUTSIDER, pending, PREV, reset, review, settings, TEAM } from './fixtures'
+import { A, api, B, C, CUR, MEMBER, MOD, NEXT, OPEN, OUTSIDER, pending, PREV, reset, review, settings, TEAM, voteActions } from './fixtures'
 import { createReviewDb, type PgReviewDb } from './review-db'
 
 const h = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => (h.db as PgReviewDb).client() }))
-vi.mock('@/lib/ratelimit', () => ({ voteRatelimit: { limit: async () => ({ success: true }) } }))
+vi.mock('@/lib/ratelimit', () => ({ voteRatelimit: { limit: async () => ({ success: true }) } })) // for the old application
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 
@@ -260,9 +259,9 @@ describe('everything else works as before', () => {
   // The version that is live has the same server actions as this one; the other is from before 059.
   const versions = OLD ? ['this version', 'the version from before 059'] : ['this version']
   it.each(versions)('a whole retro without a review, there and back: %s', async (version) => {
-    const app = version === 'this version' ? { ...retroActions, ...voteActions } : {
+    const app = version === 'this version' ? { ...retroActions, ...voteActions(() => db) } : {
       ...(await import(/* @vite-ignore */ `${OLD}/src/app/actions/retro.ts`)), ...(await import(/* @vite-ignore */ `${OLD}/src/app/actions/vote.ts`)),
-    } as typeof retroActions & typeof voteActions
+    } as typeof retroActions & ReturnType<typeof voteActions>
     await db.sql(`UPDATE action_items SET completed = true WHERE retro_id = '${PREV}'`)
     await db.patch('retros', CUR, { phase: 'lobby', config: settings, phase_started_at: null })
     const phase = async () => (await row()).phase
@@ -283,7 +282,8 @@ describe('everything else works as before', () => {
     expect(await app.removeVote((given[0].vote as { id: string }).id)).toEqual({ success: true })
     expect((await app.createVote(CUR, CARD)).error).toBeUndefined()
     db.user = MOD
-    expect(await app.removeVote((given[1].vote as { id: string }).id)).toEqual({ error: 'Not authorized' })
+    await app.removeVote((given[1].vote as { id: string }).id) // somebody else's: it stays
+    expect(await votes()).toHaveLength(3)
 
     await forward() // discuss
     expect(await app.setDiscussionCard(CUR, CARD)).toEqual({ success: true })

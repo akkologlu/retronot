@@ -7,7 +7,7 @@ import { useRetroStore } from '@/lib/store/retro-store'
 const ME = 'u1'
 const h = vi.hoisted(() => ({ create: vi.fn(), remove: vi.fn(), error: vi.fn(), warning: vi.fn(), send: vi.fn() }))
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: ME } } }) } }) }))
-vi.mock('@/app/actions/vote', () => ({ createVote: h.create, removeVote: h.remove }))
+vi.mock('@/lib/votes', () => ({ saveVote: (_: unknown, vote: object) => h.create(vote), deleteVote: (_: unknown, id: string) => h.remove(id) }))
 vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
 vi.mock('@/components/retro/phase-timer', () => ({ default: () => null }))
 vi.mock('sonner', () => ({ toast: { error: h.error, warning: h.warning } }))
@@ -18,9 +18,9 @@ const sent = () => h.send.mock.calls.map(([m]) => m)
 const click = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 /** A request that is answered when the test says so. */
 const held = (mock: typeof h.create) => {
-  let answer!: (value: unknown) => void, fail!: (error: Error) => void
-  mock.mockImplementationOnce(() => new Promise((resolve, reject) => { answer = resolve; fail = reject }))
-  return { answer: (value: unknown) => act(async () => answer(value)), fail: () => act(async () => fail(new Error('Failed to fetch'))) }
+  let answer!: (value: unknown) => void
+  mock.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+  return { answer: (value: unknown) => act(async () => answer(value)), fail: () => act(async () => answer(null)) }
 }
 const open = async (votes: object[] = []) => {
   store().reset()
@@ -44,7 +44,7 @@ describe('a vote', () => {
     await click('Add a vote')
     const [{ id }] = store().votes
     expect(sent()).toEqual([{ type: 'broadcast', event: 'vote_sync', payload: { action: 'insert', id, card_id: 'c1' } }])
-    expect(h.create).toHaveBeenCalledExactlyOnceWith('r1', 'c1', id)
+    expect(h.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, retro_id: 'r1', card_id: 'c1', participant_id: 'p1' }))
     await request.answer({ vote: row(id) })
     expect(store().votes).toEqual([row(id)])
     expect(sent()).toHaveLength(1)
