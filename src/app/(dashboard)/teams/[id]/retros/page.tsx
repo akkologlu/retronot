@@ -3,6 +3,7 @@ import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { RetroLink } from '@/components/retro/retro-link'
 import { ArrowLeft, Clock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Database } from '@/types/supabase'
@@ -93,10 +94,11 @@ export default async function TeamRetrosPage({ params }: PageProps) {
           {retros.map((retro) => {
             const badge = phaseBadge(retro.phase as RetroPhase)
             return (
-              <Link
+              <RetroLink
                 key={retro.id}
-                prefetch={false}
-                href={`/retro/${retro.id}`}
+                retroId={retro.id}
+                phase={retro.phase}
+                feedback="append"
                 className="group flex items-center gap-3 rounded-lg border bg-card p-3 hover:bg-accent transition-colors"
               >
                 <div className="flex-1 min-w-0">
@@ -111,7 +113,7 @@ export default async function TeamRetrosPage({ params }: PageProps) {
                     <span>{relativeTime(retro.created_at)}</span>
                   </div>
                 </div>
-              </Link>
+              </RetroLink>
             )
           })}
         </div>

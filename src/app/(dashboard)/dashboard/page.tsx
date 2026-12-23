@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import StartRetroButton from '@/components/dashboard/start-retro-button'
+import { RetroLink } from '@/components/retro/retro-link'
 import type { Database } from '@/types/supabase'
 import { Users, ArrowRight, Clock, CheckCircle, Zap, Archive } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -128,9 +129,9 @@ export default async function DashboardPage() {
               <p className="text-xs text-muted-foreground mt-1">active session{activeRetros.length !== 1 ? 's' : ''}</p>
               {mostRecentActive && (
                 <Button asChild variant="link" className="h-auto p-0 text-xs mt-2">
-                  <Link prefetch={false} href={`/retro/${mostRecentActive.id}`}>
+                  <RetroLink retroId={mostRecentActive.id} phase={mostRecentActive.phase}>
                     Resume latest <ArrowRight className="ml-1 h-3 w-3" />
-                  </Link>
+                  </RetroLink>
                 </Button>
               )}
             </CardContent>
@@ -258,7 +259,7 @@ export default async function DashboardPage() {
                             <span>{relativeTime(retro.created_at)}</span>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 has-[[data-opening]]:opacity-100 transition-opacity">
                           {retro.phase === 'summary' && (
                             <form action={async () => { 'use server'; await archiveRetro(retro.id) }}>
                               <Button variant="ghost" size="sm" type="submit" className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground" title="Archive">
@@ -267,9 +268,9 @@ export default async function DashboardPage() {
                             </form>
                           )}
                           <Button asChild variant="ghost" size="sm" className="text-xs">
-                            <Link prefetch={false} href={`/retro/${retro.id}`}>
+                            <RetroLink retroId={retro.id} phase={retro.phase}>
                               {action} <ArrowRight className="ml-1 h-3 w-3" />
-                            </Link>
+                            </RetroLink>
                           </Button>
                         </div>
                       </div>

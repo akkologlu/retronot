@@ -59,7 +59,8 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
     }
   }
 
-  if (!retro) return <div className="flex h-screen items-center justify-center"><Loader2 className="animate-spin" /></div>
+  // Past the lobby: on the way to the board (RetroInitializer).
+  if (!retro || retro.phase !== 'lobby') return <div className="flex h-screen items-center justify-center"><Loader2 className="animate-spin" /></div>
 
   return (
     <div className="flex h-full flex-col items-center justify-center space-y-8 p-8">
