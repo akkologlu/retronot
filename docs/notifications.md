@@ -19,9 +19,8 @@ the missing ones in its log.
 
 None of them starts with `NEXT_PUBLIC_`, and none should.
 
-Before the first launch, replace the placeholder in `src/lib/legal-contact.ts`: the privacy policy, the KVKK text and the
-cookie policy show it as the contact address. It is on the site as soon as the code is deployed, with or without
-notifications.
+Before the first launch, set the two addresses in `src/lib/legal-contact.ts`. The legal pages, which also describe the
+notifications, take their contact from there. Until then they say that no address is available yet.
 
 1. Run `supabase/checks/989_notifications_preflight.sql`. It only reads. Go on if the first row says `GO`.
 2. Apply `supabase/migrations/072_retro_notifications.sql` as a whole. It adds tables, functions and

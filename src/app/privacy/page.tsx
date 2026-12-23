@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
-import { PRIVACY_CONTACT_EMAIL } from '@/lib/legal-contact'
+import { ContactEmail } from '@/components/legal/contact-email'
 
 export default function PrivacyPage() {
   return (
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
               protecting your privacy. This Privacy Policy explains how we collect, use, disclose,
               and safeguard your information when you use our retrospective collaboration platform
               at{' '}
-              <span className="font-medium text-foreground">retronot.app</span> (&quot;the
+              <span className="font-medium text-foreground">retronot.com</span> (&quot;the
               Service&quot;).
             </p>
             <p>
@@ -328,8 +328,7 @@ export default function PrivacyPage() {
               </li>
             </ul>
             <p>
-              To exercise any of these rights, please contact us at{' '}
-              <span className="font-medium text-foreground">{PRIVACY_CONTACT_EMAIL}</span>. We will
+              To exercise any of these rights, please contact us as described in section 14. We will
               respond to your request within 30 days.
             </p>
           </section>
@@ -394,8 +393,7 @@ export default function PrivacyPage() {
               knowingly collect personal information from children. If we become aware that we have
               collected data from a child under 16, we will take steps to delete that information
               promptly. If you believe a child has provided us with personal data, please contact us
-              at{' '}
-              <span className="font-medium text-foreground">{PRIVACY_CONTACT_EMAIL}</span>.
+              as described in section 14.
             </p>
           </section>
 
@@ -452,8 +450,8 @@ export default function PrivacyPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot — Privacy Team</p>
-              <p className="text-foreground/80">Email: {PRIVACY_CONTACT_EMAIL}</p>
-              <p className="text-foreground/80">General: support@retronot.app</p>
+              <ContactEmail kind="privacy" label="Email" missing="not available yet" />
+              <ContactEmail kind="support" label="General" />
             </div>
           </section>
         </div>

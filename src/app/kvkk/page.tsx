@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
-import { PRIVACY_CONTACT_EMAIL } from '@/lib/legal-contact'
+import { ContactEmail } from '@/components/legal/contact-email'
 
 export default function KVKKPage() {
   return (
@@ -50,8 +50,8 @@ export default function KVKKPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot</p>
-              <p className="text-foreground/80">E-posta: {PRIVACY_CONTACT_EMAIL}</p>
-              <p className="text-foreground/80">Web: retronot.app</p>
+              <ContactEmail kind="privacy" label="E-posta" missing="henüz yayımlanmadı" />
+              <p className="text-foreground/80">Web: retronot.com</p>
             </div>
           </section>
 
@@ -360,7 +360,7 @@ export default function KVKKPage() {
               <div>
                 <p className="font-medium text-foreground">E-posta ile başvuru:</p>
                 <p className="text-foreground/80">
-                  {PRIVACY_CONTACT_EMAIL} adresine, kimliğinizi doğrulayan bilgilerle birlikte
+                  10. bölümdeki e-posta adresine, kimliğinizi doğrulayan bilgilerle birlikte
                   talebinizi içeren bir e-posta gönderebilirsiniz.
                 </p>
               </div>
@@ -398,8 +398,8 @@ export default function KVKKPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot — Kişisel Veri Koruma Birimi</p>
-              <p className="text-foreground/80">E-posta: {PRIVACY_CONTACT_EMAIL}</p>
-              <p className="text-foreground/80">Genel: support@retronot.app</p>
+              <ContactEmail kind="privacy" label="E-posta" missing="henüz yayımlanmadı" />
+              <ContactEmail kind="support" label="Genel" />
             </div>
             <p>
               Kişisel verilerinizin korunmasına ilişkin detaylı bilgi için{' '}

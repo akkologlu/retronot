@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
-import { PRIVACY_CONTACT_EMAIL } from '@/lib/legal-contact'
+import { ContactEmail } from '@/components/legal/contact-email'
 
 export default function CookiePolicyPage() {
   return (
@@ -206,7 +206,7 @@ export default function CookiePolicyPage() {
             </ul>
             <p>
               You can change your cookie preferences at any time by clearing your browser&apos;s
-              local storage for <span className="font-medium text-foreground">retronot.app</span>{' '}
+              local storage for <span className="font-medium text-foreground">retronot.com</span>{' '}
               and refreshing the page. The consent banner will reappear.
             </p>
           </section>
@@ -283,9 +283,7 @@ export default function CookiePolicyPage() {
             <p>
               If you have any questions about our use of cookies, please contact us at:
             </p>
-            <p className="font-medium text-foreground">
-              {PRIVACY_CONTACT_EMAIL}
-            </p>
+            <ContactEmail kind="privacy" label="Email" missing="not available yet" />
             <p>
               For more information about how we handle your personal data, please read our{' '}
               <Link
