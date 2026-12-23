@@ -3,23 +3,25 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 067. It contains no
+This document describes the repository as of migration 068. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `067` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `068` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`067` | Incremental changes applied on top of either of the above. |
+| `030`–`068` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
-`995_verify_production_readiness.sql` and the data check
-`994_action_item_review_preflight.sql` (section 10). `supabase/operations/`
-holds two scripts that pause and resume action item reviews (section 10).
+`995_verify_production_readiness.sql` and the data checks
+`994_action_item_review_preflight.sql` (section 10) and
+`993_phase_rules_preflight.sql` (section 12). `supabase/operations/`
+holds two scripts that pause and resume action item reviews (section 10) and
+the scripts that undo single migrations.
 Nothing in these two folders is a migration. `supabase/tests/` holds tests that need a real PostgreSQL
 (section 11).
 
@@ -100,8 +102,8 @@ PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `067` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `067` (`064` stops there) | **no** | `POL-05` and `POL-07` FAIL |
+| `001` … `028`, then `030` … `068` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `068` (`064` stops there) | **no** | `POL-05` and `POL-07` FAIL |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -280,6 +282,9 @@ Some results need context:
   `065`. Under another name, review the rule and drop it;
 - `POL-09` FAIL: every invite code can be listed. Apply `067`, but only once the
   application that uses `invite_team_name()` (`066`) is live;
+- `FN-03`, `FN-04`, `FN-27` to `FN-29`, `EXE-29`, `TRG-10` and `TRG-11` FAIL: `068` is not
+  applied, was undone, or was changed (section 12). The application works, but
+  its rules for phases and votes can be bypassed through the API;
 - `POL-05` FAIL on a database built from `029`: the defect described in
   section 3. Signed-in users cannot read retros there.
 - `CAR-02`, `FN-18`, `FN-19`, `FN-23`, `TRG-08` and `TRG-09` FAIL between the
@@ -321,7 +326,7 @@ make a migration safe to repeat.
 
 Of the later migrations, `059`, `061` and `062` fail when repeated (an object
 already exists) and change nothing. `060` is written to be repeated
-(section 10).
+(section 10), and so is `068` (section 12).
 
 So:
 
@@ -641,7 +646,7 @@ WHERE id = ANY ('{<id>,<id>}') AND resolution IS NULL;
 
 `npm test` uses an in-memory database without row level security, constraints
 or locks. `supabase/tests/` runs the same review scenarios, and tests of
-concurrency, authorization, migrations and both checks, on a local PostgreSQL
+concurrency, authorization, migrations and the checks, on a local PostgreSQL
 17 with the real migrations.
 
 It needs a throwaway server on `127.0.0.1` with a password-less superuser
@@ -664,3 +669,62 @@ PG_DATABASE=review_060 npx vitest run --config supabase/tests/vitest.config.mts 
 
 `bootstrap.sql` stands in for the roles and schemas Supabase provides. PostgREST
 and realtime are not part of these tests.
+
+## 12. Who may change a retro and vote (`068`)
+
+These are the rules of the application. Since `068` the database refuses requests
+that do not follow them (error code `42501`):
+
+| Request | Allowed for | When |
+|---|---|---|
+| Change the phase | the moderator (`moderator_id`, or `created_by` when that is empty) | one step forward or back, as in `src/lib/phases.ts`; not in an archived retro |
+| Change timer, vote limit, phase start, card under discussion, name, template | the moderator | not in an archived retro |
+| Archive, or bring back | the creator, also when somebody else moderates | any time, but together with no other change once it is archived |
+| Cast a vote, or take one's own back | a participant of that retro, on a card of that retro | while the phase is `vote` and the retro is not archived |
+| Hand over the role (`transfer_moderator`) | the moderator, to a participant of that retro | not in a finished or archived retro |
+| Take over the role (`claim_moderator`) | a participant, when the moderator is gone | not in a finished or archived retro |
+
+What has to be true about the action item review is still decided by the guards of
+`062`; `068` does not replace them. **When a phase is added or the order changes,
+`guard_retro_changes()` needs a new migration**; `phase-authorization.test.ts`
+compares it with `src/lib/phases.ts` and fails until then.
+
+The guards look at requests of the API only. The SQL editor, the service role,
+`SECURITY DEFINER` functions and rows that go because of a foreign key are not
+affected: votes still disappear with their card or participant in every phase, and
+an administrator can correct a retro by hand.
+
+**Votes at the same moment.** A vote and the end of voting wait for each other, so
+none is saved after voting has ended. The votes of one participant also wait for each
+other, so several tabs cannot pass the limit together; votes of different participants
+do not wait. The limit itself is still counted by `check_vote_limit()` (`034`, `051`).
+That only works because `a_guard_votes` takes the lock first: triggers run in the
+order of their names, so **keep its name before `enforce_vote_limit`**.
+
+**Handing over to somebody who is offline** is allowed. Heartbeats can be late, so the
+database would sometimes refuse somebody who is there. The application offers only
+people who are online, and a retro whose moderator is not there can be taken over by
+any participant.
+
+**An archived retro** can still be changed in ways `068` does not cover: cards, groups,
+action items, decisions of a review, and joining.
+
+`068` changes no data. Votes that do not follow the rules stay as they are; the
+preflight counts them (`Q-12`, `Q-13`). It works with the application before and after it.
+
+1. Run `supabase/checks/993_phase_rules_preflight.sql`. Go on only if `Q-00` says `GO`.
+2. Apply `068` as a whole. If it reports a lock timeout, nothing was changed: run it
+   again. Repeating it is safe.
+3. Run the preflight again (`IN PLACE`) and the readiness check.
+
+To undo it, run `supabase/operations/rollback_068_phase_rules.sql` as a whole. The
+application needs no change for that. The preflight then says `GO` again, and the
+readiness check of the commit before `068` has the same result as before.
+
+| `Q-00` | Meaning |
+|---|---|
+| `GO` | `068` is not there, and everything it needs is. |
+| `WAIT` | Somebody is voting (`Q-10`) or a change is being saved (`Q-09`). Run it again later. |
+| `LOOK` | Unexpected, but no obstacle: another trigger (`Q-07`), votes that clients can edit (`Q-08`), an unknown phase, which cannot be left after `068` (`Q-11`), votes whose card or participant belongs to another retro (`Q-12`). A person decides. |
+| `STOP` | One of `Q-01` to `Q-06` is not as the migrations create it. `details` names the objects. `missing`: not there. `partial`: only some parts of `068` are there. `unexpected`: there, but with another definition. |
+| `IN PLACE` | `068` is there completely. |

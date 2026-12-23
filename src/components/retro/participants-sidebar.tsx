@@ -51,6 +51,8 @@ export function ParticipantsSidebar() {
   if (!mounted || !retro) return null
 
   const isModerator = currentUserId && (retro.moderator_id ?? retro.created_by) === currentUserId
+  // The moderator of a finished or archived retro does not change (migration 068).
+  const isOver = retro.phase === 'summary' || !!retro.archived_at
   const sortedParticipants = [...participants].sort(
     (a, b) => new Date(a.joined_at).getTime() - new Date(b.joined_at).getTime() || a.id.localeCompare(b.id)
   )
@@ -71,7 +73,7 @@ export function ParticipantsSidebar() {
   }
 
   // Hand over explicitly so the session is never left without a moderator.
-  const successor = isModerator
+  const successor = isModerator && !isOver
     ? sortedParticipants.find(p => isPresent(p.user_id) && p.user_id !== currentUserId)
     : undefined
   const successorName = successor
@@ -125,7 +127,7 @@ export function ParticipantsSidebar() {
             const initials = name.slice(0, 2).toUpperCase()
 
             const isCurrentMod = participant.user_id && (retro.moderator_id ?? retro.created_by) === participant.user_id
-            const canTransfer = isModerator && isPresent(participant.user_id) && participant.user_id !== currentUserId
+            const canTransfer = isModerator && !isOver && isPresent(participant.user_id) && participant.user_id !== currentUserId
 
             return (
               <motion.div
@@ -212,7 +214,7 @@ export function ParticipantsSidebar() {
             <DialogTitle>Leave session?</DialogTitle>
             <DialogDescription>
               {isModerator && successorName && `The moderator role will pass to ${successorName}. `}
-              {isModerator && !successorName && (known
+              {isModerator && !isOver && !successorName && (known
                 ? 'No one else is online, so you will remain the moderator. '
                 : 'It is not known who else is online right now, so you will remain the moderator. ')}
               You can rejoin from the dashboard while the retro is active.

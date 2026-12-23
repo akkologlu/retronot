@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -228,7 +228,10 @@ describe('readiness check 995', () => {
     await inTransaction(async (c) => { found = await problemsIn(c) }, name)
     return found
   }
-  const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'FN-26 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL'] // 061 to 066
+  const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'FN-26 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL', // 061 to 066
+    'EXE-29 FAIL', 'FN-03 FAIL', 'FN-04 FAIL', 'FN-27 FAIL', 'FN-28 FAIL', 'FN-29 FAIL', 'TRG-10 FAIL', 'TRG-11 FAIL'] // 068
+  const M058 = read('migrations/058_moderator_presence.sql')
+  const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
   const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
@@ -264,6 +267,14 @@ describe('readiness check 995', () => {
     ['a guard is disabled', 'ALTER TABLE retros DISABLE TRIGGER guard_action_review', 'TRG-09 FAIL'],
     ['a guard is missing', 'DROP TRIGGER guard_action_item_resolution ON action_items', 'TRG-08 FAIL'],
     ['a guard does not see new retros', 'DROP TRIGGER guard_action_review ON retros; CREATE TRIGGER guard_action_review BEFORE UPDATE ON retros FOR EACH ROW EXECUTE FUNCTION guard_action_review()', 'TRG-09 FAIL'],
+    ['the guard of the phases runs as its owner', 'ALTER FUNCTION guard_retro_changes() SECURITY DEFINER', 'FN-27 FAIL'],
+    ['the guard of the votes runs as its owner', 'ALTER FUNCTION guard_votes() SECURITY DEFINER', 'FN-28 FAIL'],
+    ['voters may not ask whether voting is open', 'REVOKE EXECUTE ON FUNCTION voting_is_open(uuid, uuid, uuid) FROM authenticated', 'EXE-29 FAIL'],
+    ['the guard of the phases is disabled', 'ALTER TABLE retros DISABLE TRIGGER guard_retro_changes', 'TRG-10 FAIL'],
+    ['the guard of the votes is missing', 'DROP TRIGGER a_guard_votes ON retro_votes', 'TRG-11 FAIL'],
+    ['the guard of the votes comes after the one that counts', 'ALTER TRIGGER a_guard_votes ON retro_votes RENAME TO guard_votes', 'TRG-11 FAIL'],
+    ['the guard of the votes does not see votes that are taken back', 'DROP TRIGGER a_guard_votes ON retro_votes; CREATE TRIGGER a_guard_votes BEFORE INSERT ON retro_votes FOR EACH ROW EXECUTE FUNCTION guard_votes()', 'TRG-11 FAIL'],
+    ['a finished retro can be handed over', UNDONE_TRANSFER, 'FN-04 FAIL'],
     ['a guard has a condition', 'DROP TRIGGER guard_action_review ON retros; CREATE TRIGGER guard_action_review BEFORE INSERT OR UPDATE ON retros FOR EACH ROW WHEN (NEW.phase IS NULL) EXECUTE FUNCTION guard_action_review()', 'TRG-09 FAIL'],
   ])('notices when %s', (_what, change, problem) => inTransaction(async (c) => {
     await c.query(change)

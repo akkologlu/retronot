@@ -31,7 +31,7 @@
 --     runtime. Checks marked "heuristic" compare definition text; the others
 --     compare catalog structure.
 --
--- Expected state: the 029 baseline (or 001-028) followed by 030-062.
+-- Expected state: the 029 baseline (or 001-028) followed by 030-068.
 -- Keep this file in step with new migrations.
 -- ============================================================================
 
@@ -232,9 +232,9 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-02', 'mark_participant_away', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
        ARRAY['retro_presence', 'delete'], true, true, '058'),
     ('FN-03', 'claim_moderator', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
-       ARRAY['retro_presence', '90 seconds', 'for update'], true, true, '058 (replaces 042 / 054)'),
+       ARRAY['retro_presence', '90 seconds', 'for update', 'archived_at', 'summary'], true, true, '068 (replaces 042 / 054 / 058)'),
     ('FN-04', 'transfer_moderator', 'uuid, uuid', 'p_retro_id uuid, p_new_user_id uuid', 'void', 'definer', true,
-       ARRAY['for update', 'retro_participants'], true, true, '058'),
+       ARRAY['for update', 'retro_participants', 'archived_at', 'summary'], true, true, '068 (replaces 058)'),
     -- Must run as the caller: it compares current_user with the API roles.
     ('FN-05', 'guard_moderator_id', '', '', 'trigger', 'invoker', false,
        ARRAY['moderator_id', 'current_user'], false, false, '058'),
@@ -283,7 +283,15 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        ARRAY['auth.uid()', 'moderator_id', 'required_action_items'], false, false, '059'),
     -- Visitors who are not signed in see an invitation too, so anon may call it.
     ('FN-26', 'invite_team_name', 'text', 'p_token text', 'text', 'definer', true,
-       ARRAY['invite_links', 'expires_at', 'p_token'], true, false, '066')
+       ARRAY['invite_links', 'expires_at', 'p_token'], true, false, '066'),
+    -- Must run as the caller, like FN-05.
+    ('FN-27', 'guard_retro_changes', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'moderator_id', 'archived_at', 'is distinct from old', 'old.archived_at is not null', '''discuss'', ''summary'''], false, false, '068'),
+    ('FN-28', 'guard_votes', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'voting_is_open', 'TG_OP'], false, false, '068'),
+    -- Called by FN-28 with the rights of the voter, so they need EXECUTE.
+    ('FN-29', 'voting_is_open', 'uuid, uuid, uuid', 'p_retro_id uuid, p_participant_id uuid, p_card_id uuid', 'boolean', 'definer', true,
+       ARRAY['auth.uid()', 'for share', 'for no key update', 'archived_at is null', '''vote''', 'retro_cards'], true, true, '068')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -297,7 +305,10 @@ expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, sou
     ('TRG-05', 'public', 'team_members', 'trg_cleanup_retro_participants_on_leave', 'cleanup_retro_participants_on_leave', false, 8, NULL, '046'),
     ('TRG-06', 'auth', 'users', 'on_auth_user_created', 'handle_new_user', false, 4, NULL, '003 / 029'),
     ('TRG-08', 'public', 'action_items', 'guard_action_item_resolution', 'guard_action_item_resolution', true, 28, NULL, '062'),
-    ('TRG-09', 'public', 'retros', 'guard_action_review', 'guard_action_review', true, 20, NULL, '062')
+    ('TRG-09', 'public', 'retros', 'guard_action_review', 'guard_action_review', true, 20, NULL, '062'),
+    ('TRG-10', 'public', 'retros', 'guard_retro_changes', 'guard_retro_changes', true, 16, NULL, '068'),
+    -- The name puts it before TRG-02, which counts under the lock this one takes.
+    ('TRG-11', 'public', 'retro_votes', 'a_guard_votes', 'guard_votes', true, 12, NULL, '068')
 ),
 
 -- Table privileges the application needs as "authenticated" (via PostgREST).
