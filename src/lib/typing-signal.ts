@@ -9,6 +9,9 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
  * most every TYPING_REFRESH_MS while keys keep coming. Receivers drop the
  * indicator when the writer stops, when the card arrives, or when no signal
  * came for TYPING_EXPIRES_MS (a pause, a lost signal, a closed page).
+ *
+ * It says that someone is typing, not who: every text gets an id of its own,
+ * used for that text only.
  */
 export const TYPING_REFRESH_MS = 6_000
 export const TYPING_EXPIRES_MS = 9_000
@@ -17,35 +20,40 @@ export type TypingDraft = { column: string; length: number }
 
 export function createTypingSignal(getChannel: () => RealtimeChannel | null, now: () => number = Date.now) {
   // What the others currently see from this writer.
-  let shown: { column: string; at: number } | null = null
+  let shown: { id: string; column: string; at: number } | null = null
 
   // Only the column and the length go out, never the text.
-  const send = (userId: string, draft: TypingDraft | null) => {
+  const send = (id: string, draft: TypingDraft | null) => {
     const channel = getChannel()
     // On a channel that is not joined, send() falls back to one HTTP request each.
     if (!channel || channel.state !== 'joined') return false
-    void channel.send({ type: 'broadcast', event: 'typing', payload: { user_id: userId, draft } })
+    // Tabs opened before an update look for the id under this name.
+    void channel.send({ type: 'broadcast', event: 'typing', payload: { user_id: id, draft } })
     return true
   }
 
-  const stop = (userId: string) => {
+  const stop = () => {
     if (!shown) return
+    const { id } = shown
     shown = null
-    send(userId, null)
+    send(id, null)
   }
 
   return {
     /** The text box changed. */
-    typed(userId: string, column: string, length: number) {
-      if (length === 0) return stop(userId)
+    typed(column: string, length: number) {
+      if (length === 0) return stop()
       if (shown?.column === column && now() - shown.at < TYPING_REFRESH_MS) return
-      if (send(userId, { column, length })) shown = { column, at: now() }
+      const id = shown?.id ?? crypto.randomUUID()
+      if (send(id, { column, length })) shown = { id, column, at: now() }
     },
     /** The writer left the text box or cancelled. */
     stop,
-    /** The card was announced, which already ends the indicator for everybody. */
+    /** The card is being announced. That ends the indicator with this id for everybody. */
     submitted() {
+      const id = shown?.id
       shown = null
+      return id
     },
   }
 }

@@ -87,7 +87,7 @@ export default async function RetroLayout({
   ] = await Promise.all([
     supabase.from('retros').select('*').eq('id', retroId).single(),
     supabase.from('retro_participants').select('*, users(*)').eq('retro_id', retroId),
-    supabase.from('retro_cards').select('*').eq('retro_id', retroId),
+    supabase.rpc('board_cards', { p_retro_id: retroId }),
     supabase.from('retro_groups').select('*').eq('retro_id', retroId),
     supabase.from('retro_votes').select('*').eq('retro_id', retroId),
     supabase.from('action_items').select('*').eq('retro_id', retroId)

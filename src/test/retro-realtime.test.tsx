@@ -114,7 +114,7 @@ beforeEach(() => {
     realtime: { transport: FakeRealtimeSocket as never, reconnectAfterMs: () => 10 },
   })
   useRetroStore.setState({
-    retro: { id: RETRO_ID, created_by: ME, moderator_id: ME, phase: 'write' } as never,
+    retro: { id: RETRO_ID, created_by: ME, moderator_id: ME, phase: 'group' } as never,
     participants: [participant(ME, 'p1'), participant(OTHER, 'p2')] as never,
   })
 })

@@ -12,9 +12,7 @@
 // the next tick. A snapshot never overrides anything that changed after it was
 // requested, and an older snapshot never replaces a newer one.
 
-import type { Database } from "@/types/supabase";
-
-type Card = Database["public"]["Tables"]["retro_cards"]["Row"];
+import type { CardRow as Card, FeedCard } from "@/lib/board-cards";
 
 /** How long a card seen only in a broadcast survives snapshots that lack it. */
 export const BROADCAST_GRACE_MS = 15_000;
@@ -110,13 +108,15 @@ export function emptyCardSync(retroId: string | null, epoch: number): CardSyncSt
 const hasContent = (card: Partial<Card>) =>
   typeof card.content === "string" && card.content.length > 0;
 
-function merge(existing: Card | undefined, incoming: Card): Card {
-  if (!existing) return hasContent(incoming) ? incoming : { ...incoming, content: "" };
-  return {
+// The author never changes, so a source that does not name one takes nothing away.
+function merge(existing: Card | undefined, incoming: FeedCard): Card {
+  const card = {
     ...existing,
     ...incoming,
-    content: hasContent(incoming) ? incoming.content : existing.content,
-  };
+    content: (hasContent(incoming) ? incoming.content : existing?.content) ?? "",
+  } as Card;
+  if (!existing?.author_id || incoming.author_id) return card;
+  return { ...card, author_id: existing.author_id, participant_id: existing.participant_id };
 }
 
 // Keeps the existing object when a merge changed nothing, so unchanged cards
@@ -193,7 +193,7 @@ function boundDeleted(deleted: CardSyncState["deleted"]) {
 // ------------------------------------------------------------ remote changes
 
 /** A committed row from postgres_changes (INSERT or UPDATE). */
-export function applyServerRow(state: CardState, row: Card): CardState {
+export function applyServerRow(state: CardState, row: FeedCard): CardState {
   const sync = state.cardSync;
   if (!row?.id || otherRetro(sync, row) || sync.deleted[row.id]) return state;
   const seq = sync.clock + 1;
@@ -273,6 +273,31 @@ export function applyBroadcastDelete(state: CardState, id: string): CardState {
   const sync = state.cardSync;
   if (!id || sync.pending[id]) return state;
   return applyServerDelete(state, id);
+}
+
+/**
+ * Single cards read because a row did not say everything about them. A card
+ * that changed after the read began takes only the author from it.
+ */
+export function applyCardRead(state: CardState, rows: Card[], startedAt: number): CardState {
+  const sync = state.cardSync;
+  const seq = sync.clock + 1;
+  let { cards, cardSync } = state;
+  rows.forEach((row) => {
+    if (!row?.id || otherRetro(sync, row) || sync.deleted[row.id]) return;
+    const existing = cards.find((c) => c.id === row.id);
+    const older = !!existing && (!!sync.pending[row.id] || (sync.touched[row.id] ?? 0) > startedAt);
+    const card = older ? merge(row, existing) : merge(existing, row);
+    if (existing && sameCard(existing, card)) return;
+    cards = upsert(cards, card);
+    cardSync = {
+      ...cardSync,
+      clock: seq,
+      touched: capTouched({ ...cardSync.touched, [row.id]: seq }),
+      placeholders: omit(cardSync.placeholders, row.id),
+    };
+  });
+  return cards === state.cards ? state : { cards, cardSync };
 }
 
 // ------------------------------------------------------------ snapshots

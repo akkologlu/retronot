@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { cardRatelimit } from "@/lib/ratelimit";
+import { CARD_COLUMNS } from "@/lib/board-cards";
 import { CardContentSchema, isValidUUID } from "@/lib/schemas";
 
 const UNIQUE_VIOLATION = "23505";
@@ -11,6 +12,8 @@ const UNIQUE_VIOLATION = "23505";
 const CARD_CONFLICT_ERROR = "Could not save card";
 
 const NOT_ALLOWED = "42501";
+/** How the older guard of the texts refuses (051). */
+const REFUSED = "P0001";
 const WRITING_OVER_ERROR = "The writing phase ended before your card was saved.";
 
 /**
@@ -45,7 +48,7 @@ export async function createCard(
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   // Always a plain INSERT: an existing row is never overwritten.
-  const { data: card, error } = await supabase
+  const { data: inserted, error } = await supabase
     .from("retro_cards")
     .insert({
       ...(id ? { id } : {}),
@@ -54,15 +57,14 @@ export async function createCard(
       column_name: columnName,
       author_id: user.id,
     })
-    .select()
+    .select(CARD_COLUMNS)
     .single();
 
   if (error) {
     if (id && error.code === UNIQUE_VIOLATION) {
       // A retry of an insert that committed, or an id that belongs to another card.
       const { data: existing } = await supabase
-        .from("retro_cards")
-        .select("*")
+        .rpc("board_cards", { p_retro_id: retroId })
         .eq("id", id)
         .maybeSingle();
       const sameCard =
@@ -82,7 +84,7 @@ export async function createCard(
     }
     return { error: error.message };
   }
-  return { card };
+  return { card: { ...inserted, content: parsed.data, author_id: user.id, participant_id: null } };
 }
 
 export async function updateCardContent(cardId: string, content: string) {
@@ -100,9 +102,10 @@ export async function updateCardContent(cardId: string, content: string) {
     .from("retro_cards")
     .update({ content: parsed.data })
     .eq("id", cardId)
-    .eq("author_id", user.id)
     .select("id");
 
+  // The database lets only its author change the text of a card.
+  if (error?.code === NOT_ALLOWED || error?.code === REFUSED) return { error: "Card not found" };
   if (error) return { error: error.message };
   // No row matched: not the caller's card, or no longer there. Saying so lets
   // the client undo its optimistic edit instead of showing text that was never saved.
@@ -118,12 +121,11 @@ export async function deleteCard(cardId: string) {
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not authenticated" };
 
-  // Only allow deleting own cards
+  // The database deletes only the caller's own cards; others match no row.
   const { data: deleted, error } = await supabase
     .from("retro_cards")
     .delete()
     .eq("id", cardId)
-    .eq("author_id", user.id)
     .select("id");
 
   if (error) return { error: error.message };

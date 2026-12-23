@@ -636,20 +636,20 @@ test.describe.serial('Retro smoke (3 users)', () => {
     await expect(pages.u2.getByText('Due 2030-01-15')).toBeVisible()
 
     // The copy has no card of its own; the summary shows the card the original was written for.
-    const { data: original } = await clients.mod
-      .from('action_items')
-      .select('retro_cards(content)')
-      .eq('retro_id', retroA)
-      .eq('content', ITEMS.carry)
-      .single()
-    // Untyped client: a to-one embed is typed as an array but arrives as one row.
-    const sourceCard = (original?.retro_cards as unknown as { content: string } | null)?.content
+    const cardOf = async (item: string) => {
+      const { data } = await clients.mod.from('action_items').select('card_id').eq('retro_id', retroA).eq('content', item).single()
+      return (await clients.mod.rpc('board_cards', { p_retro_id: retroA }).eq('id', data?.card_id).single()).data as { content: string } | null
+    }
+    const sourceCard = (await cardOf(ITEMS.carry))?.content
     expect(sourceCard).toBeTruthy()
     await expect(pages.u2.getByTestId('carried-summary-item').filter({ hasText: ITEMS.carry })).toContainText(sourceCard!)
     await expect(pages.u2.getByRole('button', { name: 'Leave session' })).toHaveCount(0)
 
     await pages.mod.goto(`/teams/${teamId}`)
     await expect(pages.mod.getByText(ITEMS.done)).toBeVisible({ timeout: 15000 })
+    const doneCard = (await cardOf(ITEMS.done))?.content
+    expect(doneCard).toBeTruthy()
+    await expect(pages.mod.getByTitle(doneCard!, { exact: true }).first()).toContainText(`From: “${doneCard}”`)
     await expect(pages.mod.getByText(ITEMS.carry)).toHaveCount(1)
     // Dropped actions are closed: not listed, and not counted as open or done.
     await expect(pages.mod.getByText(ITEMS.drop)).toHaveCount(0)

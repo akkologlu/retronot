@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { cardTexts } from "@/lib/card-texts";
 import { redirect } from "next/navigation";
 import type { Database } from "@/types/supabase";
 import {
@@ -144,17 +145,21 @@ async function loadPreviousActionReview(
     supabase
       .from("action_items")
       .select(
-        "id, content, created_at, carried_over_from, users!action_items_assigned_to_user_id_fkey(full_name, email), retro_cards(content)",
+        "id, content, created_at, retro_id, card_id, carried_over_from, users!action_items_assigned_to_user_id_fkey(full_name, email)",
       )
       .eq("retro_id", prevRetro.id)
       .in("id", ids);
   const items: NonNullable<Awaited<ReturnType<typeof loadItems>>["data"]> = [];
+  const texts = new Map<string, string>();
   for (let i = 0; i < required.length; i += ITEMS_PER_REQUEST) {
     const { data, error } = await loadItems(
       required.slice(i, i + ITEMS_PER_REQUEST),
     );
     if (error) return { review: null, error: error.message };
     items.push(...(data ?? []));
+    const cards = await cardTexts(supabase, data ?? []);
+    if (cards.error) return { review: null, error: cards.error.message };
+    cards.texts.forEach((text, id) => texts.set(id, text));
   }
   if (items.length !== required.length)
     return { review: null, error: REVIEW_INCOMPLETE };
@@ -181,13 +186,12 @@ async function loadPreviousActionReview(
           full_name?: string | null;
           email?: string | null;
         } | null;
-        const card = row.retro_cards as { content?: string | null } | null;
         return {
           id: item.id,
           content: item.content,
           assignedToName: assignee?.full_name || assignee?.email || null,
           cardContent:
-            card?.content ||
+            (item.card_id && texts.get(item.card_id)) ||
             (item.carried_over_from
               ? carriedCardContent(item.carried_over_from)
               : null),
@@ -534,21 +538,15 @@ export async function revealCardAuthor(cardId: string) {
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not authenticated" };
 
-  const { data: card } = await supabase
-    .from("retro_cards")
-    .select("author_id")
-    .eq("id", cardId)
-    .single();
-
-  if (!card) return { error: "Card not found" };
-  if (card.author_id !== user.id) return { error: "Not your card" };
-
-  const { error } = await supabase
+  // The database lets only its author reveal a card.
+  const { data: revealed, error } = await supabase
     .from("retro_cards")
     .update({ author_revealed: true })
-    .eq("id", cardId);
+    .eq("id", cardId)
+    .select("id");
 
-  if (error) return { error: error.message };
+  if (error) return { error: error.code === "42501" ? "Not your card" : error.message };
+  if (!revealed?.length) return { error: "Card not found" };
   return { success: true };
 }
 

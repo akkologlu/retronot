@@ -15,6 +15,7 @@ import { writeFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRetroRealtime } from '@/hooks/use-retro-realtime'
 import { useRetroStore } from '@/lib/store/retro-store'
+import { asBoardCard } from './helpers/board-cards'
 
 type Row = Record<string, unknown>
 
@@ -65,9 +66,10 @@ class FakeSupabase {
     return c
   }
   removeChannel = vi.fn(async () => 'ok')
-  rpc = vi.fn(async (name: string) => {
+  rpc = vi.fn((name: string, args?: { p_retro_id: string }, options?: { count?: string; head?: boolean }) => {
+    if (name === 'board_cards') return new FakeQuery(this, 'retro_cards', asBoardCard(ME, this.db.retros)).select('*', options).eq('retro_id', args!.p_retro_id)
     this.rpcs.push({ name, at: Date.now() })
-    return { data: null, error: null }
+    return Promise.resolve({ data: null, error: null })
   })
   from(table: string) {
     return new FakeQuery(this, table)
@@ -81,7 +83,7 @@ class FakeQuery implements PromiseLike<unknown> {
   private counted = false
   private orderBy: string | null = null
   private max = Infinity
-  constructor(private s: FakeSupabase, private table: string) {}
+  constructor(private s: FakeSupabase, private table: string, private view = (r: Row) => r) {}
   select(_cols?: string, opts?: { count?: string; head?: boolean }) {
     this.counted = !!opts?.count
     this.head = !!opts?.head
@@ -100,7 +102,7 @@ class FakeQuery implements PromiseLike<unknown> {
       const k = this.orderBy
       matching.sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : 1))
     }
-    const rows = matching.slice(0, Math.min(this.max, this.s.rowCap))
+    const rows = matching.slice(0, Math.min(this.max, this.s.rowCap)).map(this.view)
     const data = this.head ? null : this.single_ ? rows[0] ?? null : rows
     const result = { data, error: null, count: this.counted ? matching.length : null }
     this.s.requests.push({
