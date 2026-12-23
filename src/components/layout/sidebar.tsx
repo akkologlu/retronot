@@ -15,6 +15,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { createClient } from '@/lib/supabase/client'
+import { releaseDevice } from '@/lib/push/browser'
 import { useRouter } from 'next/navigation'
 import { User } from '@supabase/supabase-js'
 import { useTheme } from 'next-themes'
@@ -41,6 +42,8 @@ export default function Sidebar({ user, displayName, avatarUrl }: SidebarProps) 
 
   const handleSignOut = async () => {
     setSigningOut(true)
+    // Whoever uses this browser next must not get notifications of this account.
+    await releaseDevice()
     await supabase.auth.signOut()
     router.push('/login')
   }

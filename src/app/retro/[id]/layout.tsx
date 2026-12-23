@@ -7,6 +7,8 @@ import RetroInitializer from '@/components/retro/retro-initializer'
 import { ParticipantsSidebar } from '@/components/retro/participants-sidebar'
 import { RetroSkeleton } from '@/components/retro/retro-skeleton'
 import { Logo } from '@/components/layout/logo'
+import { NotificationListener } from '@/components/notifications/notification-listener'
+import { pushConfig } from '@/lib/push/config'
 import { JoinRetroCard } from '@/components/retro/join-retro-card'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -27,14 +29,19 @@ export default async function RetroLayout({
     redirect(`/login?next=/retro/${retroId}`)
   }
 
+  const publicKey = pushConfig()?.publicKey
+
   // loading.tsx only covers what is inside this layout. Without this boundary the
   // page before stays on screen until everything below has been read.
   return (
-    <Suspense fallback={<RetroSkeleton />}>
-      <Retro retroId={retroId} userId={user.id} userEmail={user.email || ''}>
-        {children}
-      </Retro>
-    </Suspense>
+    <>
+      <Suspense fallback={<RetroSkeleton />}>
+        <Retro retroId={retroId} userId={user.id} userEmail={user.email || ''}>
+          {children}
+        </Retro>
+      </Suspense>
+      {publicKey && <NotificationListener userId={user.id} publicKey={publicKey} />}
+    </>
   )
 }
 

@@ -81,6 +81,8 @@ SENTRY_PROJECT=...
 SENTRY_AUTH_TOKEN=...
 ```
 
+Notifications for new retros need four more variables; without them they are hidden. See [docs/notifications.md](docs/notifications.md).
+
 ### 3. Apply database migrations
 
 In your Supabase dashboard → SQL editor, run migrations in order:

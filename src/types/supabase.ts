@@ -366,6 +366,18 @@ export interface Database {
         };
         Relationships: [];
       };
+      notification_settings: {
+        Row: { user_id: string; enabled: boolean; prompt_dismissed_at: string | null; tested_at: string | null };
+        Insert: { user_id: string; enabled?: boolean; prompt_dismissed_at?: string | null };
+        Update: { user_id?: string; enabled?: boolean; prompt_dismissed_at?: string | null };
+        Relationships: [];
+      };
+      team_notification_mutes: {
+        Row: { user_id: string; team_id: string };
+        Insert: { user_id: string; team_id: string };
+        Update: { user_id?: string; team_id?: string };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -418,6 +430,26 @@ export interface Database {
       };
       join_team_via_invite: {
         Args: { p_token: string };
+        Returns: undefined;
+      };
+      save_push_subscription: {
+        Args: { p_endpoint: string; p_p256dh: string; p_auth: string };
+        Returns: undefined;
+      };
+      remove_push_subscription: {
+        Args: { p_endpoint: string; p_p256dh: string; p_auth: string };
+        Returns: undefined;
+      };
+      claim_retro_notification: {
+        Args: { p_secret: string; p_retro_id: string };
+        Returns: Json;
+      };
+      claim_test_notification: {
+        Args: { p_secret: string; p_endpoint: string };
+        Returns: Json;
+      };
+      drop_push_subscriptions: {
+        Args: { p_secret: string; p_ids: string[] };
         Returns: undefined;
       };
       join_team_via_retro: {

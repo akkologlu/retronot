@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
+import { ContactEmail } from '@/components/legal/contact-email'
 
 export default function TermsPage() {
   return (
@@ -25,7 +26,7 @@ export default function TermsPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Terms of Service</h1>
-          <p className="text-muted-foreground text-sm">Last updated: May 28, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 23, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -34,7 +35,7 @@ export default function TermsPage() {
             <h2 className="text-xl font-semibold text-foreground">1. Agreement to Terms</h2>
             <p>
               By accessing or using RetroNot (&quot;the Service&quot;), operated at{' '}
-              <span className="font-medium text-foreground">retronot.app</span>, you agree to be
+              <span className="font-medium text-foreground">retronot.com</span>, you agree to be
               bound by these Terms of Service (&quot;Terms&quot;). If you do not agree with any part
               of these Terms, you may not use the Service.
             </p>
@@ -295,9 +296,7 @@ export default function TermsPage() {
             <p>
               If you have any questions about these Terms, please contact us at:
             </p>
-            <p className="font-medium text-foreground">
-              support@retronot.app
-            </p>
+            <ContactEmail kind="support" label="Email" missing="not available yet" />
           </section>
         </div>
       </main>

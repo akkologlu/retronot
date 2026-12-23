@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
+import { ContactEmail } from '@/components/legal/contact-email'
 
 export default function PrivacyPage() {
   return (
@@ -25,7 +26,7 @@ export default function PrivacyPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Privacy Policy</h1>
-          <p className="text-muted-foreground text-sm">Last updated: May 28, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 23, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -37,7 +38,7 @@ export default function PrivacyPage() {
               protecting your privacy. This Privacy Policy explains how we collect, use, disclose,
               and safeguard your information when you use our retrospective collaboration platform
               at{' '}
-              <span className="font-medium text-foreground">retronot.app</span> (&quot;the
+              <span className="font-medium text-foreground">retronot.com</span> (&quot;the
               Service&quot;).
             </p>
             <p>
@@ -105,6 +106,36 @@ export default function PrivacyPage() {
                 collected through error reports).
               </li>
             </ul>
+
+            <h3 id="notifications" className="scroll-mt-8 text-lg font-medium text-foreground">2.4 Notifications (Optional)</h3>
+            <p>
+              RetroNot can notify you when a teammate starts a new retrospective. This is off until
+              you turn it on in a browser and allow it in the question your browser asks. We then
+              store:
+            </p>
+            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
+              <li>
+                <strong>Your browser&apos;s subscription:</strong> the address at which the push
+                service of your browser accepts messages for it, and two keys used to encrypt them,
+                together with your account, your current sign-in, and the time it was saved. There is
+                one for each browser you turn notifications on in.
+              </li>
+              <li>
+                <strong>Your choices:</strong> whether notifications are on for your account, the
+                teams you turned them off for, when you closed our question about notifications
+                (&quot;Maybe later&quot;), and when you last sent yourself a test notification. The
+                choice for a browser is also kept in its local storage.
+              </li>
+              <li>
+                <strong>Announcements:</strong> which retrospective was announced, in which team, by
+                whom and when, so that each one is announced only once. We do not keep a list of who
+                was notified.
+              </li>
+            </ul>
+            <p>
+              You can turn notifications off at any time under Settings, for one browser, for one
+              team, or for your whole account. RetroNot works the same without them.
+            </p>
           </section>
 
           {/* 3 */}
@@ -120,6 +151,10 @@ export default function PrivacyPage() {
                 and action item suggestions
               </li>
               <li>Send transactional emails (e.g., password resets, team invitations)</li>
+              <li>
+                Notify you about new retrospectives in your teams, and send the test notifications
+                you ask for, if you turned notifications on
+              </li>
               <li>Monitor and analyze usage trends to improve the Service</li>
               <li>Detect, prevent, and address security threats, abuse, and technical issues</li>
               <li>Enforce our Terms of Service and comply with legal obligations</li>
@@ -143,9 +178,6 @@ export default function PrivacyPage() {
                 We do not send personally identifiable information (such as names or email addresses)
                 to AI providers unless it is part of the card content you wrote
               </li>
-              <li>
-                AI providers are contractually prohibited from using your data to train their models
-              </li>
               <li>AI-generated outputs are stored within your retrospective session data</li>
             </ul>
           </section>
@@ -166,8 +198,7 @@ export default function PrivacyPage() {
               <li>
                 <strong>Service Providers:</strong> We work with trusted third-party providers who
                 process data on our behalf (e.g., Supabase for database and authentication, Vercel
-                for hosting, Sentry for error tracking). These providers are bound by data processing
-                agreements.
+                for hosting, Sentry for error tracking).
               </li>
               <li>
                 <strong>Legal Requirements:</strong> We may disclose your information if required by
@@ -181,6 +212,16 @@ export default function PrivacyPage() {
                 <strong>Business Transfers:</strong> In the event of a merger, acquisition, or sale
                 of assets, your information may be transferred as part of the transaction. We will
                 notify you before your data becomes subject to a different privacy policy.
+              </li>
+              <li>
+                <strong>Push Services:</strong> If you turned notifications on, we send them through
+                the push service of your browser: Google (Chrome and most browsers based on it),
+                Microsoft (Edge), Mozilla (Firefox), or Apple (Safari, and all browsers on iPhone and
+                iPad). Your browser decides which one. A notification contains the display name of
+                the person who started the retrospective, the names of the retrospective and the
+                team, and a link to it. It is encrypted for your browser, so the push service cannot
+                read it. The service can see which browser it is for, that it comes from RetroNot,
+                when it was sent, and its size.
               </li>
             </ul>
           </section>
@@ -221,6 +262,26 @@ export default function PrivacyPage() {
                 <strong>Retrospective Content:</strong> Retained as long as the team or
                 retrospective exists. Archived retrospectives are retained until explicitly deleted
                 by a team administrator.
+              </li>
+              <li>
+                <strong>Notification Subscriptions:</strong> Deleted when you turn notifications off
+                in that browser, sign out in it, or use another account in it, when its push service
+                tells us that it no longer exists, and with your account. We keep at most ten per
+                account. Whatever else happens, a subscription is deleted once you have not opened
+                RetroNot in that browser for 90 days; we check this once a day. Signing out ends the
+                sign-ins on all your devices, and we send nothing to a browser whose sign-in has
+                ended. If you only block notifications in the settings of your browser, nothing is
+                shown any more, but the subscription stays stored until one of these happens.
+              </li>
+              <li>
+                <strong>Notification Choices &amp; Announcements:</strong> Your choices are kept with
+                your account, and the choice for a team no longer than the team exists. The record of
+                an announcement is deleted with its retrospective.
+              </li>
+              <li>
+                <strong>Undelivered Notifications:</strong> We ask the push service to drop a
+                notification it could not deliver within 15 minutes. What a push service keeps itself
+                is governed by its own policy.
               </li>
               <li>
                 <strong>Logs &amp; Analytics:</strong> Server logs and anonymized analytics data may
@@ -267,8 +328,7 @@ export default function PrivacyPage() {
               </li>
             </ul>
             <p>
-              To exercise any of these rights, please contact us at{' '}
-              <span className="font-medium text-foreground">privacy@retronot.app</span>. We will
+              To exercise any of these rights, please contact us as described in section 14. We will
               respond to your request within 30 days.
             </p>
           </section>
@@ -316,15 +376,13 @@ export default function PrivacyPage() {
             <h2 className="text-xl font-semibold text-foreground">10. International Data Transfers</h2>
             <p>
               Your data may be transferred to and processed in countries other than your own. Our
-              infrastructure providers (Supabase, Vercel) operate servers in multiple regions. When
-              your data is transferred internationally, we ensure appropriate safeguards are in place
-              through:
+              infrastructure providers (Supabase, Vercel) operate servers in multiple regions.
             </p>
-            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
-              <li>Standard contractual clauses approved by applicable authorities</li>
-              <li>Data processing agreements with all third-party providers</li>
-              <li>Ensuring providers maintain adequate levels of data protection</li>
-            </ul>
+            <p>
+              If you turned notifications on, this also applies to the push services in section 5.
+              They belong to your browser and may process data in other countries under their own
+              terms.
+            </p>
           </section>
 
           {/* 11 */}
@@ -335,8 +393,7 @@ export default function PrivacyPage() {
               knowingly collect personal information from children. If we become aware that we have
               collected data from a child under 16, we will take steps to delete that information
               promptly. If you believe a child has provided us with personal data, please contact us
-              at{' '}
-              <span className="font-medium text-foreground">privacy@retronot.app</span>.
+              as described in section 14.
             </p>
           </section>
 
@@ -359,6 +416,10 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>OpenAI / AI Providers</strong> — AI-powered summary and analysis features
+              </li>
+              <li>
+                <strong>Google, Microsoft, Mozilla, or Apple</strong> — Delivery of notifications to
+                your browser, only if you turned them on
               </li>
             </ul>
             <p>
@@ -389,8 +450,8 @@ export default function PrivacyPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot — Privacy Team</p>
-              <p className="text-foreground/80">Email: privacy@retronot.app</p>
-              <p className="text-foreground/80">General: support@retronot.app</p>
+              <ContactEmail kind="privacy" label="Email" missing="not available yet" />
+              <ContactEmail kind="support" label="General" />
             </div>
           </section>
         </div>

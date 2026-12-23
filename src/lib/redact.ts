@@ -9,13 +9,13 @@ const MAX_DEPTH = 12
 
 // Compared against keys lowercased with "-" and "_" removed.
 const SENSITIVE_KEY =
-  /(token|tokenhash|password|secret|cookie|cookies|apikey|authorization|codeverifier)$|^(session|currentsession|jwt|otp|email|phone|fullname|content|cardcontent)$/
+  /(token|tokenhash|password|secret|cookie|cookies|apikey|authorization|codeverifier)$|^(session|currentsession|jwt|otp|email|phone|fullname|content|cardcontent|endpoint|p256dh)$/
 
 // Source code shown around stack frames; it never holds runtime values.
 const SOURCE_KEYS = new Set(['context_line', 'pre_context', 'post_context'])
 
 const SECRET_FIELDS =
-  '(?:access_token|refresh_token|provider_token|provider_refresh_token|id_token|token_hash|p_token|code_verifier|client_secret|password|apikey|api_key|email|phone|full_name|(?<=["\'])token)'
+  '(?:access_token|refresh_token|provider_token|provider_refresh_token|id_token|token_hash|p_token|p_secret|p256dh|code_verifier|client_secret|password|apikey|api_key|email|phone|full_name|(?<=["\'])(?:token|auth))'
 
 // A URL delimiter, plain or percent-encoded (also repeatedly, as in ?next=).
 const SLASH = '(?:/|%(?:25)*2F)'
@@ -25,6 +25,11 @@ const SECRET_PARAMS =
   '(?:code|token|token_hash|access_token|refresh_token|provider_token|provider_refresh_token|id_token|otp|apikey|state|email)'
 
 const STRING_RULES: [RegExp, string][] = [
+  // The address of somebody's browser at its push service (src/lib/push/endpoint.ts).
+  [
+    /(https:\/\/(?:fcm\.googleapis\.com|[a-z0-9.-]+\.(?:services\.mozilla\.com|push\.apple\.com|notify\.windows\.com))\/)[^\s"'<>\\]+/gi,
+    `$1${REDACTED}`,
+  ],
   // Invitation links grant team membership. "[token]" is the route, not a value.
   [new RegExp(`(${SLASH}invite${SLASH})(?![[:])[^/?#&%\\s"'<>]+`, 'gi'), `$1${REDACTED}`],
   // Query and fragment parameters of the OAuth, magic link and recovery flows.

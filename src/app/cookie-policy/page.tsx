@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
+import { ContactEmail } from '@/components/legal/contact-email'
 
 export default function CookiePolicyPage() {
   return (
@@ -25,7 +26,7 @@ export default function CookiePolicyPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Cookie Policy</h1>
-          <p className="text-muted-foreground text-sm">Last updated: May 28, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 23, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -111,15 +112,27 @@ export default function CookiePolicyPage() {
                     <td className="px-4 py-3">Remembers your preferred color theme (light, dark, or system)</td>
                     <td className="px-4 py-3">1 year</td>
                   </tr>
-                  <tr>
+                  <tr className="border-b border-border">
                     <td className="px-4 py-3 font-mono text-xs">retro-store-*</td>
                     <td className="px-4 py-3">RetroNot</td>
                     <td className="px-4 py-3">Persists UI state for retrospective sessions (local storage)</td>
                     <td className="px-4 py-3">Session</td>
                   </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-mono text-xs">retronot-notifications:*</td>
+                    <td className="px-4 py-3">RetroNot</td>
+                    <td className="px-4 py-3">Remembers whether you turned notifications on or off in this browser, separately for each account that is used in it (local storage)</td>
+                    <td className="px-4 py-3">Persistent</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
+            <p className="text-foreground/80">
+              Your notification preference is stored only when you answer our question about
+              notifications or use the switch in Settings, whatever you chose in the cookie consent
+              banner. It contains &quot;on&quot; or &quot;off&quot;, and the ID of your account in its
+              name.
+            </p>
 
             <h3 className="text-lg font-medium text-foreground mt-6">2.3 Analytics Cookies</h3>
             <p className="text-foreground/80">
@@ -193,7 +206,7 @@ export default function CookiePolicyPage() {
             </ul>
             <p>
               You can change your cookie preferences at any time by clearing your browser&apos;s
-              local storage for <span className="font-medium text-foreground">retronot.app</span>{' '}
+              local storage for <span className="font-medium text-foreground">retronot.com</span>{' '}
               and refreshing the page. The consent banner will reappear.
             </p>
           </section>
@@ -233,8 +246,20 @@ export default function CookiePolicyPage() {
             </p>
             <p>
               Local storage items used by RetroNot include your cookie consent preferences, theme
-              selection, and temporary retrospective session state. You can clear local storage
-              through your browser&apos;s developer tools or site data settings.
+              selection, notification preference, and temporary retrospective session state. You can
+              clear local storage through your browser&apos;s developer tools or site data settings.
+            </p>
+            <p>
+              If you turned notifications on, your browser also keeps a push subscription and the
+              small script that shows them. Clearing the notification preference turns notifications
+              off in that browser the next time you open RetroNot. What we store about notifications
+              on our servers is described in our{' '}
+              <Link
+                href="/privacy#notifications"
+                className="text-primary underline underline-offset-4 hover:text-primary/80 transition-colors"
+              >
+                Privacy Policy
+              </Link>.
             </p>
           </section>
 
@@ -258,9 +283,7 @@ export default function CookiePolicyPage() {
             <p>
               If you have any questions about our use of cookies, please contact us at:
             </p>
-            <p className="font-medium text-foreground">
-              privacy@retronot.app
-            </p>
+            <ContactEmail kind="privacy" label="Email" missing="not available yet" />
             <p>
               For more information about how we handle your personal data, please read our{' '}
               <Link

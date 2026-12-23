@@ -95,6 +95,18 @@ describe('URL redaction', () => {
     expect(out).toContain('[REDACTED')
   })
 
+  it.each([
+    ['Chrome', `POST https://fcm.googleapis.com/fcm/send/${T}:APA91b failed`],
+    ['Firefox', `https://updates.push.services.mozilla.com/wpush/v2/${T}`],
+    ['Safari', `https://web.push.apple.com/${T}`],
+    ['Edge', `https://wns2-am3p.notify.windows.com/w/?token=${T}`],
+    ['a saved subscription', `{"endpoint":"https://fcm.googleapis.com/fcm/send/${T}","p256dh":"${T}","auth":"${T}"}`],
+    ['the call of the server to the database', `{"p_secret":"${T}","p_retro_id":"1"}`],
+  ])('removes the push address of a browser: %s', (_label, input) => {
+    expect(redactString(input)).not.toContain(T)
+    expect(JSON.stringify(sanitizeSentryEvent({ extra: { endpoint: T, p256dh: T, note: input } }))).not.toContain(T)
+  })
+
   it('keeps the route and the ordinary parameters', () => {
     expect(redactString(`https://x.test/invite/${T}?retroId=42`)).toBe('https://x.test/invite/[REDACTED]?retroId=42')
     expect(redactString(`/auth/callback?code=${T}&next=/teams#top`)).toBe('/auth/callback?code=[REDACTED]&next=/teams#top')
