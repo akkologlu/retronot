@@ -47,6 +47,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: db.user } }) },
     from: (table: string) => builder(table),
+    rpc: (name: string) => builder(name),
   }),
 }))
 vi.mock('@/lib/ratelimit', () => ({ cardRatelimit: { limit: (...args: unknown[]) => db.limit(...args) } }))
@@ -159,11 +160,11 @@ describe('createCard', () => {
 })
 
 describe('deleteCard', () => {
-  it('succeeds when a row was deleted, scoped to the author', async () => {
+  // Whose card it is, the database decides.
+  it('succeeds when a row was deleted', async () => {
     expect(await deleteCard(CARD_ID)).toEqual({ success: true })
     const calls = db.queries[0].calls
     expect(calls).toContainEqual(['eq', ['id', CARD_ID]])
-    expect(calls).toContainEqual(['eq', ['author_id', ME]])
     expect(calls).toContainEqual(['select', ['id']])
   })
 

@@ -53,7 +53,9 @@ export default function RetroInitializer({
     setVotes(votes)
     setActionItems(actionItems)
 
-    const userIds = participants.map(p => p.user_id).filter((id): id is string => !!id)
+    // Whoever revealed a card is named, also after leaving the team.
+    const userIds = [...new Set([...participants.map(p => p.user_id), ...cards.map(c => c.author_revealed ? c.author_id : null)])]
+      .filter((id): id is string => !!id)
     if (userIds.length > 0) {
       const supabase = createClient()
       supabase

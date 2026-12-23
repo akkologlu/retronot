@@ -45,7 +45,7 @@ vi.mock('@/lib/supabase/server', () => ({
     auth: { getUser: async () => ({ data: { user: { id: MODERATOR } } }) },
     from: (table: string) => builder(table),
     // reviewable_action_items: the same rows the table answers with
-    rpc: async () => ({ data: ((db.results['action_items.list'] as { data: { id: string }[] | null }).data ?? [{ id: 'ai-1' }]).map((i) => i.id), error: null }),
+    rpc: (name: string) => name === 'board_cards' ? builder('board_cards') : Promise.resolve({ data: ((db.results['action_items.list'] as { data: { id: string }[] | null }).data ?? [{ id: 'ai-1' }]).map((i) => i.id), error: null }),
   }),
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -66,7 +66,7 @@ const retro = (phase: string, config: unknown) => ({
   created_by: MODERATOR,
   phase_started_at: null,
 })
-const openItem = { id: 'ai-1', content: 'Sprint planını kısalt', carried_over_from: null, users: { full_name: 'Şükrü' }, retro_cards: { content: 'Toplantılar uzun' } }
+const openItem = { id: 'ai-1', content: 'Sprint planını kısalt', carried_over_from: null, users: { full_name: 'Şükrü' }, retro_id: PREV_ID, card_id: 'card-1' }
 const REVIEW = {
   retroName: 'Önceki retro',
   items: [{ id: 'ai-1', content: 'Sprint planını kısalt', assignedToName: 'Şükrü', cardContent: 'Toplantılar uzun', status: 'pending' }],
@@ -79,11 +79,19 @@ beforeEach(() => {
   db.results = {
     'retros.maybeSingle': { data: { id: PREV_ID, name: 'Önceki retro', config: {} }, error: null },
     'action_items.list': { data: [openItem], error: null },
+    'board_cards.list': { data: [{ id: 'card-1', content: 'Toplantılar uzun' }], error: null },
     'retros.update': { data: [{ id: RETRO_ID }], error: null }, // the row it changed
   }
 })
 
 describe('advancePhase: config and phase updates', () => {
+  it('does not start a review without the texts of its cards when they cannot be read', async () => {
+    db.results['retros.single'] = { data: retro('lobby', SETTINGS), error: null }
+    db.results['board_cards.list'] = { data: null, error: { message: 'timeout' } }
+    expect(await advancePhase(RETRO_ID, 'lobby')).toHaveProperty('error')
+    expect(update()).toBeUndefined()
+  })
+
   it('keeps every existing setting when the lobby adds the action item review', async () => {
     db.results['retros.single'] = { data: retro('lobby', SETTINGS), error: null }
 

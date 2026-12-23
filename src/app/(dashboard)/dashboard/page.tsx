@@ -128,7 +128,7 @@ export default async function DashboardPage() {
               <p className="text-xs text-muted-foreground mt-1">active session{activeRetros.length !== 1 ? 's' : ''}</p>
               {mostRecentActive && (
                 <Button asChild variant="link" className="h-auto p-0 text-xs mt-2">
-                  <Link href={`/retro/${mostRecentActive.id}`}>
+                  <Link prefetch={false} href={`/retro/${mostRecentActive.id}`}>
                     Resume latest <ArrowRight className="ml-1 h-3 w-3" />
                   </Link>
                 </Button>
@@ -267,7 +267,7 @@ export default async function DashboardPage() {
                             </form>
                           )}
                           <Button asChild variant="ghost" size="sm" className="text-xs">
-                            <Link href={`/retro/${retro.id}`}>
+                            <Link prefetch={false} href={`/retro/${retro.id}`}>
                               {action} <ArrowRight className="ml-1 h-3 w-3" />
                             </Link>
                           </Button>

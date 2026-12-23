@@ -1,3 +1,4 @@
+import { cardTexts } from '@/lib/card-texts'
 import { createClient } from '@/lib/supabase/server'
 import { redirect, notFound } from 'next/navigation'
 import Link from 'next/link'
@@ -89,7 +90,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
   const retroNameMap = new Map(retrosStats.map((r: { id: string; name: string }) => [r.id, r.name]))
 
   // Round 2: action items (needs retro IDs). HEAD queries for accurate counts without fetching all rows.
-  let actionItems: { id: string; content: string; completed: boolean; resolution: string | null; retro_id: string; card_id: string | null; assigned_to_user_id: string | null; users: { full_name: string | null; email: string } | null; retro_cards: { content: string } | null }[] = []
+  let actionItems: { id: string; content: string; completed: boolean; resolution: string | null; retro_id: string; card_id: string | null; assigned_to_user_id: string | null; users: { full_name: string | null; email: string } | null; cardContent: string | null }[] = []
   let totalActions = 0
   let completedActions = 0
 
@@ -97,7 +98,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
     const [displayResult, totalCountResult, completedCountResult] = await Promise.all([
       supabase
         .from('action_items')
-        .select('id, content, completed, resolution, created_at, retro_id, card_id, assigned_to_user_id, users!action_items_assigned_to_user_id_fkey(full_name, email), retro_cards(content)')
+        .select('id, content, completed, resolution, created_at, retro_id, card_id, assigned_to_user_id, users!action_items_assigned_to_user_id_fkey(full_name, email)')
         .in('retro_id', retroIds)
         .or(COUNTED_ACTIONS)
         .order('completed', { ascending: true })
@@ -115,7 +116,9 @@ export default async function TeamDetailPage({ params }: PageProps) {
         .or(COUNTED_ACTIONS)
         .eq('completed', true),
     ])
-    actionItems = displayResult.data ?? []
+    const displayed = displayResult.data ?? []
+    const { texts } = await cardTexts(supabase, displayed)
+    actionItems = displayed.map((item) => ({ ...item, cardContent: (item.card_id && texts.get(item.card_id)) || null }))
     totalActions = totalCountResult.count ?? 0
     completedActions = completedCountResult.count ?? 0
   }
@@ -315,6 +318,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
                     return (
                       <Link
                         key={retro.id}
+                        prefetch={false}
                         href={`/retro/${retro.id}`}
                         className="group flex items-center gap-3 rounded-lg p-2.5 hover:bg-accent transition-colors"
                       >
@@ -390,6 +394,7 @@ export default async function TeamDetailPage({ params }: PageProps) {
                       {/* Retro header */}
                       <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b">
                         <Link
+                          prefetch={false}
                           href={`/retro/${retro.id}`}
                           className="text-sm font-medium hover:underline underline-offset-2 truncate"
                         >
@@ -411,12 +416,11 @@ export default async function TeamDetailPage({ params }: PageProps) {
                           assigned_to_user_id: string | null
                           // eslint-disable-next-line @typescript-eslint/no-explicit-any
                           users: any
-                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                          retro_cards: any
+                          cardContent: string | null
                         }) => {
                           const assignee = item.users
                           const assigneeName = assignee?.full_name || assignee?.email || null
-                          const cardContent = item.retro_cards?.content || null
+                          const cardContent = item.cardContent
                           return (
                             <div key={item.id} className="flex items-start gap-3 px-3 py-2.5">
                               <ActionItemCheckbox itemId={item.id} completed={item.completed} locked={item.resolution !== null} />

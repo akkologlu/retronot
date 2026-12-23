@@ -20,18 +20,9 @@ import type { MutationOutcome } from '@/lib/store/card-sync'
 import { cardWriteQueue, withWriteTimeout } from '@/lib/store/card-write-queue'
 import { useKeptText } from '@/lib/kept-text'
 import { createTypingSignal } from '@/lib/typing-signal'
-import type { Database } from '@/types/supabase'
-
-type CardRow = Database['public']['Tables']['retro_cards']['Row']
+import { announced, type CardRow } from '@/lib/board-cards'
 
 const CARD_MAX = 1000
-
-// Realtime broadcast is not RLS-scoped, so card content must never be sent
-// over it during the write phase — only metadata, to keep other users' cards
-// anonymous until the phase (or a reveal) actually grants access via RLS.
-function withoutContent(card: CardRow): CardRow {
-  return { ...card, content: '' }
-}
 
 // A server action that throws never answered: the change may or may not have
 // been saved. The card store treats that as ambiguous and lets the next
@@ -195,10 +186,9 @@ export default function WritePhase() {
     setNewCardContent('')
     closeBox()
 
-    // Broadcast optimistic card immediately so other users see it instantly
-    // (content stripped — write-phase cards must stay anonymous over the wire)
-    sendCardSync({ action: 'insert', card: withoutContent(optimisticCard) })
-    typing.submitted()
+    // Announced at once, so that the others see a card right away. It takes the
+    // place of the typing indicator.
+    sendCardSync({ action: 'insert', card: announced(optimisticCard), draft_id: typing.submitted() })
 
     let save: CreateResult = { outcome: 'unknown' }
     try {
@@ -243,7 +233,7 @@ export default function WritePhase() {
     if (cardSync.pending[card.id]?.rowSeen || cardSync.deleted[card.id]) return { outcome: 'ok' }
     try {
       const { data, error } = await withWriteTimeout(
-        supabase.from('retro_cards').select('*').eq('id', card.id).maybeSingle(),
+        supabase.rpc('board_cards', { p_retro_id: card.retro_id }).eq('id', card.id).maybeSingle(),
       )
       if (error || !data) return { outcome: 'unknown' }
       if (data.author_id !== card.author_id || data.retro_id !== card.retro_id)
@@ -431,10 +421,10 @@ export default function WritePhase() {
                   })}
 
                 {Object.entries(drafts)
-                  .filter(([uid, draft]) => draft.column === column && uid !== user?.id)
-                  .map(([uid, draft]) => (
+                  .filter(([, draft]) => draft.column === column)
+                  .map(([id, draft]) => (
                     <motion.div
-                      key={`draft-${uid}`}
+                      key={`draft-${id}`}
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 0.7, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.9 }}
@@ -466,9 +456,9 @@ export default function WritePhase() {
                     onChange={(e) => {
                       const content = e.target.value.slice(0, CARD_MAX)
                       setNewCardContent(content)
-                      if (user) typing.typed(user.id, column, content.length)
+                      typing.typed(column, content.length)
                     }}
-                    onBlur={() => { if (user) typing.stop(user.id) }}
+                    onBlur={() => typing.stop()}
                     className="min-h-[80px]"
                     autoFocus
                     onKeyDown={(e) => {
@@ -488,7 +478,7 @@ export default function WritePhase() {
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => {
                         closeBox()
-                        if (user) typing.stop(user.id)
+                        typing.stop()
                       }}>
                         Cancel
                       </Button>

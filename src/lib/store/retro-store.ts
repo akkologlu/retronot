@@ -11,6 +11,7 @@ import type {
   SnapshotHandle,
 } from "@/lib/store/card-sync";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
+import { withoutClosedTexts, type FeedCard } from "@/lib/board-cards";
 import { sameData } from "@/lib/same-data";
 import { startedEarlier, type Visit } from "@/lib/phase-visit";
 
@@ -102,8 +103,9 @@ interface RetroState {
   // Card synchronisation (see card-sync.ts). Metadata is scoped to one retro
   // mount: beginCardSync and reset start a new epoch.
   cardSync: CardSyncView;
-  beginCardSync: (retroId: string) => void;
-  applyServerCard: (row: Card) => void;
+  /** `viewer`: who is looking. While the texts are not open, only theirs are kept. */
+  beginCardSync: (retroId: string, viewer?: string) => void;
+  applyServerCard: (row: FeedCard) => void;
   applyServerCardDelete: (id: string) => void;
   applyBroadcastCard: (card: Card) => void;
   applyBroadcastCardReplace: (oldId: string, card: Card) => void;
@@ -114,6 +116,8 @@ interface RetroState {
     rows: Card[],
     handle: SnapshotHandle & { complete: boolean },
   ) => CardSnapshotChanges;
+  /** Applies single cards, as read by a request that began at `handle`. */
+  applyCardRead: (rows: Card[], handle: SnapshotHandle) => void;
   beginCardCreate: (card: Card) => CardMutationToken;
   /** `saved`: the card ended up saved (answered, or its row was seen meanwhile). */
   settleCardCreate: (
@@ -204,7 +208,18 @@ const addById = <T extends { id: string }>(list: T[], item: T) =>
 const removeById = <T extends { id: string }>(list: T[], id: string) =>
   list.some((x) => x.id === id) ? list.filter((x) => x.id !== id) : list;
 
-export const useRetroStore = create<RetroState>((set, get) => {
+export const useRetroStore = create<RetroState>((setState, get) => {
+  // Whatever brings cards or another phase: texts that are not open never stay.
+  // In the same step as the change, so that no screen shows them in between.
+  let viewer: string | null = null;
+  const set = (change: Partial<RetroState> | ((state: RetroState) => Partial<RetroState>)) =>
+    setState((state) => {
+      const next = typeof change === "function" ? change(state) : change;
+      if (next === state || !(next.retro || next.cards)) return next;
+      const cards = next.cards ?? state.cards;
+      const kept = withoutClosedTexts(cards, (next.retro ?? state.retro)?.phase, viewer);
+      return kept === cards ? next : { ...next, cards: kept };
+    });
   // The card sync's ordering clock and last applied snapshot are bookkeeping
   // only: kept here, outside the observable state, so that starting or
   // applying an unchanged snapshot notifies no subscriber.
@@ -355,10 +370,13 @@ export const useRetroStore = create<RetroState>((set, get) => {
       return cards === state.cards ? state : { cards };
     }),
 
-  beginCardSync: (retroId) =>
+  beginCardSync: (retroId, forViewer) => {
+    viewer = forViewer ?? null;
     set((state) => ({
+      cards: state.cards,
       cardSync: freshSync(retroId, state.cardSync.epoch + 1),
-    })),
+    }));
+  },
   applyServerCard: (row) => apply(sync.applyServerRow(slice(), row)),
   applyServerCardDelete: (id) =>
     apply(sync.applyServerDelete(slice(), id)),
@@ -379,6 +397,8 @@ export const useRetroStore = create<RetroState>((set, get) => {
     apply(after);
     return sync.snapshotChanges(before, after);
   },
+  applyCardRead: (rows, handle) =>
+    apply(sync.applyCardRead(slice(), rows, handle.seq)),
   beginCardCreate: (card) => {
     const { state, token } = sync.beginCreate(slice(), card);
     apply(state);
@@ -504,6 +524,7 @@ export const useRetroStore = create<RetroState>((set, get) => {
   reset: () => {
     retroVersion = ++retroClock;
     voteWord.clear();
+    viewer = null;
     set((state) => ({
       ...initialState,
       cardSync: freshSync(null, state.cardSync.epoch + 1),

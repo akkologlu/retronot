@@ -6,6 +6,7 @@ import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
+import { feedCard, placeholderFor, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import {
@@ -18,7 +19,6 @@ import {
 import type { Database } from "@/types/supabase";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
-type CardRow = Database["public"]["Tables"]["retro_cards"]["Row"];
 type ParticipantRow = Database["public"]["Tables"]["retro_participants"]["Row"];
 type GroupRow = Database["public"]["Tables"]["retro_groups"]["Row"];
 type VoteRow = Database["public"]["Tables"]["retro_votes"]["Row"];
@@ -48,6 +48,14 @@ const MAX_EVENT_KEYS = 5_000;
 // rows than asked for (its own row cap), so paging never assumes a page size.
 const CARD_PAGE_SIZE = 1_000;
 const MAX_CARD_PAGES = 100;
+// Single cards read at once, and how long a first one waits for others.
+const MAX_CARDS_ASKED = 50;
+const ASK_CARDS_AFTER_MS = 50;
+/** Repeated notices make a page read the same card at most this often. */
+const REVEAL_NOTICE_MS = 5_000;
+/** Texts that should be open but did not come: another try after this, then after twice as long, … */
+const TEXT_RETRY_MS = 2_000;
+const MAX_TEXT_RETRIES = 3;
 
 /** Time a user who left presence still counts as online: a refresh or a short network loss is no departure. */
 const OFFLINE_GRACE_MS = 5_000;
@@ -74,7 +82,6 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     applyBroadcastCard,
     applyBroadcastCardReplace,
     applyBroadcastCardDelete,
-    updateCard,
     addParticipant,
     updateParticipant,
     removeParticipant,
@@ -120,7 +127,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     // retro) must not touch the store, which by then belongs to someone else.
     let active = true;
     connection.current = { status: "connecting", joins: 0 };
-    useRetroStore.getState().beginCardSync(retroId);
+    useRetroStore.getState().beginCardSync(retroId, userId);
     // Typing indicators end by themselves: the signal that ends one can get lost.
     const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const showDraft = (uid: string, draft: TypingDraft | null) => {
@@ -142,6 +149,38 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     };
     const channel = supabase.channel(`retro:${retroId}`);
     setRealtimeChannel(channel);
+
+    // Rows do not say who wrote a card, nor what it says. Where that matters, for
+    // a card this user wrote or changed in another tab, one whose text changed
+    // and one just revealed, the card itself is read: several together, one read
+    // at a time. If it fails, the poll brings it.
+    const asked = new Map<string, "row" | "reveal">();
+    let asking = false;
+    const noticedAt = new Map<string, number>();
+    const isRevealed = (id: string) => {
+      const card = useRetroStore.getState().cards.find((c) => c.id === id);
+      return !card || (card.author_revealed && !!card.author_id);
+    };
+    const askForCard = async (id: string, why: "row" | "reveal") => {
+      if (asked.get(id) !== "row") asked.set(id, why);
+      if (asking) return;
+      asking = true;
+      while (active && asked.size) {
+        await new Promise((done) => setTimeout(done, ASK_CARDS_AFTER_MS));
+        const ids = [...asked].slice(0, MAX_CARDS_ASKED);
+        ids.forEach(([x]) => asked.delete(x));
+        const open = ids.filter(([x, reason]) => reason === "row" || !isRevealed(x)).map(([x]) => x);
+        if (!active || !open.length) continue;
+        const handle = useRetroStore.getState().beginCardSnapshot();
+        try {
+          const { data } = await supabase.rpc("board_cards", { p_retro_id: retroId }, { get: true }).in("id", open);
+          if (active && Array.isArray(data)) useRetroStore.getState().applyCardRead(data as CardRow[], handle);
+        } catch {
+          // Like a failed answer: the poll brings it.
+        }
+      }
+      asking = false;
+    };
 
     // ---- presence: the only source for who is online. The database column is
     // set once, at joining, and never cleared.
@@ -245,13 +284,26 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           filter: `retro_id=eq.${retroId}`,
         },
         (payload) => {
-          noteEvent("retro_cards", payload);
-          if (payload.eventType === "INSERT")
-            applyServerCard(payload.new as CardRow);
+          if (payload.eventType === "DELETE") {
+            noteEvent("retro_cards", payload);
+            applyServerCardDelete((payload.old as Partial<CardRow>).id!);
+            return;
+          }
+          const newCard = feedCard(payload.new as FeedCard, userId);
+          noteEvent("retro_cards", { ...payload, new: newCard });
+          const find = () => useRetroStore.getState().cards.find((c) => c.id === newCard.id);
+          const before = find();
+          applyServerCard(newCard);
+          const card = find();
+          if (card && !card.author_id) {
+            // While people write, only one's own cards are delivered. A card
+            // known from its announcement alone has no text either.
+            const unknown = !before?.content || !textsAreOpen(useRetroStore.getState().retro?.phase);
+            if (card.author_revealed) void askForCard(card.id, "reveal");
+            else if (unknown && !("author_id" in payload.new)) void askForCard(card.id, "row");
+          }
           if (payload.eventType === "UPDATE") {
-            const newCard = payload.new as CardRow;
-            applyServerCard(newCard);
-
+            if (card && textChanged(newCard, payload.old)) void askForCard(card.id, "row");
             if (newCard.group_id) {
               const currentGroups = useRetroStore.getState().groups;
               const groupExists = currentGroups.some(
@@ -269,8 +321,6 @@ export function useRetroRealtime(retroId: string, userId?: string) {
               }
             }
           }
-          if (payload.eventType === "DELETE")
-            applyServerCardDelete((payload.old as Partial<CardRow>).id!);
         },
       )
       .on(
@@ -381,20 +431,24 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         showDraft(user_id, draft ?? null);
       })
       .on("broadcast", { event: "card_sync" }, ({ payload }) => {
-        const { action, card, cardId, oldId } = payload as {
+        const { action, card: announcedCard, cardId, oldId, draft_id } = payload as {
           action: "insert" | "update" | "delete" | "replace";
-          card?: CardRow;
+          card?: Partial<CardRow>;
           cardId?: string;
           oldId?: string;
+          draft_id?: string;
         };
+        const card = announcedCard && placeholderFor(announcedCard, retroId);
         // Broadcasts carry no content and prove nothing about the database:
         // they add placeholders and hide deletions until a snapshot decides.
         // "update" adds nothing a known card lacks; "replace" comes from
         // clients that still swap a temporary id for the saved one.
         if (action === "insert" && card) {
           applyBroadcastCard(card);
-          // The card takes the place of its writer's typing indicator.
-          if (card.author_id) showDraft(card.author_id, null);
+          // The card takes the place of the typing indicator for its text. Older
+          // tabs name the writer instead.
+          const draft = draft_id ?? announcedCard?.author_id;
+          if (draft) showDraft(draft, null);
         }
         if (action === "update" && card) applyBroadcastCard(card);
         if (action === "delete" && cardId) applyBroadcastCardDelete(cardId);
@@ -416,10 +470,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       })
       .on("broadcast", { event: "card_reveal" }, ({ payload }) => {
         const { card_id } = payload as { card_id: string };
-        const card = useRetroStore
-          .getState()
-          .cards.find((c) => c.id === card_id);
-        if (card) updateCard({ ...card, author_revealed: true });
+        // Whether it is revealed, and by whom, is for the database to say.
+        if (typeof card_id !== "string" || isRevealed(card_id)) return;
+        if (Date.now() - (noticedAt.get(card_id) ?? -Infinity) < REVEAL_NOTICE_MS) return;
+        noticedAt.set(card_id, Date.now());
+        void askForCard(card_id, "reveal");
       })
       .on("presence", { event: "join" }, ({ newPresences }) => {
         (newPresences as PresenceEntry[]).forEach((p) => {
@@ -522,7 +577,8 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     let inFlight: { lastProgress: number; controller: AbortController } | null = null;
     // The server-rendered snapshot counts as a fresh reconciliation.
     let lastFullAt = Date.now();
-    let lastFullStartedAt = lastFullAt;
+    let lastCardsAt = lastFullAt;
+    let lastCardsStartedAt = lastFullAt;
     let lastRetroAt = lastFullAt;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let watchdog: ReturnType<typeof setTimeout> | null = null;
@@ -553,12 +609,30 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     };
     // A placeholder's grace ending calls for a reconciliation, unless one has
     // started since (one that could not remove it waits for the regular one).
+    // While people write, no row confirms the cards of others, so this happens
+    // all the time: it then reads the cards only.
     const placeholderDueAt = () => {
       const due = Object.values(useRetroStore.getState().cardSync.placeholders).map(
         (p) => p.at + BROADCAST_GRACE_MS,
       );
       const first = due.length ? Math.min(...due) : null;
-      return first !== null && first > lastFullStartedAt ? first : null;
+      return first !== null && first > lastCardsStartedAt ? first : null;
+    };
+    // The texts open with the phase, and the phase change reads them at once. If
+    // that read fails, nobody should look at empty cards until the regular one.
+    const textsMissing = () => {
+      const { cards, cardSync, retro } = useRetroStore.getState();
+      return textsAreOpen(retro?.phase) && cards.some((c) => !c.content && !cardSync.placeholders[c.id]);
+    };
+    /** Reads in a row after which texts were still missing; the first is the one that should have brought them. */
+    let textReadsFailed = 0;
+    /** When the cards alone are to be read, if that is before the next poll. */
+    const cardsDueAt = () => {
+      if (!textsAreOpen(useRetroStore.getState().retro?.phase)) return placeholderDueAt();
+      if (!textsMissing()) textReadsFailed = 0;
+      else if (textReadsFailed <= MAX_TEXT_RETRIES)
+        return lastCardsAt + TEXT_RETRY_MS * 2 ** Math.max(textReadsFailed - 1, 0);
+      return null;
     };
 
     // Reads every card of the retro, in id order (a keyset cursor, so pages
@@ -584,10 +658,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       let expected: number | null = null;
       let pages = 0;
       for (; pages < MAX_CARD_PAGES; pages++) {
-        let query = supabase
-          .from("retro_cards")
-          .select("*", { count: "exact" })
-          .eq("retro_id", retroId);
+        let query = supabase.rpc("board_cards", { p_retro_id: retroId }, { get: true, count: "exact" });
         if (after) query = query.gt("id", after);
         const { data, error, count } = await query
           .order("id", { ascending: true })
@@ -617,9 +688,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       // before it started, which is what removals rely on.
       if (pages === 0 || !counted) return { rows, complete: true };
       const { count: total, error } = await supabase
-        .from("retro_cards")
-        .select("id", { count: "exact", head: true })
-        .eq("retro_id", retroId)
+        .rpc("board_cards", { p_retro_id: retroId }, { head: true, count: "exact" })
         .abortSignal(signal);
       if (!live()) return null;
       progress();
@@ -677,6 +746,49 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       return true;
     };
 
+    // Whether realtime delivers what a read changed about a card. It delivers
+    // nothing about the cards of others while people write (they are all written
+    // then), and never says who the author is; the texts open with the phase.
+    const realtimeTells = (old: CardRow | undefined, now: CardRow) => {
+      if (now.author_id === userId) return true;
+      if (!old || !textsAreOpen(useRetroStore.getState().retro?.phase)) return false;
+      return (
+        old.group_id !== now.group_id ||
+        old.column_name !== now.column_name ||
+        old.author_revealed !== now.author_revealed ||
+        (!!old.content && old.content !== now.content)
+      );
+    };
+
+    const syncCards = async (
+      live: () => boolean,
+      signal: AbortSignal,
+      progress: () => void,
+      changes: Change[],
+    ) => {
+      // Cards — reconciled against a snapshot requested now, so nothing that
+      // changes while it is read can be undone by it (see card-sync.ts).
+      const handle = useRetroStore.getState().beginCardSnapshot();
+      const cardSnapshot = await readCards(live, signal, progress);
+      if (!live()) return false;
+      if (
+        cardSnapshot &&
+        (cardSnapshot.rows.length > 0 || cardSnapshot.complete)
+      ) {
+        const known = new Map(useRetroStore.getState().cards.map((c) => [c.id, c]));
+        const { added, removed, updated } = useRetroStore
+          .getState()
+          .applyCardSnapshot(cardSnapshot.rows, { ...handle, complete: cardSnapshot.complete });
+        const cards = new Map(useRetroStore.getState().cards.map((c) => [c.id, c]));
+        [...added, ...updated].forEach((id) => {
+          const now = cards.get(id);
+          if (now && realtimeTells(known.get(id), now)) changes.push({ key: `retro_cards:${id}`, now });
+        });
+        removed.forEach((id) => changes.push({ key: `retro_cards:${id}`, now: null }));
+      }
+      return true;
+    };
+
     const syncMissedEvents = async (
       live: () => boolean,
       signal: AbortSignal,
@@ -719,6 +831,9 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         diff("retro_participants", current, useRetroStore.getState().participants, changes, ["online"]);
       }
 
+      // Early: when writing ends, everybody waits for the texts.
+      if (!(await syncCards(live, signal, progress, changes))) return;
+
       // Groups — most critical, postgres_changes historically unreliable on this table
       const { data: serverGroups } = await supabase
         .from("retro_groups")
@@ -739,25 +854,6 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           if (!serverIds.has(g.id)) removeGroup(g.id);
         });
         diff("retro_groups", currentGroups, useRetroStore.getState().groups, changes);
-      }
-
-      // Cards — reconciled against a snapshot requested now, so nothing that
-      // changes while it is read can be undone by it (see card-sync.ts).
-      const handle = useRetroStore.getState().beginCardSnapshot();
-      const cardSnapshot = await readCards(live, signal, progress);
-      if (!live()) return;
-      if (
-        cardSnapshot &&
-        (cardSnapshot.rows.length > 0 || cardSnapshot.complete)
-      ) {
-        const { added, removed, updated } = useRetroStore
-          .getState()
-          .applyCardSnapshot(cardSnapshot.rows, { ...handle, complete: cardSnapshot.complete });
-        const cards = new Map(useRetroStore.getState().cards.map((c) => [c.id, c]));
-        [...added, ...updated].forEach((id) =>
-          changes.push({ key: `retro_cards:${id}`, now: cards.get(id) ?? null }),
-        );
-        removed.forEach((id) => changes.push({ key: `retro_cards:${id}`, now: null }));
       }
 
       // Votes — add missing, remove phantom (missed INSERT/DELETE events), but
@@ -859,18 +955,24 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     const schedule = () => {
       clearTimer();
       if (cancelled || inFlight) return; // rescheduled when the poll ends
-      const next = nextPoll({
+      const cardsAt = cardsDueAt();
+      const now = Date.now();
+      const next: { at: number; scope: PollScope | "cards" } | null = nextPoll({
         mode: mode(),
-        now: Date.now(),
+        now,
         lastFullAt,
         lastRetroAt,
-        placeholderDueAt: placeholderDueAt(),
+        placeholderDueAt: cardsAt === null ? placeholderDueAt() : null,
       });
       if (!next) return; // offline: the online event resumes it
+      if (cardsAt !== null && cardsAt < next.at && visible()) {
+        next.at = Math.max(cardsAt, now);
+        next.scope = "cards";
+      }
       timer = setTimeout(() => {
         timer = null;
         void run(next.scope, false);
-      }, next.at - Date.now());
+      }, next.at - now);
     };
 
     // Abandons a poll that has had no answer for POLL_STALL_MS and starts over.
@@ -891,7 +993,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
 
     // catchUp: right after (re)joining, a return to the foreground or to the
     // network: changes it finds are expected, not drift.
-    const run = async (scope: PollScope, catchUp: boolean) => {
+    const run = async (scope: PollScope | "cards", catchUp: boolean) => {
       if (cancelled) return;
       if (inFlight) {
         if (scope === "full") {
@@ -908,7 +1010,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       const current = { lastProgress: startedAt, controller };
       inFlight = current;
       armWatchdog();
-      if (scope === "full") lastFullStartedAt = startedAt;
+      if (scope !== "retro") lastCardsStartedAt = startedAt;
       const live = () => !cancelled && gen === generation;
       const progress = () => {
         current.lastProgress = Date.now();
@@ -918,6 +1020,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       const changes: Change[] = [];
       try {
         if (scope === "full") await syncMissedEvents(live, controller.signal, progress, changes);
+        else if (scope === "cards") await syncCards(live, controller.signal, progress, changes);
         else await syncRetro(live, controller.signal, progress, changes);
       } catch {
         // A failed poll changes nothing; the next one starts from scratch.
@@ -928,7 +1031,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           watchdog = null;
           const now = Date.now();
           if (scope === "full") lastFullAt = now;
-          lastRetroAt = now;
+          if (scope !== "cards") lastRetroAt = now;
+          if (scope !== "retro") {
+            lastCardsAt = now;
+            if (textsMissing()) textReadsFailed++;
+          }
           const stillJoined =
             connection.current.status === "subscribed" && connection.current.joins === joins;
           if (live() && detect && stillJoined && changes.length) suspect(changes, startedAt);

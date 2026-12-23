@@ -371,6 +371,10 @@ export interface Database {
       [_ in never]: never;
     };
     Functions: {
+      board_cards: {
+        Args: { p_retro_id: string };
+        Returns: Database["public"]["Tables"]["retro_cards"]["Row"][];
+      };
       check_retro_access: {
         Args: { p_retro_id: string };
         Returns: {

@@ -95,6 +95,7 @@ export default async function TeamRetrosPage({ params }: PageProps) {
             return (
               <Link
                 key={retro.id}
+                prefetch={false}
                 href={`/retro/${retro.id}`}
                 className="group flex items-center gap-3 rounded-lg border bg-card p-3 hover:bg-accent transition-colors"
               >

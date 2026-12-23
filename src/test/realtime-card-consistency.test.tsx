@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POLL_STALL_MS, useRetroRealtime } from '@/hooks/use-retro-realtime'
 import { POLL_INTERVALS } from '@/lib/realtime/poll-schedule'
 import { useRetroStore } from '@/lib/store/retro-store'
+import { asBoardCard } from './helpers/board-cards'
 import { BROADCAST_GRACE_MS, MAX_TRACKED_ENTRIES } from '@/lib/store/card-sync'
 import { DRIFT_CONFIRM_MS, DRIFT_WINDOW_MS } from '@/lib/realtime/poll-schedule'
 import WritePhase from '@/components/retro/phases/write-phase'
@@ -184,7 +185,10 @@ class FakeSupabase {
   }
   auth = { getUser: vi.fn(async () => ({ data: { user: { id: ME } } })) }
   removeChannel = vi.fn(async () => 'ok')
-  rpc = vi.fn(async () => ({ data: null, error: null }))
+  rpc = vi.fn((name: string, args?: { p_retro_id: string }, options?: { count?: string; head?: boolean }) =>
+    name === 'board_cards'
+      ? new FakeQuery(this, 'retro_cards', asBoardCard(ME, this.db.retros)).select('*', options).eq('retro_id', args!.p_retro_id)
+      : Promise.resolve({ data: null, error: null }))
   channel(name: string) {
     const c = new FakeChannel(name)
     this.channels.push(c)
@@ -203,7 +207,7 @@ class FakeQuery implements PromiseLike<Result> {
   private withCount = false
   private orderBy: string | null = null
   private max = Infinity
-  constructor(private server: FakeSupabase, private table: string) {}
+  constructor(private server: FakeSupabase, private table: string, private view = (r: Row) => ({ ...r })) {}
   select(_columns?: string, options?: { count?: string; head?: boolean }) {
     this.withCount = !!options?.count
     this.head = !!options?.head
@@ -215,6 +219,7 @@ class FakeQuery implements PromiseLike<Result> {
     return this
   }
   gt(column: string, value: unknown) { this.filters.push([column, (v) => String(v) > String(value)]); return this }
+  in(column: string, values: unknown[]) { this.filters.push([column, (v) => values.includes(v)]); return this }
   order(column: string) { this.orderBy = column; return this }
   limit(n: number) { this.max = n; return this }
   abortSignal() { return this }
@@ -235,7 +240,7 @@ class FakeQuery implements PromiseLike<Result> {
       const key = this.orderBy
       matching.sort((a, b) => (String(a[key]) < String(b[key]) ? -1 : String(a[key]) > String(b[key]) ? 1 : 0))
     }
-    const rows = matching.slice(0, Math.min(this.max, s.rowCap)).map((r) => ({ ...r }))
+    const rows = matching.slice(0, Math.min(this.max, s.rowCap)).map(this.view)
     const count = this.withCount && !s.countless ? matching.length : null
     const result: Result = this.isSingle
       ? rows[0] ? { data: rows[0], error: null }
@@ -283,12 +288,13 @@ const card = (id: string, over: Partial<CardRow> = {}): CardRow => ({
 })
 
 /** Puts the same retro state on the server and in the store, as the SSR snapshot would. */
-function seed(retroId: string, cards: CardRow[]) {
+/** The texts of others are there from grouping on: tests about them pass `phase`. */
+function seed(retroId: string, cards: CardRow[], phase = 'write') {
   const participants = [participantRow(retroId, ME, `p-me-${retroId}`), participantRow(retroId, OTHER, `p-other-${retroId}`)]
-  server.db.retros.push(retroRow(retroId) as unknown as Row)
+  server.db.retros.push(retroRow(retroId, phase) as unknown as Row)
   server.db.retro_participants.push(...(participants as unknown as Row[]))
   server.db.retro_cards.push(...cards.map((c) => ({ ...c }) as Row))
-  useRetroStore.setState({ retro: retroRow(retroId), participants, cards: cards.map((c) => ({ ...c })), groups: [], votes: [], actionItems: [] })
+  useRetroStore.setState({ retro: retroRow(retroId, phase), participants, cards: cards.map((c) => ({ ...c })), groups: [], votes: [], actionItems: [] })
 }
 
 const serverCard = (id: string) => server.db.retro_cards.find((r) => r.id === id) as CardRow | undefined
@@ -731,7 +737,7 @@ describe('S9 overlapping polls resolving in reverse order', () => {
 
 describe('S10 reconnect after missed card mutations', () => {
   it('S10a converges after the next poll: added, edited and deleted cards', async () => {
-    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'one' }), card('c2', { author_id: OTHER })])
+    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'one' }), card('c2', { author_id: OTHER })], 'group')
     mountHook()
     channel().status!('CHANNEL_ERROR')
     serverUpdate('c1', { content: 'one, edited' })
@@ -774,7 +780,7 @@ describe('S11 metadata-only broadcasts arriving after full rows', () => {
   })
 
   it('S11b a replace broadcast that lands before the INSERT event does not leave the card blank', async () => {
-    seed(RETRO_A, [])
+    seed(RETRO_A, [], 'group')
     mountHook()
     channel().broadcast('card_sync', { action: 'insert', card: card(TEMP, { author_id: OTHER, content: '' }) })
     channel().broadcast('card_sync', { action: 'replace', oldId: TEMP, card: card(REAL, { author_id: OTHER, content: '' }) })
@@ -784,7 +790,7 @@ describe('S11 metadata-only broadcasts arriving after full rows', () => {
   })
 
   it('S11c a replace broadcast after the INSERT event keeps the full row', async () => {
-    seed(RETRO_A, [])
+    seed(RETRO_A, [], 'group')
     mountHook()
     channel().db('retro_cards', 'INSERT', card(REAL, { author_id: OTHER, content: 'saved text' }))
     channel().broadcast('card_sync', { action: 'replace', oldId: TEMP, card: card(REAL, { author_id: OTHER, content: '' }) })
@@ -1097,7 +1103,7 @@ describe('delayed responses beyond 10 seconds', () => {
 
   it('a poll answered after 12 s starts no overlapping poll and undoes no later event', async () => {
     disconnectedChannel() // 5 s cadence: counts card requests of one 5 s poll
-    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'old' })])
+    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'old' })], 'group')
     mountHook()
     server.held.add('retro_cards')
     await poll() // reads 'old'
@@ -1154,7 +1160,7 @@ describe('delayed responses beyond 10 seconds', () => {
 
 describe('broadcast placeholders and late events after deletion', () => {
   it('a placeholder is hydrated by the next snapshot that has the row', async () => {
-    seed(RETRO_A, [])
+    seed(RETRO_A, [], 'group')
     mountHook()
     channel().broadcast('card_sync', { action: 'insert', card: card(REAL, { author_id: OTHER, content: '' }) })
     server.db.retro_cards.push(card(REAL, { author_id: OTHER, content: 'saved text' }) as Row)
@@ -1252,7 +1258,7 @@ describe('incomplete snapshots and large boards', () => {
 
   it('a failed page applies the rows it did read and removes nothing', async () => {
     disconnectedChannel() // 5 s cadence: numbers card requests from the first poll
-    seed(RETRO_A, board(250))
+    seed(RETRO_A, board(250), 'group')
     server.rowCap = 100
     mountHook()
     serverUpdate('c0000', { content: 'edited on page one' })
@@ -1711,12 +1717,9 @@ describe('CR-02 creations whose outcome is unknown', () => {
     expect(ids()).toEqual([])
   })
 
-  it.each([
-    ['another author', { author_id: OTHER }],
-    ['another retro', { retro_id: RETRO_B }],
-  ])('a row with the same id from %s is not taken as this card', async (_name, over) => {
+  it('a row with the same id from another author is not taken as this card', async () => {
     seed(RETRO_A, [])
-    server.db.retro_cards.push(card(TEMP, { content: 'not mine', ...over }) as Row)
+    server.db.retro_cards.push(card(TEMP, { content: 'not mine', author_id: OTHER }) as Row)
     throwTwice()
     await mountBoard()
 
@@ -1724,6 +1727,21 @@ describe('CR-02 creations whose outcome is unknown', () => {
 
     expect(contents()).not.toContain('idea')
     expect(h.toastError).toHaveBeenCalledWith('Could not save card')
+  })
+
+  // A board is read by its retro: a row elsewhere is not seen, so nothing says that this one failed.
+  it('a row with the same id from another retro is not taken as this card', async () => {
+    seed(RETRO_A, [])
+    server.db.retro_cards.push(card(TEMP, { content: 'not mine', retro_id: RETRO_B }) as Row)
+    throwTwice()
+    await mountBoard()
+
+    await addCardViaUi('idea')
+
+    expect(store().cardSync.placeholders[TEMP]).toBeDefined()
+    expect(screen.queryByText('Delete')).toBeNull()
+    await tick(BROADCAST_GRACE_MS)
+    expect(ids()).toEqual([])
   })
 
   // CR-08: the unlock now comes from the database row, not from a retry's answer.
@@ -1947,7 +1965,7 @@ describe('CR-05 deletions found by a snapshot stay deleted', () => {
   })
 
   it('a later snapshot that has the row again brings it back, and its events apply again', async () => {
-    seed(RETRO_A, [card('c1', { author_id: OTHER })])
+    seed(RETRO_A, [card('c1', { author_id: OTHER })], 'group')
     mountHook()
     serverDelete('c1')
     await poll()
@@ -1980,7 +1998,7 @@ describe('CR-05 deletions found by a snapshot stay deleted', () => {
 
   it('a placeholder keeps its grace; once removed, a late row waits for the next snapshot', async () => {
     disconnectedChannel() // 5 s cadence: asserts the placeholder survives the first 5 s poll
-    seed(RETRO_A, [])
+    seed(RETRO_A, [], 'group')
     mountHook()
     channel().broadcast('card_sync', { action: 'insert', card: card(REAL, { author_id: OTHER, content: '' }) })
     await poll()
@@ -2816,7 +2834,7 @@ describe('PR5 CR-02 an earlier event for a row does not hide a different missed 
   })
 
   it('an UPDATE does not mask a later, different missed UPDATE', async () => {
-    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'one' })])
+    seed(RETRO_A, [card('c1', { author_id: OTHER, content: 'one' })], 'group')
     mountHook()
     await flush()
     await tick(1000)

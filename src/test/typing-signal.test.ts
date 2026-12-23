@@ -9,7 +9,7 @@ function writer(state = 'joined') {
   /** One key every `gap` ms. */
   const type = (keys: number, gap = 200, column = 'Start') => {
     for (let i = 1; i <= keys; i++) {
-      signal.typed('u1', column, i)
+      signal.typed(column, i)
       clock.now += gap
     }
   }
@@ -40,10 +40,10 @@ describe('typing signal', () => {
 
   it('ends once, also when the text is deleted', () => {
     const w = writer()
-    w.signal.stop('u1')
+    w.signal.stop()
     w.type(2)
-    w.signal.typed('u1', 'Start', 0)
-    w.signal.stop('u1')
+    w.signal.typed('Start', 0)
+    w.signal.stop()
     expect(w.drafts()).toEqual([{ column: 'Start', length: 1 }, null])
   })
 
