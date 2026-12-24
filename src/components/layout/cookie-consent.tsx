@@ -5,7 +5,7 @@ import { Cookie } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { setCookieChoice, useCookieChoice } from '@/lib/cookie-choice'
 
-/** On every page until it is answered. Statistics wait for it (visit-statistics.tsx), and so do our own questions. */
+/** On every page until it is answered. Statistics wait for it (visit-statistics.tsx), and so does the small question about notifications. The news do not: they open above it. */
 export function CookieConsentBanner() {
   if (useCookieChoice() !== null) return null
 

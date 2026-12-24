@@ -35,7 +35,6 @@ const seen = [[{ data: { [SEEN_KEY]: NEWS.id } }]]
 
 beforeEach(() => {
   localStorage.clear()
-  setCookieChoice('essential')
   vi.clearAllMocks()
   h.rpc.mockResolvedValue({ error: null })
   h.updateUser.mockResolvedValue({ error: null })
@@ -144,13 +143,10 @@ describe('without the question', () => {
   })
 })
 
-it('waits for the cookie banner, and comes once it is answered', async () => {
+it('does not wait for the cookie banner', async () => {
   setCookieChoice(null)
   fakePushBrowser()
   render(news())
-  await settled()
-  expect(screen.queryByRole('dialog')).toBeNull()
-  act(() => setCookieChoice('essential'))
   await opened()
 })
 
