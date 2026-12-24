@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { FullConfig } from '@playwright/test'
+import { setNewsSeen } from './news'
 
 // The browser tests create teams, retros and cards, so they must never reach the
 // production database. Both checks run before any test: the address the specs are
@@ -40,4 +41,5 @@ export default async function globalSetup(config: FullConfig) {
   const baseURL = config.projects[0].use.baseURL!
   const response = await fetch(new URL('/login', baseURL))
   checkServedApp(response.headers.get('content-security-policy'), database)
+  await setNewsSeen(true)
 }

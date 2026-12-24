@@ -34,7 +34,6 @@ const seen = [[{ data: { [SEEN_KEY]: NEWS.id } }]]
 
 beforeEach(() => {
   localStorage.clear()
-  localStorage.setItem('retronot-cookie-consent', '{"essential":true}')
   vi.clearAllMocks()
   h.rpc.mockResolvedValue({ error: null })
   h.updateUser.mockResolvedValue({ error: null })
@@ -141,18 +140,6 @@ describe('without the question', () => {
     expect(dialog).not.toHaveTextContent('Get notified')
     expect(dialog).toHaveTextContent('Follow up on action items')
   })
-})
-
-it('waits for the cookie banner, and comes on the page after it', async () => {
-  localStorage.removeItem('retronot-cookie-consent')
-  fakePushBrowser()
-  const { rerender } = render(news())
-  await settled()
-  expect(screen.queryByRole('dialog')).toBeNull()
-  localStorage.setItem('retronot-cookie-consent', '{"essential":true}')
-  h.path = '/teams'
-  rerender(news())
-  await opened()
 })
 
 describe('the pictures', () => {

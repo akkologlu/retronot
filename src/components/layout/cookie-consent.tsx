@@ -25,9 +25,6 @@ function getConsent(): CookieConsent | null {
   }
 }
 
-/** Whether the banner has been answered in this browser. */
-export const hasCookieChoice = () => getConsent() !== null
-
 function setConsent(consent: CookieConsent) {
   localStorage.setItem(CONSENT_KEY, JSON.stringify(consent))
 }
