@@ -7,6 +7,7 @@ import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { feedCard, placeholderFor, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
+import { shownParticipants } from "@/lib/participants";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import { privateRetroChannel, readTyping } from "@/lib/realtime/retro-channel";
@@ -221,7 +222,8 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         if (retro.phase === "summary" || retro.archived_at) return null;
         const moderatorId = retro.moderator_id ?? retro.created_by;
         if (!moderatorId || moderatorId === userId || present.has(moderatorId)) return null;
-        const [successor] = participants
+        // The database refuses who has left the team, even while their page is still open.
+        const [successor] = shownParticipants(retro, participants)
           .filter((p) => p.user_id && present!.has(p.user_id))
           .sort((a, b) => new Date(a.joined_at).getTime() - new Date(b.joined_at).getTime());
         return successor?.user_id === userId ? moderatorId : null;

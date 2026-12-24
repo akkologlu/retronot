@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 073. It contains no
+This document describes the repository as of migration 074. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `073` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `074` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`073` | Incremental changes applied on top of either of the above. |
+| `030`–`074` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data checks
@@ -40,6 +40,7 @@ Migrations the current application code depends on most directly:
 | `061` | unique index `action_items_one_successor` | at most one carried copy per action |
 | `062` | triggers `guard_action_item_resolution`, `guard_action_review` | refuse direct API writes around the review |
 | `073` | two rules on `realtime.messages`: only participants join the live channel of a retro | `lib/realtime/retro-channel.ts` (see `realtime-access.md`) |
+| `074` | membership decides about access; leaving keeps history; `team_departures` (section 16) | retro layout, invite page, participants |
 
 The application also depends on names that are easy to miss:
 
@@ -98,13 +99,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors, except `064`, `070` and `073` on the second, checked on
+There are two sequences. Both apply without errors, except `064`, `070`, `073` and `074` on the second, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `073` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070` and `073`, which need it) | **no** | `POL-05`, `POL-07`, `POL-11`, `POL-13` and `PRIV-30` FAIL |
+| `001` … `028`, then `030` … `074` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070`, `073` and `074`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070`, `073` and `074` |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -294,8 +295,11 @@ Some results need context:
   (section 14). The application works, but everybody in the team can read the texts of
   others while they write, and who wrote what, through the API. `PRIV-30` with
   "missing" is the other way round: the application cannot read or save cards;
-- `POL-10` FAIL: the rule that only authors delete their cards (`054`) is missing or
-  wider than that;
+- `POL-10` FAIL: the rule that only authors delete their cards (`054`), while they take part
+  (`074`), is missing or wider than that;
+- `TBL-13`, `FK-29`, `FK-30`, `FN-15`, `FN-32` to `FN-40`, `TRG-13`, `TRG-14`, `POL-14` or `PRIV-31`
+  FAIL: `074` is not applied, was undone, or was changed (section 16). `FK-29`, `FK-30` and `FN-15`
+  are the serious ones: leaving a team deletes parts of finished retros;
 - `POL-13` FAIL: `073` is missing or changed, or `realtime.messages` has another rule. See
   `realtime-access.md`;
 - `POL-05` FAIL on a database built from `029`: the defect described in
@@ -665,7 +669,7 @@ concurrency, authorization, migrations and the checks, on a local PostgreSQL
 It needs a throwaway server on `127.0.0.1` with a password-less superuser
 `postgres`, and the `pg` package in a folder outside the repository. `setup.mjs`
 **drops and recreates** the databases `review_058`, `review_060`, `review_062`,
-`review_069`, `review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
+`review_069`, `review_073`, `review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
 reach a remote database.
 
 ```bash
@@ -879,3 +883,113 @@ page offers their text for copying.
 `071` changes one rule and no data, and works with every version of the application, in any
 order. Apply it as a whole; after a lock timeout, or to be sure, run it again. `POL-12` of the
 readiness check tells whether it is there. Undo: `rollback_071_cards_on_their_way.sql`.
+
+## 16. Who is in the team, and what stays when they go (`074`)
+
+Until `074` the row in `retro_participants` was two things at once: the record that somebody
+took part, and their key to the retro. So leaving a team deleted it, and the database deleted
+the votes and older cards that pointed to it, also in retros finished long ago. Now:
+
+- **`retro_participants` is history. `team_members` is access.** Leaving or being removed
+  changes no row of any retro. It ends all access in the same moment.
+- Every rule asks for both, through `takes_part_in_retro()`, `my_retro_ids()` and
+  `my_participant_ids()`. Use these in new rules and functions. A check that looks for a row in
+  `retro_participants` only, in a function that runs as its owner, lets former members in again.
+- Retros without a team have only the entry to go by. Entries of guests (`user_id` is null) are
+  as before.
+
+| Who | Link of a running retro | Link of a finished or archived retro | Invitation |
+|---|---|---|---|
+| Somebody new | joins, after confirming | "Retro not found" | joins, after confirming |
+| Left by themselves | joins, after confirming | "Retro not found" | joins, after confirming |
+| Was removed | "Retro not found" | "Retro not found" | only one created after the last removal |
+| Gone before `074`, and was active in the team | "Retro not found" | "Retro not found" | joins, after confirming |
+
+Looking at a link changes nothing. Every member can invite. Invitations are made in one's own
+name, last a day, and carry the time of the database. Nobody can add somebody else to a team or
+a retro, or create a retro in another name; the owner of a team cannot leave it.
+
+`team_departures` has one row for each person and team: when they last left, and when they were
+last removed. Nobody reads it through the API. Whatever the database is told without a signed-in
+person, as in the SQL editor, counts as a removal.
+
+### While somebody is being removed
+
+`takes_part_in_retro()` answers for the moment it is asked. A request that then waits for a lock
+could go on with an old answer. So requests whose effect lasts ask `still_takes_part()` or
+`hold_my_membership()`, which also lock the membership (`FOR KEY SHARE`) until they are saved:
+
+- The removal is first: the request waits for it and is refused. The request is first: it
+  counts, the removal waits for it and then clears the person's presence. So a former member never
+  looks present, and others can take over as moderator at once.
+- Used by `claim_moderator`, `transfer_moderator` (both people), `voting_is_open`,
+  `touch_participant` and `guard_new_invite`. These requests do not wait for each other.
+- **Order: the retro first, then the membership.** Keep it in new functions; the other way round
+  can end in a deadlock.
+- Invitations and removals both take `clock_timestamp()` after they have the lock, and an
+  invitation is checked against the same clock. `now()` is the start of the transaction: it stands
+  still while a request waits, and would put an invitation before a removal it came after.
+- A moderator's change to the retro itself (next phase, name) that is already waiting when they
+  are removed can still be saved, once. It leaves no rights behind; their next request changes nothing.
+
+### What it cannot do
+
+- **Nothing brings back what was deleted before `074`.** Votes and old cards of people who left
+  until then are only in backups.
+- Before `074` nobody recorded who left and who was removed. People without a membership who
+  left a trace in the team (a retro, a card, an action, an invitation, a template, an entry) are
+  therefore treated like people who were removed: they need an invitation. `I-03` of the
+  preflight counts them. Somebody who only voted left no trace, because their entry was deleted: a
+  running retro's link takes them for somebody new. If it matters, enter them by hand:
+  `INSERT INTO team_departures (team_id, user_id, left_at, removed_at) VALUES (…, …, now(), now())`.
+- A link that is shared outside the team still adds whoever confirms, while the retro runs. That
+  is intended.
+- An open page of somebody who was removed keeps what it already shows until its next poll (20
+  seconds, 60 when hidden). It can save nothing. It stays in the live channel until its login token
+  is renewed or it reconnects (`realtime-access.md`), and sees who is online and that something
+  was typed, but no text.
+- The names of former members cannot be read by others. Their entry in a finished retro says
+  "Former member"; a card whose author revealed themselves shows no name either.
+- **An account with entries cannot be deleted from `public.users` by a plain `DELETE`**: the entries
+  refuse it. Before, the same statement went through once somebody had left all teams, with the
+  loss above. Deleting an account needs a procedure of its own, which keeps the retros and removes
+  the person. Until there is one, a request to delete an account needs a decision by hand.
+
+### Order
+
+0. Run `supabase/checks/990_activity.sql` twice, five minutes apart. Both have to say `QUIET`.
+1. Run `supabase/checks/987_membership_preflight.sql`. Go on only if `Q-00` says `GO`, or `LOOK`
+   and a person has decided.
+2. Apply `074` as a whole. It works with the application from before it. It waits at most 5
+   seconds for a change that is being saved; after a lock timeout nothing was changed: run it again.
+3. Run the preflight again (`IN PLACE`) and the readiness check. Stop on a required `FAIL` and on a
+   required `UNKNOWN`: `UNKNOWN` means that the check could not find out, not that all is well.
+4. Release the application. It only adds the clearer texts and "Former member".
+
+**No clear answer** (time-out, closed tab): do not repeat it and do not undo it. Wait a minute and
+run the preflight twice. It says what is in place; a transaction leaves nothing in between.
+
+| `Q-00` | Meaning |
+|---|---|
+| `GO` | `074` is not there, and everything it needs is as the migrations create it. |
+| `WAIT` | Somebody is saving (`Q-03`). Run it again. |
+| `LOOK` | People have an entry in a retro of a team they are not in (`I-01`, `I-02`): they lose access. That is what `074` is for, but look whether somebody should be in the team. |
+| `STOP` | A rule, trigger, function or grant is different (`Q-01`) or unknown (`Q-02`), or the time zone is not UTC (`Q-04`). `details` names it. |
+| `IN PLACE` | `074` is there completely. |
+| `UNDONE` | `rollback_074` was run. `074` can be applied again. |
+
+`I-04` to `I-08` are for information. `I-06` counts invitations that stop working: they were
+not made by the application.
+
+### Undoing it
+
+`supabase/operations/rollback_074_membership.sql` brings back the old rules for joining and for
+creating. It keeps what protects history: leaving still deletes nothing, departures are still
+recorded, and people known to have left stay out. Both versions of the application work with it.
+Old rules come back with their gaps, so use it only if `074` refuses something people have to do.
+
+Undo `074` before `064`, `068`, `069`, `070` or `073`. Those files, and the preflights `988` to
+`993`, are from before `074` and do not know its functions: the preflights say `STOP` or
+"unexpected", and undoing one of those migrations would put back functions that take an entry for
+access, which lets everybody who left back in. If one of them ever has to be undone, plan it as a
+change of its own and try it on a copy first.

@@ -1,7 +1,8 @@
-/** Who can become a member of a team (065) and read its invite codes (067), on both histories of the schema. */
+/** Who can become a member of a team (065) and read its invite codes (067), on both histories of the schema.
+ * 074 is in the first only; what it adds is in membership.test.ts. */
 import fs from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { MEMBER, MOD, OTHER_TEAM, OUTSIDER, PREV, reset, TEAM } from './fixtures'
+import { CUR, MEMBER, MOD, OTHER_TEAM, OUTSIDER, PREV, reset, TEAM } from './fixtures'
 import { createReviewDb, type PgReviewDb } from './review-db'
 
 const read = (file: string) => fs.readFileSync(`supabase/${file}`, 'utf8')
@@ -14,6 +15,7 @@ const DENIED = 'new row violates row-level security policy for table "team_membe
 const NEW_TEAM = '00000000-0000-4000-8000-000000000099'
 
 describe.each(['review_062', 'baseline_062'])('joining a team on %s', (name) => {
+  const has074 = name === 'review_062'
   let db: PgReviewDb
   beforeAll(async () => { db = await createReviewDb(name) })
   afterAll(() => db.pool.end())
@@ -105,7 +107,7 @@ describe.each(['review_062', 'baseline_062'])('joining a team on %s', (name) => 
     for (const role of ['anon', 'authenticated']) {
       await sql(`SET LOCAL ROLE ${role}`)
       const shown = await sql(`SELECT code, invite_team_name(code) AS team FROM unnest(ARRAY['good', 'endless', 'old', 'unknown', '', '%', NULL]) AS code`)
-      expect(shown.map((r) => r.team)).toEqual([team, team, null, null, null, null, null])
+      expect(shown.map((r) => r.team)).toEqual([team, has074 ? null : team, null, null, null, null, null])
       await sql('RESET ROLE')
     }
   }))
@@ -127,18 +129,22 @@ describe.each(['review_062', 'baseline_062'])('joining a team on %s', (name) => 
     await sql(M067) // safe to repeat
     expect(await joinCheck(sql, 'POL-09')).toBe('PASS')
     expect([await codes(OUTSIDER), await codes(null), await codes(MEMBER)]).toEqual([[], [], ['good']])
-    expect(await as(MEMBER, `${invite('by-member', 'NULL').replace(MOD, MEMBER)} RETURNING *`)).toBeNull() // as createInviteLink
+    expect(await as(MEMBER, `${invite('b'.repeat(64), "now() + interval '1 day'").replace(MOD, MEMBER)} RETURNING *`)).toBeNull() // as createInviteLink
     expect(await as(OUTSIDER, `SELECT join_team_via_invite('good')`)).toBeNull()
     expect(await members(TEAM)).toContain(OUTSIDER)
   }))
 
   it('a retro link lets people in, and they can leave and come back', () => scenario(async ({ as, members }) => {
-    expect(await as(OUTSIDER, `SELECT join_team_via_retro('${PREV}')`)).toBeNull()
+    if (has074) {
+      expect(await as(OUTSIDER, `SELECT join_team_via_retro('${PREV}')`)).toMatch(/does not add you/) // finished
+      expect(await members(TEAM)).not.toContain(OUTSIDER)
+    }
+    expect(await as(OUTSIDER, `SELECT join_team_via_retro('${CUR}')`)).toBeNull()
     expect(await members(TEAM)).toContain(OUTSIDER)
     expect(await as(OUTSIDER, `DELETE FROM team_members WHERE team_id = '${TEAM}' AND user_id = '${OUTSIDER}'`)).toBeNull()
     expect(await members(TEAM)).not.toContain(OUTSIDER)
     expect(await as(OUTSIDER, join(OUTSIDER))).toBe(DENIED)
-    expect(await as(OUTSIDER, `SELECT join_team_via_retro('${PREV}')`)).toBeNull()
+    expect(await as(OUTSIDER, `SELECT join_team_via_retro('${CUR}')`)).toBeNull()
     expect(await members(TEAM)).toContain(OUTSIDER)
   }))
 })

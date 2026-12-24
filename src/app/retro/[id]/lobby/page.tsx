@@ -2,6 +2,7 @@
 
 import { useRetroStore } from '@/lib/store/retro-store'
 import { usePresenceStore } from '@/lib/store/presence-store'
+import { shownParticipants } from '@/lib/participants'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -117,7 +118,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         </CardHeader>
         <CardContent className="min-h-0 overflow-y-auto thin-scrollbar">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-            {participants.filter(p => p.online || !known).map((p) => (
+            {shownParticipants(retro, participants).filter(p => p.online || !known).map((p) => (
               <motion.div
                 key={p.id}
                 initial={{ scale: 0.8, opacity: 0 }}

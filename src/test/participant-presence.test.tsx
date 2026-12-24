@@ -329,6 +329,13 @@ describe('CR-03: claims that must not happen, or not any more', () => {
     await wait(120_000)
     expect(h.claim).not.toHaveBeenCalled()
   })
+  it('guard: ... unless they have left the team and their page is still open', async () => {
+    useRetroStore.setState({ participants: [{ ...participant(ME, 1), users: { full_name: 'Me' } }, participant(OTHER), participant(THIRD, 2)] as never })
+    moderatedBy(THIRD, { team_id: 't1' })
+    await join({ mine: ME, one: OTHER })
+    await wait(10_100)
+    expect(h.claim).toHaveBeenCalledOnce()
+  })
   it('the store holds another retro', async () => {
     await join({ mine: ME })
     moderatedBy(THIRD, { id: RETRO_B })

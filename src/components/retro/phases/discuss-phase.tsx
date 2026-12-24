@@ -15,6 +15,7 @@ import { PhaseControls } from '@/components/retro/phase-controls'
 import { motion } from 'framer-motion'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { Database } from '@/types/supabase'
+import { shownParticipants } from '@/lib/participants'
 
 type ParticipantWithUser = Database['public']['Tables']['retro_participants']['Row'] & {
   users?: { full_name: string | null; email: string | null; avatar_url?: string | null } | null
@@ -259,7 +260,7 @@ export default function DiscussPhase() {
 
   const activeCardIds = new Set(activeItem.cards.map(c => c.id))
   const relevantActionItems = actionItems.filter(item => item.card_id && activeCardIds.has(item.card_id))
-  const participantOptions = (participants as ParticipantWithUser[]).filter(p => p.user_id)
+  const participantOptions = (shownParticipants(retro, participants) as ParticipantWithUser[]).filter(p => p.user_id)
 
   return (
     <div className="flex h-full flex-col items-center p-6 max-w-4xl mx-auto w-full">

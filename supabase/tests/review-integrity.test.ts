@@ -149,13 +149,15 @@ describe('CR-08: deleting a card', () => {
     await deleteCard()
     expect(await db.rows('action_items')).toEqual(before.map((a) => ([A, second.id].includes(a.id as string) ? unlinked(a) : a)))
   })
-  it('keeps the actions when the cards go because their author leaves the team', async () => {
+  it('keeps the actions and their cards when the author of the cards leaves the team', async () => {
     await resolve(A, 'dropped')
     await withCard(A, B)
     expect((await api(db, MEMBER).from('team_members').delete().eq('user_id', MEMBER)).error).toBeNull()
-    expect(await db.rows('retro_cards')).toEqual([])
-    expect(await actionOf(db, A)).toMatchObject({ resolution: 'dropped', card_id: null })
-    expect(await actionOf(db, B)).toMatchObject({ resolution: null, card_id: null })
+    // Since 074; before, the cards went with the entry of their author.
+    const cards = await db.rows('retro_cards')
+    expect(cards).toHaveLength(1)
+    expect(await actionOf(db, A)).toMatchObject({ resolution: 'dropped', card_id: cards[0].id })
+    expect(await actionOf(db, B)).toMatchObject({ resolution: null, card_id: cards[0].id })
   })
   it('at the same time as a decision, both take effect', async () => {
     for (let i = 0; i < 15; i++) {
@@ -303,13 +305,13 @@ describe('CR-11: a review starts with every open action, or not at all', () => {
   it('a moderator from outside the team cannot skip it either', async () => {
     await db.patch('retros', OPEN, { moderator_id: OUTSIDER })
     await db.seed('retro_participants', [{ retro_id: OPEN, user_id: OUTSIDER }])
-    await db.sql(`DROP POLICY IF EXISTS test_moderator ON retros; CREATE POLICY test_moderator ON retros FOR UPDATE USING (moderator_id = auth.uid())`)
+    await db.sql(`DROP POLICY IF EXISTS test_moderator ON retros; CREATE POLICY test_moderator ON retros FOR UPDATE USING (moderator_id = auth.uid()); CREATE POLICY test_reader ON retros FOR SELECT USING (moderator_id = auth.uid())`)
     try {
       await refused(lobbyTo('write', settings, OUTSIDER), /action items to review/)
       db.user = OUTSIDER
       expect(await advancePhase(OPEN, 'lobby')).toMatchObject({ error: expect.any(String) })
       expect(await phase()).toBe('lobby')
-    } finally { await db.sql('DROP POLICY test_moderator ON retros') }
+    } finally { await db.sql('DROP POLICY test_moderator ON retros; DROP POLICY test_reader ON retros') }
   })
   it('the application never starts with a list the API has cut off', async () => {
     db.maxRows = 2

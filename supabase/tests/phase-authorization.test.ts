@@ -343,25 +343,27 @@ describe('everything else works as before', () => {
     expect(await retroActions.advancePhase(CUR, 'group')).toEqual({ error: 'Not authorized' })
   })
 
-  it('somebody who takes part without being in the team can vote', async () => {
+  it('somebody who takes part without being in the team cannot vote; in a retro without a team they can', async () => {
     await db.seed('retro_participants', [{ retro_id: CUR, user_id: OUTSIDER }])
     await db.patch('retros', CUR, { phase: 'vote' })
+    expect((await cast({}, OUTSIDER)).error?.code).toBe('42501') // since 074
+    await db.patch('retros', CUR, { team_id: null })
     expect((await cast({}, OUTSIDER)).error).toBeNull()
     expect((await takeBack((await votes())[0].id, OUTSIDER)).error).toBeNull()
     expect(await votes()).toEqual([])
   })
 
-  it('what the database does by itself is not a request: cards, members and accounts that go take their rows along', async () => {
+  it('what the database does by itself is not a request: cards take their votes along, and what a member did stays', async () => {
     await db.patch('retros', CUR, { phase: 'vote' })
     for (const user of [MOD, MEMBER]) expect((await cast({}, user)).error).toBeNull()
     await db.patch('retros', CUR, { phase: 'summary', current_discussion_card_id: CARD })
     expect((await api(db, MEMBER).from('team_members').delete().eq('user_id', MEMBER)).error).toBeNull()
-    expect(await votes()).toHaveLength(1) // the entry of the member went, and with it the vote
+    expect(await votes()).toHaveLength(2) // since 074; before, the entry of the member went, and with it the vote
     expect((await api(db, MOD).from('retro_cards').delete().eq('id', CARD)).error).toBeNull()
     if ((await db.rows('retro_cards')).some((c) => c.id === CARD)) await db.remove('retro_cards', CARD)
     expect([await votes(), (await row()).current_discussion_card_id]).toEqual([[], null])
     await db.patch('retros', NEXT, { created_by: MOD })
-    await db.sql(`DELETE FROM public.users WHERE id = '${MEMBER}'`)
+    await db.sql(`DELETE FROM retro_participants WHERE user_id = '${MEMBER}'; DELETE FROM public.users WHERE id = '${MEMBER}'`)
     expect(await row(NEXT)).toMatchObject({ phase: 'review', moderator_id: null })
   })
 
@@ -374,9 +376,13 @@ describe('everything else works as before', () => {
 })
 
 describe('applying, repeating and undoing it', () => {
+  // 074 builds on 068 and replaces some of its functions: it has to be undone first, and is not here.
+  let latest: PgReviewDb
+  beforeAll(async () => { latest = db; h.db = db = await createReviewDb('review_073') })
+  afterAll(async () => { const old = db; h.db = db = latest; await old.pool.end() })
   type Session = { query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }
-  async function inTransaction(fn: (c: Session) => Promise<void>, name = 'review_062') {
-    const other = name === 'review_062' ? db : await createReviewDb(name)
+  async function inTransaction(fn: (c: Session) => Promise<void>, name = 'review_073') {
+    const other = name === 'review_073' ? db : await createReviewDb(name)
     const c = await other.pool.connect()
     try { await c.query('BEGIN'); await fn(c) } finally {
       await c.query('ROLLBACK'); c.release()

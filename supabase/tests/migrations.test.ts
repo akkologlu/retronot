@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -228,22 +228,24 @@ describe('readiness check 995', () => {
     await inTransaction(async (c) => { found = await problemsIn(c) }, name)
     return found
   }
-  const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'FN-26 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL', // 061 to 066
-    'EXE-29 FAIL', 'FN-03 FAIL', 'FN-04 FAIL', 'FN-27 FAIL', 'FN-28 FAIL', 'FN-29 FAIL', 'TRG-10 FAIL', 'TRG-11 FAIL', // 068
-    'EXE-31 FAIL', 'FN-30 FAIL', 'FN-31 FAIL', 'TRG-12 FAIL', // 069
-    'POL-11 FAIL', 'PRIV-30 FAIL', // 070
+  const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL', // 061 to 066
+    'EXE-29 FAIL', 'FN-27 FAIL', 'FN-28 FAIL', 'TRG-10 FAIL', 'TRG-11 FAIL', // 068
+    'EXE-31 FAIL', 'FN-30 FAIL', 'TRG-12 FAIL', // 069
     'POL-12 FAIL'] // 071
-  REST.push('POL-13 FAIL') // 073
+  // 074, with what it replaces from 064 to 073. The 029 history has none of it: 074 builds on 064.
+  const M074 = [...['COL-13', 'EXE-40', 'FK-29', 'FK-30', 'FK-31', 'FK-32', 'KEY-05', 'POL-07', 'POL-10', 'POL-11', 'POL-13', 'POL-14', 'PRIV-30', 'PRIV-31', 'PRS-02', 'RLS-13', 'TBL-13', 'TRG-13', 'TRG-14',
+    ...['01', '03', '04', '06', '07', '08', '09', '15', '26', '29', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40'].map((n) => `FN-${n}`)].map((c) => `${c} FAIL`),
+    'EXE-06 WARN', 'FN-10 WARN', 'FN-11 WARN', 'FN-12 WARN', 'FN-16 WARN']
+  REST.push(...M074)
   const M058 = read('migrations/058_moderator_presence.sql')
   const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
   const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
-  // 064 cannot be applied to the 029 history (RN-031), nor can 070, which needs it: POL-07, POL-11 and PRIV-30 fail there.
-  // Nor can 073, which builds on it: POL-13.
+  // 064 cannot be applied to the 029 history (RN-031), nor can 070, 073 and 074, which need it.
   it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
-    expect(await problems('baseline_062')).toEqual(['POL-05 FAIL', 'POL-07 FAIL', 'POL-11 FAIL', 'POL-13 FAIL', 'PRIV-30 FAIL'])
+    expect(await problems('baseline_062')).toEqual([...M074, 'POL-05 FAIL'].sort())
   })
   it('names what is missing at each earlier stage', async () => {
     expect(await problems('review_060')).toEqual([...REST, CODES, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
@@ -301,6 +303,25 @@ describe('readiness check 995', () => {
     ['another rule lets people delete cards', 'CREATE POLICY more ON retro_cards FOR DELETE USING (true)', 'POL-10 FAIL'],
     ['the rule for deleting cards was widened', 'ALTER POLICY "Authors can delete own cards" ON retro_cards USING (true)', 'POL-10 FAIL'],
     ['a guard has a condition', 'DROP TRIGGER guard_action_review ON retros; CREATE TRIGGER guard_action_review BEFORE INSERT OR UPDATE ON retros FOR EACH ROW WHEN (NEW.phase IS NULL) EXECUTE FUNCTION guard_action_review()', 'TRG-09 FAIL'],
+    // 074
+    ['votes go with the entry of a person', 'ALTER TABLE retro_votes DROP CONSTRAINT retro_votes_participant_id_fkey, ADD CONSTRAINT retro_votes_participant_id_fkey FOREIGN KEY (participant_id) REFERENCES retro_participants(id) ON DELETE CASCADE', 'FK-29 FAIL'],
+    ['cards go with the entry of a person', 'ALTER TABLE retro_cards DROP CONSTRAINT retro_cards_participant_id_fkey, ADD CONSTRAINT retro_cards_participant_id_fkey FOREIGN KEY (participant_id) REFERENCES retro_participants(id) ON DELETE CASCADE', 'FK-30 FAIL'],
+    ['leaving deletes the entries again', `CREATE OR REPLACE FUNCTION cleanup_retro_participants_on_leave() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $x$ BEGIN DELETE FROM public.retro_participants WHERE user_id = OLD.user_id; RETURN OLD; END $x$`, 'FN-15 FAIL'],
+    ['an entry alone opens a retro', `CREATE OR REPLACE FUNCTION takes_part_in_retro(p_retro_id uuid, p_user_id uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $x$ SELECT EXISTS (SELECT 1 FROM public.retro_participants WHERE retro_id = p_retro_id AND user_id = p_user_id) $x$`, 'FN-32 FAIL'],
+    ['a link admits everybody', `CREATE OR REPLACE FUNCTION retro_link_admits(p_retro_id uuid, p_user_id uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $x$ SELECT true $x$`, 'FN-33 FAIL'],
+    ['clients can ask who takes part', 'GRANT EXECUTE ON FUNCTION takes_part_in_retro(uuid, uuid) TO authenticated', 'SEC-01 FAIL'],
+    ['clients can ask who still takes part', 'GRANT EXECUTE ON FUNCTION still_takes_part(uuid, uuid) TO authenticated', 'SEC-01 FAIL'],
+    ['members cannot invite, because the guard may not ask', 'REVOKE EXECUTE ON FUNCTION hold_my_membership(uuid) FROM authenticated', 'EXE-40 FAIL'],
+    ['a removal does not wait for a claim that is running', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('still_takes_part(uuid,uuid)'::regprocedure), 'FOR KEY SHARE', ''); END $x$`, 'FN-39 FAIL'],
+    ['an invitation carries the start of its transaction', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('guard_new_invite()'::regprocedure), 'clock_timestamp()', 'now()'); END $x$`, 'FN-36 FAIL'],
+    ['a retro can be created in another name', 'DROP TRIGGER guard_new_retro ON retros', 'TRG-13 FAIL'],
+    ['the guard of the invitations is disabled', 'ALTER TABLE invite_links DISABLE TRIGGER guard_new_invite', 'TRG-14 FAIL'],
+    ['an owner can add anybody', 'ALTER POLICY "Owners can add members" ON team_members WITH CHECK (is_team_owner(team_id))', 'POL-14 FAIL'],
+    ['members can add others to a retro', 'CREATE POLICY more ON retro_participants FOR INSERT WITH CHECK (true)', 'POL-14 FAIL'],
+    ['a member can change a membership', 'CREATE POLICY more ON team_members FOR UPDATE USING (true)', 'POL-14 FAIL'],
+    ['who left can still delete cards', 'ALTER POLICY "Authors can delete own cards" ON retro_cards USING (author_id = auth.uid())', 'POL-10 FAIL'],
+    ['the address in a profile can be changed', 'GRANT UPDATE (email) ON users TO authenticated', 'PRIV-31 FAIL'],
+    ['who left can be read', 'GRANT SELECT ON team_departures TO authenticated; CREATE POLICY more ON team_departures FOR SELECT USING (true)', 'PRS-02 WARN'],
   ])('notices when %s', (_what, change, ...problem) => inTransaction(async (c) => {
     await c.query(change)
     expect(await problemsIn(c)).toEqual([...problem, 'TRG-07 WARN'].sort())

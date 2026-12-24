@@ -51,6 +51,42 @@ it('guard: the mobile button counts who is online', async () => {
   expect(screen.getByLabelText('Show participants').textContent).toBe('1')
 })
 
+describe('somebody who has left the team (their profile cannot be read any more)', () => {
+  const inTeam = (phase: string, more: object = {}) => useRetroStore.setState((s) => ({
+    retro: { ...retro(phase), team_id: 't1', ...more } as never,
+    participants: s.participants.map((p) => (p.user_id === 'u3' ? { ...p, users: null } : p)) as never,
+  }))
+  it.each(['lobby', 'write'])('is not listed or counted while the retro is running: %s', async (phase) => {
+    inTeam(phase)
+    usePresenceStore.setState({ presence: 'disconnected' })
+    await show(phase === 'lobby' ? <><ParticipantsSidebar /><LobbyPage params={Promise.resolve({ id: 'r1' })} /></> : <><ParticipantsSidebar /><WritePhase /></>)
+    for (const e of screen.getAllByText(/^Participants \(/)) expect(e.textContent).toMatch(/^Participants \(2\)/)
+    expect(screen.getByLabelText('Show participants').textContent).toBe('2')
+    expect(screen.getAllByText('u2').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/u3|Former member|Anonymous/)).toBeNull()
+    expect(screen.queryByText('User')).toBeNull()
+  })
+  it.each([['finished', 'summary', {}], ['archived', 'discuss', { archived_at: '2026-01-02T00:00:00Z' }]])('still counts in a retro that is %s', async (_what, phase, more) => {
+    inTeam(phase, more)
+    await show(<ParticipantsSidebar />)
+    expect(screen.getAllByText(/^Participants \(/)[0].textContent).toBe('Participants (1/3 online)')
+    expect(screen.getAllByText('Former member').length).toBeGreaterThan(0)
+  })
+  it('guard: guests, rows without a profile and retros without a team stay as they are', async () => {
+    inTeam('write')
+    useRetroStore.setState((s) => ({ participants: [
+      s.participants[0], { ...s.participants[1], users: undefined }, { ...s.participants[2], user_id: null, guest_name: 'Guest', users: null },
+    ] as never }))
+    await show(<ParticipantsSidebar />)
+    expect(screen.getAllByText(/^Participants \(/)[0].textContent).toBe('Participants (1/3 online)')
+    expect(screen.getAllByText('Guest').length).toBeGreaterThan(0)
+    cleanup()
+    inTeam('write', { team_id: null })
+    await show(<ParticipantsSidebar />)
+    expect(screen.getAllByText(/^Participants \(/)[0].textContent).toBe('Participants (1/3 online)')
+  })
+})
+
 describe.each([['connecting', 'Connecting…'], ['disconnected', 'Reconnecting…']] as const)('%s', (presence, label) => {
   beforeEach(() => usePresenceStore.setState({ presence, presentUserIds: [] }))
 
