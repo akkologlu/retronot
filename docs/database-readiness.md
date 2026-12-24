@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 074. It contains no
+This document describes the repository as of migration 075. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `074` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `075` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`074` | Incremental changes applied on top of either of the above. |
+| `030`–`075` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data checks
@@ -41,6 +41,7 @@ Migrations the current application code depends on most directly:
 | `062` | triggers `guard_action_item_resolution`, `guard_action_review` | refuse direct API writes around the review |
 | `073` | two rules on `realtime.messages`: only participants join the live channel of a retro | `lib/realtime/retro-channel.ts` (see `realtime-access.md`) |
 | `074` | membership decides about access; leaving keeps history; `team_departures` (section 16) | retro layout, invite page, participants |
+| `075` | finished and archived retros are closed; actions, cards and groups change only in their phase; `guard_action_items`, `protect_cards_by_phase`, `guard_groups`, `guard_retros_when_finished` (section 17) | group, discussion and review phase, team page, templates |
 
 The application also depends on names that are easy to miss:
 
@@ -99,13 +100,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors, except `064`, `070`, `073` and `074` on the second, checked on
+There are two sequences. Both apply without errors, except `064`, `070`, `073`, `074` and `075` on the second, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `074` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070`, `073` and `074`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070`, `073` and `074` |
+| `001` … `028`, then `030` … `075` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070`, `073`, `074` and `075`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070`, `073`, `074` and `075` |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -300,6 +301,9 @@ Some results need context:
 - `TBL-13`, `FK-29`, `FK-30`, `FN-15`, `FN-32` to `FN-40`, `TRG-13`, `TRG-14`, `POL-14` or `PRIV-31`
   FAIL: `074` is not applied, was undone, or was changed (section 16). `FK-29`, `FK-30` and `FN-15`
   are the serious ones: leaving a team deletes parts of finished retros;
+- `FN-41` to `FN-44`, `TRG-15` to `TRG-18` or `POL-15` FAIL, or `FN-09` or `FN-17` FAIL alone: `075` is
+  not applied, was undone, or was changed (section 17). The application works, but closed retros can be
+  changed through the API. `FN-09` alone: `074` was run again after `075`; run `075` again;
 - `POL-13` FAIL: `073` is missing or changed, or `realtime.messages` has another rule. See
   `realtime-access.md`;
 - `POL-05` FAIL on a database built from `029`: the defect described in
@@ -669,7 +673,7 @@ concurrency, authorization, migrations and the checks, on a local PostgreSQL
 It needs a throwaway server on `127.0.0.1` with a password-less superuser
 `postgres`, and the `pg` package in a folder outside the repository. `setup.mjs`
 **drops and recreates** the databases `review_058`, `review_060`, `review_062`,
-`review_069`, `review_073`, `review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
+`review_069`, `review_073`, `review_074`, `review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
 reach a remote database.
 
 ```bash
@@ -695,7 +699,7 @@ that do not follow them (error code `42501`):
 | Request | Allowed for | When |
 |---|---|---|
 | Change the phase | the moderator (`moderator_id`, or `created_by` when that is empty) | one step forward or back, as in `src/lib/phases.ts`; not in an archived retro |
-| Change timer, vote limit, phase start, card under discussion, name, template | the moderator | not in an archived retro |
+| Change timer, vote limit, phase start, card under discussion, name, template | the moderator | not in a finished (`075`) or archived retro |
 | Archive, or bring back | the creator, also when somebody else moderates | any time, but together with no other change once it is archived |
 | Cast a vote, or take one's own back | a participant of that retro, on a card of that retro | while the phase is `vote` and the retro is not archived |
 | Hand over the role (`transfer_moderator`) | the moderator, to a participant of that retro | not in a finished or archived retro |
@@ -723,8 +727,8 @@ database would sometimes refuse somebody who is there. The application offers on
 people who are online, and a retro whose moderator is not there can be taken over by
 any participant.
 
-**An archived retro** can still be changed in ways `068` does not cover: cards, groups,
-action items, decisions of a review, and joining.
+**Cards, groups, action items and review decisions** of finished and archived retros are closed by
+`075` (section 17), joining them by `074` (section 16). `068` alone does not cover them.
 
 `068` changes no data. Votes that do not follow the rules stay as they are; the
 preflight counts them (`Q-12`, `Q-13`). It works with the application before and after it.
@@ -760,6 +764,8 @@ decided by `protect_card_owner()` (error code `42501`):
 | Change the group or the column | every participant, also of cards by others; a new group has to belong to the same retro |
 | Change anything else (id, retro, author, entry, creation time) | nobody |
 | Delete | the author (`054`) |
+
+Since `075` each of these also has its phase (section 17).
 
 Moderating gives no further rights. A card without an author belongs to nobody: it can be
 grouped, but not edited, revealed or deleted. The guard compares the whole row, so **a new
@@ -993,3 +999,68 @@ Undo `074` before `064`, `068`, `069`, `070` or `073`. Those files, and the pref
 "unexpected", and undoing one of those migrations would put back functions that take an entry for
 access, which lets everybody who left back in. If one of them ever has to be undone, plan it as a
 change of its own and try it on a copy first.
+
+## 17. What a retro decided stays as it was decided (`075`)
+
+The pages always offered these changes only in their phase. Since `075` the database asks too
+(error code `42501`):
+
+| Request | Allowed for | When |
+|---|---|---|
+| Add an action item | the moderator, in their own name, for a member of the team or nobody, with a card of the same retro or none | `discuss` * |
+| Delete one | the moderator | `review` (carried ones) and `discuss` * |
+| Change the due date | the moderator | until the retro is finished * |
+| Complete one, or open it again | every member of the team | any time, unless a review closed it (`062`) |
+| Change its text, author, assignee, card or time | nobody | |
+| Add, rename or delete a group, move a card | whoever takes part | `group` |
+| Change or delete a card | its author | until voting starts |
+| Reveal oneself as the author | the author | until the retro is finished |
+| Change a finished retro | nobody | its creator can archive it |
+| Change anything in an archived retro, or decide in its review | nobody | its creator can bring it back |
+| Change or delete a template | who made it | while they are in the team |
+
+\* **On its way:** also during the first 15 seconds of the next phase, like cards when writing ends
+(section 15). `phase_started_at` comes from the clock of the application, hence 5 seconds of
+tolerance. Moving cards has no such time: the others are voting already.
+
+- Four guards, which only look at requests of the API, as in section 12. Reviews, foreign keys and the
+  SQL editor still reach closed retros: a review carries over the actions of a finished retro, and
+  an administrator can correct anything by hand.
+- The guards compare the whole row, so **a new column of `action_items`, `retro_groups` or a finished
+  retro can only be changed by an administrator until a migration allows it**.
+- The phase is asked when a request holds its row, so one that waited for another change does not
+  slip through with an old answer. A request that is being saved in the same moment as the phase
+  change still counts.
+- A refusal because the retro has moved on carries `HINT 'phase'`. The application then shows the message
+  of the database (`src/lib/refusal.ts`), and what is saved instead of what was tried.
+- `dissolve_group_if_empty()` still tidies up a group of one card while people vote and discuss, which
+  changes no result. In a finished or archived retro it does nothing.
+- Rows from before that do not follow the rules stay as they are.
+- A template of somebody who left stays usable. Only an administrator can change or delete it.
+
+### Order
+
+0. Run `supabase/checks/990_activity.sql` twice, five minutes apart. Both have to say `QUIET`.
+1. Run `supabase/checks/986_closed_retros_preflight.sql`. Go on only if `Q-00` says `GO`.
+2. Apply `075` as a whole. It works with the application from before it. It waits at most 5 seconds
+   for a change that is being saved; after a lock timeout nothing was changed: run it again.
+3. Run the preflight again (`IN PLACE`) and the readiness check. Stop on a required `FAIL` and on a
+   required `UNKNOWN`.
+4. Release the application. It only adds the clearer messages.
+
+| `Q-00` | Meaning |
+|---|---|
+| `GO` | `075` is not there, and everything it needs is as the migrations create it. |
+| `WAIT` | Somebody is saving (`Q-03`). Run it again. |
+| `STOP` | A rule, trigger or function is different (`Q-01`) or unknown (`Q-02`), or the time zone is not UTC (`Q-04`). `details` names it. |
+| `IN PLACE` | `075` is there completely. |
+| `UNDONE` | `rollback_075` was run. `075` can be applied again. |
+
+`I-01` to `I-06` are for information.
+
+**After `075`** the preflight `987` says `STOP`: it does not know the new guards. **Do not run `074` again**:
+it would bring back its version of `dissolve_group_if_empty()`. If that happened, run `075` again.
+
+To undo it, run `supabase/operations/rollback_075_closed_retros.sql`. Both versions of the application work
+with it. Closed retros can then be changed through the API again, and what is changed or deleted that way
+is lost. The rule for templates stays. Undo `075` before `074` or anything earlier.

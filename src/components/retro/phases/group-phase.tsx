@@ -13,6 +13,7 @@ import { useMemo, useState, useRef, useEffect } from 'react'
 import { TEMPLATE_COLUMNS } from '@/lib/constants'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { parseRetroConfig } from '@/lib/schemas'
+import { refusalText } from '@/lib/refusal'
 
 const HTML5toTouch = {
   backends: [
@@ -80,7 +81,7 @@ function GroupContainer({
     updateGroup({ ...group, name: trimmed })
     setEditing(false)
     const { error } = await supabase.from('retro_groups').update({ name: trimmed }).eq('id', group.id)
-    if (error) { toast.error('Failed to rename group'); updateGroup(group) }
+    if (error) { toast.error(refusalText(error, 'Failed to rename group')); updateGroup(group) }
   }
 
   return (
@@ -182,7 +183,7 @@ export default function GroupPhase() {
     const sourceGroupId = card.group_id
     updateCard({ ...card, group_id: groupId, column_name: targetColumn })
     const { error } = await supabase.from('retro_cards').update({ group_id: groupId, column_name: targetColumn }).eq('id', cardId)
-    if (error) { toast.error('Failed to group card'); updateCard(card) }
+    if (error) { toast.error(refusalText(error, 'Failed to group card')); updateCard(card) }
     else if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
   }
 
@@ -201,19 +202,23 @@ export default function GroupPhase() {
     const sourceGroupId = draggedCard.group_id
 
     const { data, error } = await supabase.from('retro_groups').insert({ retro_id: retro.id, name: 'Group' }).select('*').single()
-    if (error || !data) { toast.error('Failed to create group'); return }
+    if (error || !data) { toast.error(refusalText(error, 'Failed to create group')); return }
 
     const group = data as GroupRow
     addGroup(group)
     updateCard({ ...draggedCard, group_id: group.id, column_name: targetColumn })
     updateCard({ ...targetCard, group_id: group.id, column_name: targetColumn })
 
-    await Promise.all([
+    const [dragged, target] = await Promise.all([
       supabase.from('retro_cards').update({ group_id: group.id, column_name: targetColumn }).eq('id', draggedCardId),
       supabase.from('retro_cards').update({ group_id: group.id, column_name: targetColumn }).eq('id', targetCardId),
     ])
+    // Show only what was saved: the others vote on that.
+    if (dragged.error) updateCard(draggedCard)
+    if (target.error) updateCard(targetCard)
+    if (dragged.error || target.error) toast.error(refusalText(dragged.error ?? target.error, 'Failed to group cards'))
 
-    if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
+    if (sourceGroupId && !dragged.error) await checkAndDissolveGroup(sourceGroupId)
   }
 
   const handleUngroup = async (cardId: string, targetColumn: string) => {
@@ -224,7 +229,7 @@ export default function GroupPhase() {
     const sourceGroupId = card.group_id
     updateCard({ ...card, group_id: null, column_name: targetColumn })
     const { error } = await supabase.from('retro_cards').update({ group_id: null, column_name: targetColumn }).eq('id', cardId)
-    if (error) { toast.error('Failed to ungroup card'); updateCard(card) }
+    if (error) { toast.error(refusalText(error, 'Failed to ungroup card')); updateCard(card) }
     else if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
   }
 

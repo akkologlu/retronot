@@ -319,7 +319,10 @@ describe('CR-02: the time of an invitation and of a removal', () => {
 describe('after rollback_074', () => {
   const file = (path: string) => db.pool.query(readFileSync(resolve(import.meta.dirname, '..', path), 'utf8'))
   beforeAll(() => file('operations/rollback_074_membership.sql'))
-  afterAll(() => file('migrations/074_membership_decides.sql'))
+  afterAll(async () => {
+    await file('migrations/074_membership_decides.sql')
+    await file('migrations/075_closed_retros_stay_closed.sql') // 074 brings back its version of a function 075 replaced
+  })
 
   it.each([
     ['claim', CLAIM(), 'Not a participant'], ['transfer', HAND(NEXT, MOD), 'Not authorized'], ['heartbeat', TOUCH(NEXT), undefined], ['vote', '', 'Voting is not open right now'],

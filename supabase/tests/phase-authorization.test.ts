@@ -359,8 +359,7 @@ describe('everything else works as before', () => {
     await db.patch('retros', CUR, { phase: 'summary', current_discussion_card_id: CARD })
     expect((await api(db, MEMBER).from('team_members').delete().eq('user_id', MEMBER)).error).toBeNull()
     expect(await votes()).toHaveLength(2) // since 074; before, the entry of the member went, and with it the vote
-    expect((await api(db, MOD).from('retro_cards').delete().eq('id', CARD)).error).toBeNull()
-    if ((await db.rows('retro_cards')).some((c) => c.id === CARD)) await db.remove('retro_cards', CARD)
+    await db.remove('retro_cards', CARD) // since 075 nobody can through the API: the retro is finished
     expect([await votes(), (await row()).current_discussion_card_id]).toEqual([[], null])
     await db.patch('retros', NEXT, { created_by: MOD })
     await db.sql(`DELETE FROM retro_participants WHERE user_id = '${MEMBER}'; DELETE FROM public.users WHERE id = '${MEMBER}'`)

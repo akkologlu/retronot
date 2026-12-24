@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { cardRatelimit } from "@/lib/ratelimit";
 import { CARD_COLUMNS } from "@/lib/board-cards";
+import { retroMovedOn } from "@/lib/refusal";
 import { CardContentSchema, isValidUUID } from "@/lib/schemas";
 
 const UNIQUE_VIOLATION = "23505";
@@ -104,6 +105,7 @@ export async function updateCardContent(cardId: string, content: string) {
     .eq("id", cardId)
     .select("id");
 
+  if (retroMovedOn(error)) return { error: error!.message };
   // The database lets only its author change the text of a card.
   if (error?.code === NOT_ALLOWED || error?.code === REFUSED) return { error: "Card not found" };
   if (error) return { error: error.message };

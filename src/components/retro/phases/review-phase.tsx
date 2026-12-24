@@ -9,6 +9,7 @@ import { CarriedActionItems } from '@/components/retro/carried-action-items'
 import { resolvePreviousActionItem } from '@/app/actions/retro'
 import { mergeReviewDecisions, type Decision } from '@/lib/action-review'
 import { parseRetroConfig } from '@/lib/schemas'
+import { refusalText } from '@/lib/refusal'
 import { saveDueDate } from '@/lib/store/due-date-writes'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { createClient } from '@/lib/supabase/client'
@@ -79,7 +80,7 @@ export default function ReviewPhase() {
     if ((error || !data?.length) && currentRetro(retroId)) {
       // If it is really gone, the next sync removes it again.
       addActionItem(item)
-      toast.error('Failed to delete action item')
+      toast.error(refusalText(error, 'Failed to delete action item'))
     }
   }
 

@@ -86,7 +86,7 @@ export class PgReviewDb extends ReviewDbBase {
       return { data: q.op === 'rpc' && !ROWS.has(q.table) ? data![0] : q.op === 'select' || q.op === 'rpc' || q.returning ? data : null, error: null, count }
     } catch (e) {
       await c.query('ROLLBACK')
-      return { data: null, error: { message: (e as Error).message, code: (e as { code: string }).code } }
+      return { data: null, error: { message: (e as Error).message, code: (e as { code: string }).code, hint: (e as { hint?: string }).hint ?? null } }
     } finally {
       c.release()
     }

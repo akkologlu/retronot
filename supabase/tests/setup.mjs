@@ -34,12 +34,13 @@ const databases = [
   ['review_060', 'review_058', until('060').filter((f) => f >= '059')],
   ['review_069', 'review_060', files.filter((f) => f >= '061' && f < '070')], // before the cards were closed for reading
   ['review_073', 'review_069', files.filter((f) => f >= '070' && f < '074')], // before membership decided who takes part
-  ['review_062', 'review_073', files.filter((f) => f >= '074')],
+  ['review_074', 'review_073', files.filter((f) => f >= '074' && f < '075')], // before closed retros were closed for changes
+  ['review_062', 'review_074', files.filter((f) => f >= '075')],
   ['review_ops', 'review_069', []], // for tests that pause reviews, also with the application from before 059, which 070 shuts out
   ['review_ops_058', 'review_058', []],
   ['baseline_058', null, until('058', canonical)],
-  // 064 needs rules that the 029 baseline lacks (RN-031), and 070 and 074 need 064: there they stop and change nothing.
-  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !/^0(64|70|73|74)/.test(f))],
+  // 064 needs rules that the 029 baseline lacks (RN-031), and 070, 074 and 075 need 064: there they stop and change nothing.
+  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !/^0(64|70|73|74|75)/.test(f))],
 ]
 
 const admin = await connect('postgres')

@@ -272,7 +272,9 @@ describe('direct API writes (061, 062)', () => {
       expect(data).toHaveLength(1)
     }
     await ok(retros().update({ phase: 'review', config: pending() }).eq('id', OPEN).select('id')) // advancePhase
+    await db.patch('retros', CUR, { phase: 'discuss' })
     await ok(items().insert({ retro_id: CUR, content: 'new', due_date: '2026-03-01' }).select('id')) // discussion
+    await db.patch('retros', CUR, { phase: 'review' })
     await db.patch('retros', NEXT, { phase: 'write' }) // MEMBER is not moderating a review of A
     await ok(items(MEMBER).update({ completed: true }).eq('id', A).select('id')) // team page
     await ok(items(MEMBER).update({ completed: false }).eq('id', A).select('id'))

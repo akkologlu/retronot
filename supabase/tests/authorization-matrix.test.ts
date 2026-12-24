@@ -10,7 +10,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const P = { owner: id(1), creator: id(2), moderator: id(3), participant: id(4), member: id(5), former: id(6), outsider: id(7), foreign: id(8), left: id(9) }
 type Actor = keyof typeof P | 'anon' | 'guest' | 'postgres'
 const [TEAM, OTHER] = [id(10), id(11)]
-const PHASES = { lobby: 20, write: 21, group: 22, vote: 23, discuss: 24, summary: 25, arch: 26, archSummary: 27, archReview: 28 }
+const PHASES = { lobby: 20, review: 19, write: 21, group: 22, vote: 23, discuss: 24, summary: 25, arch: 26, archSummary: 27, archReview: 28 }
 type R = keyof typeof PHASES
 const retro = (r: R) => id(PHASES[r])
 /** Per retro: a card of the participant, one of the moderator, a group with both, an action, the rows of the participants. */
@@ -18,7 +18,7 @@ const card = (r: R, who: 'participant' | 'moderator' = 'participant') => id(PHAS
 const group = (r: R) => id(PHASES[r] * 100 + 3)
 const action = (r: R) => id(PHASES[r] * 100 + 4)
 const FOREIGN_RETRO = id(30), FOREIGN_CARD = id(3001)
-const GUEST = id(90), NEW = id(99), TPL = id(95)
+const GUEST = id(90), NEW = id(99), TPL = id(95), TPL_MEMBER = id(96)
 const FORMER_CARD = id(6001), FORMER_OLD_CARD = id(6002)
 
 let db: PgReviewDb
@@ -53,7 +53,7 @@ async function seed() {
   }
   await one(`INSERT INTO retros (id, team_id, name, template_type, phase, created_by) VALUES ('${FOREIGN_RETRO}', '${OTHER}', 'Foreign', 'x', 'discuss', '${P.foreign}')`)
   await one(`INSERT INTO retro_cards (id, retro_id, content, column_name, author_id) VALUES ('${FOREIGN_CARD}', '${FOREIGN_RETRO}', 'foreign', 'a', '${P.foreign}')`)
-  await one(`INSERT INTO retro_templates (id, team_id, name, columns, created_by) VALUES ('${TPL}', '${TEAM}', 'T', '[]', '${P.former}')`)
+  await one(`INSERT INTO retro_templates (id, team_id, name, columns, created_by) VALUES ('${TPL}', '${TEAM}', 'T', '[]', '${P.former}'), ('${TPL_MEMBER}', '${TEAM}', 'T', '[]', '${P.member}')`)
   await one(`INSERT INTO invite_links (team_id, token, created_by, expires_at) VALUES ('${TEAM}', 'valid-code', '${P.owner}', now() + interval '1 day'), ('${TEAM}', 'old-code', '${P.owner}', now() - interval '1 day')`)
   // The former member took part in the finished retro: a card, an older one that names the entry too, and two votes.
   const fp = id(PHASES.summary * 100 + 10 + 5)
@@ -133,6 +133,7 @@ const LINES: Line[] = [
   ['A-invite-name-anon', 'yes', 'a signed-out visitor sees the team name behind a valid invitation', as('anon', `SELECT 1 WHERE invite_team_name('valid-code') IS NOT NULL`)],
   ['A-former-action', 'no', 'a former member completes an action', as('former', setAction('summary', 'completed = true'))],
   ['A-former-card', 'no', 'a former member deletes their card in a finished retro', as('former', `DELETE FROM retro_cards WHERE id = '${FORMER_CARD}'`)],
+  ['A-former-delete-actions', 'no', 'a moderator who was removed deletes whatever actions they can reach', [['owner', `DELETE FROM team_members WHERE user_id = '${P.moderator}' AND team_id = '${TEAM}'`], ['moderator', 'DELETE FROM action_items']]],
   // Without a condition the rules for reading are not asked, only those for changing.
   ['A-former-cards-all', 'no', '... or all of their cards', as('former', 'DELETE FROM retro_cards')],
   ['A-former-text-all', 'no', '... or rewrites them', as('former', `UPDATE retro_cards SET content = 'other'`)],
@@ -163,7 +164,7 @@ const LINES: Line[] = [
     ['phase', 'moves the phase', `UPDATE retros SET phase = 'group' WHERE id = '${retro('write')}'`],
     ['all', 'changes any retro', `UPDATE retros SET name = 'x'`],
     ['add', 'adds an action', newAction('discuss')],
-    ['delete', 'deletes actions', 'DELETE FROM action_items'],
+    ['delete', 'deletes an action', `DELETE FROM action_items WHERE id = '${action('discuss')}'`],
     ['handover', 'hands the role on', `SELECT transfer_moderator('${retro('group')}', '${P.participant}')`],
     ['claim', 'takes the role again', `SELECT claim_moderator('${retro('group')}')`],
     ['read', 'reads the board', `SELECT * FROM board_cards('${retro('discuss')}')`],
@@ -172,6 +173,8 @@ const LINES: Line[] = [
     ...(key === 'claim' || key === 'all' ? [] : [[`A-moderator-${key}`, 'yes', `(before that, the moderator ${text})`, as('moderator', sql)] as Line]),
   ]),
   ['A-former-template', 'no', 'a former member deletes their template', as('former', `DELETE FROM retro_templates WHERE id = '${TPL}'`)],
+  ['A-former-template-change', 'no', '... or changes it', as('former', `UPDATE retro_templates SET name = 'x'`)],
+  ['A-former-template-all', 'no', '... or deletes whatever they can reach', as('former', 'DELETE FROM retro_templates')],
   ['A-former-retro', 'no', 'a former member creates a retro in the team', as('former', newRetro({ created_by: `'${P.former}'` }))],
 
   // ---- B. team administration
@@ -245,11 +248,56 @@ const LINES: Line[] = [
   ['F-delete-moderator', 'yes', 'the moderator deletes an action while discussing', as('moderator', `DELETE FROM action_items WHERE id = '${action('discuss')}'`)],
   ['F-delete-participant', 'no', 'a participant deletes an action', as('participant', `DELETE FROM action_items WHERE id = '${action('discuss')}'`)],
 
+  ['F-delete-review', 'yes', '... and one that was carried over, while reviewing', as('moderator', `DELETE FROM action_items WHERE id = '${action('review')}'`)],
+  ['F-add-forged', 'no', 'the moderator adds one in the name of somebody else', as('moderator', newAction('discuss', {}, P.participant))],
+  ['F-add-outsider', 'no', '... for somebody outside the team', as('moderator', newAction('discuss', { assigned_to_user_id: `'${P.outsider}'` }))],
+  ['F-add-former', 'no', '... for somebody who left', as('moderator', newAction('discuss', { assigned_to_user_id: `'${P.former}'` }))],
+  ['F-add-foreign-card', 'no', '... with a card of another team', as('moderator', newAction('discuss', { card_id: `'${FOREIGN_CARD}'` }))],
+  ['F-add-other-card', 'no', '... with a card of another retro', as('moderator', newAction('discuss', { card_id: `'${card('summary')}'` }))],
+  ...(['write', 'vote', 'summary', 'archSummary'] as const).map((r): Line => [`F-add-${r}`, 'no', `the moderator adds one in: ${r}`, as('moderator', newAction(r))]),
+  ...(['write', 'vote', 'summary', 'archSummary', 'archReview'] as const).map((r): Line => [`F-delete-${r}`, 'no', `the moderator deletes one in: ${r}`, as('moderator', `DELETE FROM action_items WHERE id = '${action(r)}'`)]),
+  ...(['member', 'participant', 'moderator', 'owner'] as const).flatMap((a): Line[] => ([
+    ['text', `content = 'other'`], ['author', `created_by = '${P[a]}'`], ['assignee', `assigned_to_user_id = '${P.member}'`], ['card', `card_id = '${card('discuss')}'`], ['time', `created_at = '2020-01-01'`],
+  ] as const).map(([what, set]): Line => [`F-${what}-${a}`, a === 'moderator' && what === 'author' ? 'yes' : 'no', `${a} changes the ${what} of an action${a === 'moderator' && what === 'author' ? ' to what it is already' : ''}`, as(a, setAction('discuss', set))])),
+  ['F-text-with-done', 'no', 'a new text slips through together with completing', as('member', setAction('discuss', `completed = true, content = 'other'`))],
+  ['F-date-participant', 'no', 'a participant changes the due date', as('participant', setAction('discuss', `due_date = '2027-01-01'`))],
+  ['F-date-done', 'no', 'the moderator changes the due date in a finished retro', as('moderator', setAction('summary', `due_date = '2027-01-01'`))],
+  ['F-done-arch', 'no', 'a member completes an action of an archived retro', as('member', setAction('archSummary', 'completed = true'))],
+  ['F-review-arch', 'no', 'an archived retro decides about an action', as('moderator', `SELECT resolve_previous_action_item('${retro('archReview')}', '${action('summary')}', 'done')`)],
+
   // ---- G. finished and archived retros
   ['G-group-live', 'yes', 'a participant renames a group while grouping', as('participant', `UPDATE retro_groups SET name = 'N' WHERE id = '${group('group')}'`)],
   ['G-move-live', 'yes', 'a participant moves a card of somebody else while grouping', as('participant', `UPDATE retro_cards SET column_name = 'b' WHERE id = '${card('group', 'moderator')}'`)],
   ['G-reveal-discuss', 'yes', 'an author reveals themselves while discussing', as('participant', `UPDATE retro_cards SET author_revealed = true WHERE id = '${card('discuss')}'`)],
   ['G-read-arch', 'yes', 'a member reads an archived retro', as('member', `SELECT * FROM board_cards('${retro('archSummary')}')`)],
+  ...(['write', 'vote', 'discuss', 'summary', 'arch', 'archSummary'] as const).flatMap((r): Line[] => [
+    [`G-group-add-${r}`, 'no', `a participant adds a group in: ${r}`, as('participant', `INSERT INTO retro_groups (retro_id, name) VALUES ('${retro(r)}', 'x')`)],
+    [`G-group-name-${r}`, 'no', `a participant renames a group in: ${r}`, as('participant', `UPDATE retro_groups SET name = 'x' WHERE id = '${group(r)}'`)],
+    [`G-group-delete-${r}`, 'no', `a participant deletes a group in: ${r}`, as('participant', `DELETE FROM retro_groups WHERE id = '${group(r)}'`)],
+    [`G-move-${r}`, 'no', `a participant moves a card in: ${r}`, as('participant', `UPDATE retro_cards SET column_name = 'b' WHERE id = '${card(r, 'moderator')}'`)],
+    [`G-ungroup-${r}`, 'no', `a participant takes a card out of its group in: ${r}`, as('participant', `UPDATE retro_cards SET group_id = NULL WHERE id = '${card(r)}'`)],
+  ]),
+  ...(['write', 'group'] as const).flatMap((r): Line[] => [
+    [`G-text-${r}`, 'yes', `an author changes their card in: ${r}`, as('participant', `UPDATE retro_cards SET content = 'x' WHERE id = '${card(r)}'`)],
+    [`G-delete-${r}`, 'yes', `an author deletes their card in: ${r}`, as('participant', `DELETE FROM retro_cards WHERE id = '${card(r)}'`)],
+  ]),
+  ...(['vote', 'discuss', 'summary', 'arch', 'archSummary'] as const).flatMap((r): Line[] => [
+    [`G-text-${r}`, 'no', `an author changes their card in: ${r}`, as('participant', `UPDATE retro_cards SET content = 'x' WHERE id = '${card(r)}'`)],
+    [`G-delete-${r}`, 'no', `an author deletes their card in: ${r}`, as('participant', `DELETE FROM retro_cards WHERE id = '${card(r)}'`)],
+  ]),
+  ...(['summary', 'arch', 'archSummary'] as const).map((r): Line => [`G-reveal-${r}`, 'no', `an author reveals themselves in: ${r}`, as('participant', `UPDATE retro_cards SET author_revealed = true WHERE id = '${card(r)}'`)]),
+  ['G-group-retro', 'no', 'a group moves to another retro', as('participant', `UPDATE retro_groups SET retro_id = '${retro('write')}' WHERE id = '${group('group')}'`)],
+  ...([['name', `name = 'x'`], ['config', `config = '{}'`], ['start', 'phase_started_at = now()'], ['card', `current_discussion_card_id = '${card('summary')}'`]] as const).map(([what, set]): Line =>
+    [`G-retro-${what}`, 'no', `the moderator changes a finished retro: ${what}`, as('moderator', `UPDATE retros SET ${set} WHERE id = '${retro('summary')}'`)]),
+  ['G-retro-name-live', 'yes', '(while it runs they can)', as('moderator', `UPDATE retros SET name = 'x' WHERE id = '${retro('discuss')}'`)],
+  ['G-bring-back', 'yes', 'the creator brings an archived retro back', as('creator', `UPDATE retros SET archived_at = NULL WHERE id = '${retro('archSummary')}'`)],
+
+  // ---- H. templates
+  ['H-template-own', 'yes', 'a member changes their template', as('member', `UPDATE retro_templates SET name = 'x' WHERE id = '${TPL_MEMBER}'`)],
+  ['H-template-delete', 'yes', '... and deletes it', as('member', `DELETE FROM retro_templates WHERE id = '${TPL_MEMBER}'`)],
+  ['H-template-other', 'no', 'a member changes the template of somebody else', as('participant', `UPDATE retro_templates SET name = 'x' WHERE id = '${TPL_MEMBER}'`)],
+  ['H-template-away', 'no', 'a member gives their template to a team they are not in', as('member', `UPDATE retro_templates SET team_id = '${OTHER}' WHERE id = '${TPL_MEMBER}'`)],
+  ['H-template-author', 'no', '... or to somebody else', as('member', `UPDATE retro_templates SET created_by = '${P.owner}' WHERE id = '${TPL_MEMBER}'`)],
 ]
 
 describe('who may do what', () => {

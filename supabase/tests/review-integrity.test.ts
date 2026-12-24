@@ -146,7 +146,7 @@ describe('CR-08: deleting a card', () => {
     expect((await resolve(second.id as string, 'carried', NEXT, MEMBER)).error).toBeNull()
     await withCard(A, second.id as string)
     const before = await db.rows('action_items')
-    await deleteCard()
+    await db.remove('retro_cards', CARD) // by hand: the retro is finished (075)
     expect(await db.rows('action_items')).toEqual(before.map((a) => ([A, second.id].includes(a.id as string) ? unlinked(a) : a)))
   })
   it('keeps the actions and their cards when the author of the cards leaves the team', async () => {

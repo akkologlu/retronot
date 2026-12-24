@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import { createCardWriteQueue, withWriteTimeout } from "@/lib/store/card-write-queue";
+import { refusalText } from "@/lib/refusal";
 import { useRetroStore } from "@/lib/store/retro-store";
 import { createClient } from "@/lib/supabase/client";
 import type { Database } from "@/types/supabase";
@@ -37,12 +38,14 @@ export function saveDueDate(item: ActionItem, dueDate: string | null) {
     supersede: settled,
     run: async () => {
       let saved = false;
+      let reason = "Failed to update due date";
       try {
         const { data, error } = await withWriteTimeout(
           createClient().from("action_items").update({ due_date: dueDate }).eq("id", item.id).select("id"),
         );
         // No row: deleted meanwhile, or this user may no longer change it.
         saved = !error && !!data?.length;
+        reason = refusalText(error, reason);
       } catch {
         // Not sent, or the answer was lost: the next sync shows what was stored.
       }
@@ -52,7 +55,7 @@ export function saveDueDate(item: ActionItem, dueDate: string | null) {
 
       const current = onScreen();
       if (!current) return;
-      if (!saved) toast.error("Failed to update due date");
+      if (!saved) toast.error(reason);
       if (entry !== edit.newest) return;
       // Back to the saved date if this one failed. If it was saved, realtime may
       // have brought the date before it in the meantime. Any other date is
