@@ -26,7 +26,7 @@ export default function CookiePolicyPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Cookie Policy</h1>
-          <p className="text-muted-foreground text-sm">Last updated: December 23, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 24, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -283,7 +283,7 @@ export default function CookiePolicyPage() {
             <p>
               If you have any questions about our use of cookies, please contact us at:
             </p>
-            <ContactEmail kind="privacy" label="Email" missing="not available yet" />
+            <ContactEmail label="Email" />
             <p>
               For more information about how we handle your personal data, please read our{' '}
               <Link
