@@ -26,7 +26,7 @@ export default function PrivacyPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Privacy Policy</h1>
-          <p className="text-muted-foreground text-sm">Last updated: December 23, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 24, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -450,8 +450,7 @@ export default function PrivacyPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot — Privacy Team</p>
-              <ContactEmail kind="privacy" label="Email" missing="not available yet" />
-              <ContactEmail kind="support" label="General" />
+              <ContactEmail label="Email" />
             </div>
           </section>
         </div>

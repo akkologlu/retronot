@@ -28,7 +28,7 @@ export default function KVKKPage() {
           <h1 className="text-4xl font-bold tracking-tight text-foreground">
             KVKK Aydınlatma Metni
           </h1>
-          <p className="text-muted-foreground text-sm">Son güncelleme: 23 Aralık 2026</p>
+          <p className="text-muted-foreground text-sm">Son güncelleme: 24 Aralık 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -50,7 +50,7 @@ export default function KVKKPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot</p>
-              <ContactEmail kind="privacy" label="E-posta" missing="henüz yayımlanmadı" />
+              <ContactEmail label="E-posta" />
               <p className="text-foreground/80">Web: retronot.com</p>
             </div>
           </section>
@@ -398,8 +398,7 @@ export default function KVKKPage() {
             </p>
             <div className="bg-muted/50 rounded-lg p-6 space-y-1">
               <p className="font-medium text-foreground">RetroNot — Kişisel Veri Koruma Birimi</p>
-              <ContactEmail kind="privacy" label="E-posta" missing="henüz yayımlanmadı" />
-              <ContactEmail kind="support" label="Genel" />
+              <ContactEmail label="E-posta" />
             </div>
             <p>
               Kişisel verilerinizin korunmasına ilişkin detaylı bilgi için{' '}

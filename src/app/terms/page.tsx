@@ -26,7 +26,7 @@ export default function TermsPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Terms of Service</h1>
-          <p className="text-muted-foreground text-sm">Last updated: December 23, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 24, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -296,7 +296,7 @@ export default function TermsPage() {
             <p>
               If you have any questions about these Terms, please contact us at:
             </p>
-            <ContactEmail kind="support" label="Email" missing="not available yet" />
+            <ContactEmail label="Email" />
           </section>
         </div>
       </main>
