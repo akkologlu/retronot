@@ -31,7 +31,7 @@
 --     runtime. Checks marked "heuristic" compare definition text; the others
 --     compare catalog structure.
 --
--- Expected state: the 029 baseline (or 001-028) followed by 030-068.
+-- Expected state: the 029 baseline (or 001-028) followed by 030-073.
 -- Keep this file in step with new migrations.
 -- ============================================================================
 
@@ -291,7 +291,15 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        ARRAY['current_user', 'voting_is_open', 'TG_OP'], false, false, '068'),
     -- Called by FN-28 with the rights of the voter, so they need EXECUTE.
     ('FN-29', 'voting_is_open', 'uuid, uuid, uuid', 'p_retro_id uuid, p_participant_id uuid, p_card_id uuid', 'boolean', 'definer', true,
-       ARRAY['auth.uid()', 'for share', 'for no key update', 'archived_at is null', '''vote''', 'retro_cards'], true, true, '068')
+       ARRAY['auth.uid()', 'for share', 'for no key update', 'archived_at is null', '''vote''', 'retro_cards'], true, true, '068'),
+    -- Must run as the caller, like FN-05.
+    ('FN-30', 'protect_card_owner', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'new.author_id = auth.uid()', 'v_allowed := old', 'old.author_id = auth.uid()', 'new is distinct from v_allowed', 'retro_groups'], false, false, '069'),
+    -- The only way to the cards of others while people write, and to authors at any time.
+    ('FN-31', 'board_cards', 'uuid', 'p_retro_id uuid',
+       'TABLE(id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid, author_id uuid, author_revealed boolean, created_at timestamp with time zone)',
+       'definer', true,
+       ARRAY['auth.uid()', 'retro_participants', 'texts_are_open or c.author_id = r.caller', 'author_revealed or c.author_id = r.caller', 'takes_part or (r.in_team and r.texts_are_open)'], true, true, '069')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -308,7 +316,8 @@ expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, sou
     ('TRG-09', 'public', 'retros', 'guard_action_review', 'guard_action_review', true, 20, NULL, '062'),
     ('TRG-10', 'public', 'retros', 'guard_retro_changes', 'guard_retro_changes', true, 16, NULL, '068'),
     -- The name puts it before TRG-02, which counts under the lock this one takes.
-    ('TRG-11', 'public', 'retro_votes', 'a_guard_votes', 'guard_votes', true, 12, NULL, '068')
+    ('TRG-11', 'public', 'retro_votes', 'a_guard_votes', 'guard_votes', true, 12, NULL, '068'),
+    ('TRG-12', 'public', 'retro_cards', 'protect_card_owner', 'protect_card_owner', true, 20, NULL, '069')
 ),
 
 -- Table privileges the application needs as "authenticated" (via PostgREST).
@@ -319,7 +328,7 @@ expected_table_privileges (tbl, privs) AS (
     ('team_members',       ARRAY['SELECT', 'INSERT', 'DELETE']),
     ('retros',             ARRAY['SELECT', 'INSERT', 'UPDATE']),
     ('retro_participants', ARRAY['SELECT', 'INSERT']),
-    ('retro_cards',        ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
+    ('retro_cards',        ARRAY['INSERT', 'DELETE']), -- SELECT and UPDATE of single columns: PRIV-30
     ('retro_groups',       ARRAY['SELECT', 'INSERT', 'UPDATE']),
     ('retro_votes',        ARRAY['SELECT', 'INSERT', 'DELETE']),
     ('action_items',       ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
@@ -442,17 +451,19 @@ policy_refs AS (
   GROUP BY d.objid
 ),
 
--- Policies that ask one of the three functions of migration 064. "ok" means the
+-- Policies that ask one of the functions of migrations 064 and 070. "ok" means the
 -- function still has the properties the policies rely on.
 board_access AS (
   SELECT d.objid AS policy_oid, f.proname,
          f.prosecdef AND 'search_path=""' = ANY (f.proconfig) AND f.prosrc ILIKE '%auth.uid()%'
-           AND f.prosrc ILIKE CASE f.proname WHEN 'my_team_retro_ids' THEN '%team_members%' ELSE '%retro_participants%' END AS ok
+           AND f.prosrc ILIKE CASE f.proname WHEN 'my_team_retro_ids' THEN '%team_members%'
+             WHEN 'my_open_retro_ids' THEN '%retro_participants%r.phase IN (''group'', ''vote'', ''discuss'', ''summary'')%team_members%r.phase IN (''group'', ''vote'', ''discuss'', ''summary'')%'
+             ELSE '%retro_participants%' END AS ok
   FROM pg_depend d
   JOIN pg_proc f ON f.oid = d.refobjid
   JOIN pg_namespace n ON n.oid = f.pronamespace
   WHERE d.classid = 'pg_policy'::regclass AND d.refclassid = 'pg_proc'::regclass AND n.nspname = 'public'
-    AND f.proname IN ('my_retro_ids', 'my_participant_ids', 'my_team_retro_ids')
+    AND f.proname IN ('my_retro_ids', 'my_participant_ids', 'my_team_retro_ids', 'my_open_retro_ids')
 ),
 
 functions AS (
@@ -899,7 +910,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'POL-01', 'policies', 'retro_cards SELECT for team members (056)', 'required',
     CASE WHEN m.by_name THEN 'PASS' WHEN m.by_shape THEN 'WARN' ELSE 'FAIL' END,
-    'permissive SELECT policy "Team members can view cards" referencing retros, team_members and auth.uid(), directly or through my_team_retro_ids() (064)',
+    'permissive SELECT policy "Team members can view cards" referencing retros, team_members and auth.uid(), directly or through my_team_retro_ids() (064) or my_open_retro_ids() (070)',
     CASE WHEN m.by_name THEN 'found; references match'
          WHEN m.by_shape THEN 'a policy with these references exists under another name'
          WHEN m.name_only THEN 'name found; references differ'
@@ -914,7 +925,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
                            AND ((coalesce(pr.tables @> ARRAY['retros', 'team_members'], false)
                                  AND coalesce(pr.uses_auth_uid, false))
                                 OR EXISTS (SELECT 1 FROM board_access b
-                                           WHERE b.policy_oid = p.oid AND b.proname = 'my_team_retro_ids' AND b.ok))) AS shape
+                                           WHERE b.policy_oid = p.oid AND b.proname IN ('my_team_retro_ids', 'my_open_retro_ids') AND b.ok))) AS shape
                 FROM policies p
                 LEFT JOIN policy_refs pr ON pr.policy_oid = p.oid
                WHERE p.tbl = 'retro_cards') p) m
@@ -959,17 +970,19 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'POL-07', 'policies', 'Board policies use the lookup functions (064)', 'required',
     CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN 'PASS' ELSE 'FAIL' END,
-    'the 8 policies of migration 064 ask my_retro_ids, my_participant_ids or my_team_retro_ids (SECURITY DEFINER, empty search_path, auth.uid())',
+    'the 8 policies of migration 064 ask my_retro_ids, my_participant_ids, my_team_retro_ids or, since 070, my_open_retro_ids (SECURITY DEFINER, empty search_path, auth.uid())',
     count(*) FILTER (WHERE b.ok) || ' of 8',
     CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN '' ELSE 'Without them, reading a board, voting and the change feed get slower with every retro ever held. Apply migration 064.' END
   FROM (VALUES
     ('retro_groups', 'Participants can view groups', 'my_retro_ids'), ('retro_votes', 'Participants can view votes', 'my_retro_ids'),
-    ('retro_cards', 'Participants can view cards', 'my_retro_ids'), ('retro_cards', 'Team members can view cards', 'my_team_retro_ids'),
+    ('retro_cards', 'Participants can view cards', 'my_retro_ids'), ('retro_cards', 'Team members can view cards', 'my_open_retro_ids'),
     ('action_items', 'Participants can view action items', 'my_retro_ids'), ('action_items', 'Team members can view action items', 'my_team_retro_ids'),
     ('retro_votes', 'Participants can vote', 'my_participant_ids'), ('retro_votes', 'Participants can retract votes', 'my_participant_ids')
   ) AS e (tbl, polname, fn)
   LEFT JOIN policies p ON p.tbl = e.tbl AND p.polname = e.polname
-  LEFT JOIN board_access b ON b.policy_oid = p.oid AND b.proname = e.fn
+  LEFT JOIN board_access b ON b.policy_oid = p.oid
+    -- Whether 070 is there is for POL-11 to say.
+    AND (b.proname = e.fn OR e.fn = 'my_open_retro_ids' AND b.proname = 'my_team_retro_ids')
 
   UNION ALL
   SELECT 'POL-08', 'policies', 'Nobody joins a team without an invitation or a retro link (065)', 'required',
@@ -994,6 +1007,53 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   FROM (SELECT p.polname, pg_get_expr(q.polqual, q.polrelid) LIKE '%auth.uid()%' OR pg_get_expr(q.polqual, q.polrelid) LIKE '%is_team_member(%' AS asks_caller
         FROM pg_policy q JOIN policies p ON p.oid = q.oid
         WHERE p.tbl = 'invite_links' AND p.polpermissive AND p.polcmd IN ('r', '*')) x
+
+  UNION ALL
+  SELECT 'POL-10', 'policies', 'Only the author can delete a card (054)', 'required',
+    CASE WHEN count(*) = 1 AND bool_and(x.polname = 'Authors can delete own cards' AND x.rule = '(author_id = auth.uid())') THEN 'PASS' ELSE 'FAIL' END,
+    'exactly one permissive DELETE policy on retro_cards, "Authors can delete own cards", comparing author_id with auth.uid()',
+    coalesce(string_agg('"' || x.polname || '"', ', ' ORDER BY x.polname), 'none'),
+    CASE WHEN count(*) = 1 AND bool_and(x.polname = 'Authors can delete own cards' AND x.rule = '(author_id = auth.uid())') THEN ''
+         ELSE 'Permissive policies are combined with OR, so another one can let people delete the cards of others; protect_card_owner() (069) does not look at deleting. See migration 054.' END
+  FROM (SELECT p.polname, pg_get_expr(q.polqual, q.polrelid) AS rule
+        FROM pg_policy q JOIN policies p ON p.oid = q.oid
+        WHERE p.tbl = 'retro_cards' AND p.polpermissive AND p.polcmd IN ('d', '*')) x
+
+  UNION ALL
+  SELECT 'POL-11', 'policies', 'While people write, a card is read by its author only (070)', 'required',
+    CASE WHEN x.others = 0 AND x.own AND x.open THEN 'PASS' ELSE 'FAIL' END,
+    'exactly two permissive SELECT policies on retro_cards: one''s own cards in one''s retros, and the cards of my_open_retro_ids()',
+    CASE WHEN x.own THEN 'own cards: as expected' ELSE 'own cards: missing or wider' END
+      || CASE WHEN x.open THEN '; open retros: as expected' ELSE '; open retros: missing or wider' END || '; others: ' || x.others,
+    CASE WHEN x.others = 0 AND x.own AND x.open THEN ''
+         ELSE 'Permissive policies are combined with OR. With another one, the table and the change feed give people the texts of others while they write. Apply migration 070.' END
+  FROM (SELECT
+          count(*) FILTER (WHERE q.polname NOT IN ('Participants can view cards', 'Team members can view cards')) AS others,
+          coalesce(bool_or(q.polname = 'Participants can view cards' AND q.rule = '((author_id = ( SELECT auth.uid() AS uid)) AND (retro_id IN ( SELECT my_retro_ids() AS my_retro_ids)))'), false) AS own,
+          coalesce(bool_or(q.polname = 'Team members can view cards' AND q.rule = '(retro_id IN ( SELECT my_open_retro_ids() AS my_open_retro_ids))'
+            AND EXISTS (SELECT 1 FROM board_access b WHERE b.policy_oid = q.oid AND b.proname = 'my_open_retro_ids' AND b.ok)), false) AS open
+        FROM (SELECT p.oid, p.polname, replace(pg_get_expr(o.polqual, o.polrelid), 'public.', '') AS rule
+              FROM policies p JOIN pg_policy o ON o.oid = p.oid
+              WHERE p.tbl = 'retro_cards' AND p.polpermissive AND p.polcmd IN ('r', '*')) q) x
+
+  UNION ALL
+  SELECT 'POL-13', 'policies', 'Only participants join the live channel of a retro (073)', 'required',
+    CASE WHEN count(*) FILTER (WHERE x.good) = 2 AND count(*) = 2 THEN 'PASS' ELSE 'FAIL' END,
+    'exactly two policies on realtime.messages, for SELECT and INSERT to authenticated, and both ask my_retro_ids()',
+    coalesce(string_agg('"' || x.polname || '"' || CASE WHEN x.good THEN '' ELSE ' (unexpected)' END, ', ' ORDER BY x.polname), 'none'),
+    CASE WHEN count(*) FILTER (WHERE x.good) = 2 AND count(*) = 2 THEN ''
+         WHEN count(*) FILTER (WHERE NOT x.good) > 0 THEN 'Policies are combined with OR, so another one can let more people in. Review it; 073 repairs its own two.'
+         ELSE 'The application uses private channels: without these policies nobody can join one, and boards follow the database with the poll only. Apply migration 073.' END
+  FROM (
+    SELECT q.polname, q.polpermissive AND q.polcmd = e.cmd::"char" AND q.polroles = ARRAY[(SELECT authenticated_oid FROM roles)]
+      AND EXISTS (SELECT 1 FROM pg_depend d JOIN fn ON fn.oid = d.refobjid
+                  WHERE d.classid = 'pg_policy'::regclass AND d.objid = q.oid AND fn.nspname = 'public' AND fn.proname = 'my_retro_ids')
+      AND pg_get_expr(coalesce(q.polqual, q.polwithcheck), q.polrelid) LIKE '%topic()%' AS good
+    FROM pg_policy q
+    JOIN rel r ON r.oid = q.polrelid AND r.nspname = 'realtime' AND r.relname = 'messages'
+    LEFT JOIN (VALUES ('Participants can listen to their retro', 'r'), ('Participants can send to their retro', 'a')) AS e (polname, cmd)
+      ON e.polname = q.polname
+  ) x
 
   UNION ALL
   SELECT 'POL-04', 'policies', 'Every application table except retro_presence has policies', 'required',
@@ -1176,9 +1236,23 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     -- Only in the incremental history (002-022).
     -- action_review_paused: supabase/operations, reported by CAR-04.
     AND p.proname NOT IN ('action_review_paused', 'can_view_participants', 'can_view_retro', 'get_user_team_ids', 'is_team_owner', 'handle_group_dissolution')
-    -- Migration 064, as long as they answer about the caller only (see POL-07).
-    AND NOT (p.proname IN ('my_retro_ids', 'my_participant_ids', 'my_team_retro_ids') AND p.pronargs = 0
+    -- Migrations 064 and 070, as long as they answer about the caller only (see POL-07 and POL-11).
+    AND NOT (p.proname IN ('my_retro_ids', 'my_participant_ids', 'my_team_retro_ids', 'my_open_retro_ids') AND p.pronargs = 0
              AND 'search_path=""' = ANY (coalesce(p.proconfig, '{}')) AND p.prosrc ILIKE '%auth.uid()%')
+
+  UNION ALL
+  SELECT 'POL-12', 'policies', 'Cards are taken while people write, and those on their way when writing ends (071)', 'required',
+    CASE WHEN x.others = 0 AND x.own THEN 'PASS' ELSE 'FAIL' END,
+    'exactly one permissive INSERT policy on retro_cards: participants, in writing or in the first 15 seconds of grouping',
+    CASE WHEN x.own THEN 'as expected' ELSE 'missing or different' END || '; others: ' || x.others,
+    CASE WHEN x.others > 0 THEN 'Permissive policies are combined with OR: with another one, cards can be added at other times. Review it.'
+         WHEN NOT x.own THEN 'A card sent just before writing ends is refused, or cards are taken at other times. Apply migration 071.' ELSE '' END
+  FROM (SELECT count(*) FILTER (WHERE p.polname <> 'Participants can create cards') AS others,
+          coalesce(bool_or(p.polname = 'Participants can create cards' AND p.polcmd = 'a'
+            AND regexp_replace(replace(pg_get_expr(o.polwithcheck, o.polrelid), 'public.', ''), '\s+', ' ', 'g')
+              = '((EXISTS ( SELECT 1 FROM retro_participants rp WHERE ((rp.retro_id = retro_cards.retro_id) AND (rp.user_id = auth.uid())))) AND (EXISTS ( SELECT 1 FROM retros r WHERE ((r.id = retro_cards.retro_id) AND ((r.phase = ''write''::text) OR ((r.phase = ''group''::text) AND ((r.phase_started_at >= (now() - ''00:00:15''::interval)) AND (r.phase_started_at <= (now() + ''00:00:05''::interval)))))))))'), false) AS own
+        FROM policies p JOIN pg_policy o ON o.oid = p.oid
+        WHERE p.tbl = 'retro_cards' AND p.polpermissive AND p.polcmd IN ('a', '*')) x
 
   UNION ALL
   SELECT 'PRIV-' || lpad(t.ord::text, 2, '0'), 'privileges', 'Table privileges of authenticated on public.' || e.tbl, 'required',
@@ -1195,6 +1269,23 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   FROM expected_table_privileges e
   JOIN tables t ON t.tbl = e.tbl
   CROSS JOIN roles r
+
+  UNION ALL
+  SELECT 'PRIV-30', 'privileges', 'Column privileges of the API roles on public.retro_cards (070)', 'required',
+    CASE WHEN x.roles < 2 THEN 'UNKNOWN' WHEN x.wrong IS NULL THEN 'PASS' ELSE 'FAIL' END,
+    'anon and authenticated read every column except content, author_id and participant_id, and change content, column_name, group_id and author_revealed only',
+    CASE WHEN x.roles < 2 THEN 'roles missing' ELSE coalesce(x.wrong, 'as expected') END,
+    CASE WHEN x.wrong IS NULL THEN '' ELSE 'More: people learn who wrote a card, can find out by trying, or get texts from the change feed that were removed before writing ended. Less: the application cannot read or save cards. A new column needs a decision and a grant. Apply migration 070.' END
+  FROM (
+    SELECT count(DISTINCT c.oid) AS roles,
+      string_agg(c.rolname || ' ' || w.privilege || CASE WHEN w.has THEN ': too much, ' ELSE ': missing, ' END || w.col, '; ' ORDER BY c.rolname, w.privilege, w.col) FILTER (WHERE w.has <> w.wanted) AS wrong
+    FROM pg_roles c
+    LEFT JOIN LATERAL (
+      SELECT k.privilege, a.attname::text AS col, has_column_privilege(c.oid, a.attrelid, a.attnum, k.privilege) AS has, a.attname = ANY (k.cols) AS wanted
+      FROM (VALUES ('SELECT', ARRAY['id', 'retro_id', 'column_name', 'group_id', 'author_revealed', 'created_at']),
+                   ('UPDATE', ARRAY['content', 'column_name', 'group_id', 'author_revealed'])) AS k (privilege, cols)
+      JOIN pg_attribute a ON a.attrelid = to_regclass('public.retro_cards') AND a.attnum > 0 AND NOT a.attisdropped) w ON true
+    WHERE c.rolname IN ('anon', 'authenticated')) x
 
   -- Realtime ------------------------------------------------------------------------------
   UNION ALL
@@ -1290,6 +1381,12 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     'the API sees the current schema',
     'not visible from SQL',
     'After schema changes the API may need a schema reload. This script does not send one.'
+
+  UNION ALL
+  SELECT 'LIM-03', 'limits', 'Realtime: "Allow public access"', 'informational', 'UNKNOWN',
+    'off, once no tab uses the application from before 073',
+    'not visible from SQL',
+    'Dashboard > Realtime > Settings. See docs/realtime-access.md.'
 )
 
 SELECT check_id, category, check_name, requirement, status, expected, actual, recommendation

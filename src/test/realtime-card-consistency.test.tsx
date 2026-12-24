@@ -3019,3 +3019,312 @@ describe('votes on the other screens', () => {
     expect(store().votes).toEqual([vote('v0')])
   })
 })
+
+// ---------------------------------------------------------------- one's own and the others' cards
+
+describe('texts are open from grouping on, and an author is known once revealed', () => {
+  /** A row the way realtime delivers it: without its author and its text. */
+  const delivered = (over: Partial<CardRow> & { id: string }) => {
+    const { author_id, participant_id, content, ...row } = card(over.id, over)
+    void author_id; void participant_id; void content
+    return row as Row
+  }
+  const theirs = (over: Partial<CardRow> = {}) => card('c1', { author_id: OTHER, content: 'their text', ...over })
+  const cardReads = () => server.requests.filter((t) => t === 'retro_cards').length
+  /** What the page knows at the start: what board_cards() gave the server. */
+  const open = async (cards: CardRow[], phase: string) => {
+    seed(RETRO_A, cards, phase)
+    useRetroStore.setState({ cards: cards.map(asBoardCard(ME, server.db.retros) as never) })
+    mountHook()
+    await flush()
+    server.requests.length = 0
+  }
+
+  it('going back to writing takes the texts of others out of the page, in the same step, and keeps one\'s own', async () => {
+    await open([theirs(), card('mine', { content: 'my text' })], 'group')
+    expect(byId('c1')?.content).toBe('their text')
+    const seen: string[] = []
+    const stop = useRetroStore.subscribe((s) => { if (s.retro?.phase === 'write') seen.push(JSON.stringify(s)) })
+    phaseEvent('write')
+    await flush()
+    stop()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.join()).not.toContain('their text')
+    expect([ids(), byId('mine')?.content]).toEqual([['c1', 'mine'], 'my text'])
+  })
+
+  it('an answer from before that, and a late row, bring no text back', async () => {
+    await open([theirs()], 'group')
+    server.held.add('retro_cards')
+    await tick(POLL_INTERVALS.healthyFullMs) // this read still finds the text
+    phaseEvent('write')
+    server.held.clear()
+    await release('retro_cards')
+    expect(byId('c1')?.content).toBe('')
+    channel().db('retro_cards', 'UPDATE', delivered({ id: 'c1', content: 'their text', column_name: 'Stop' }), { id: 'c1' })
+    channel().db('retro_cards', 'UPDATE', theirs() as Row, { id: 'c1' }) // with its author, as before
+    await tick(100)
+    expect(JSON.stringify(store().cards)).not.toMatch(/their text|000000000002/)
+  })
+
+  it('when writing ends, one read brings the texts at once, and nothing counts as missed', async () => {
+    await open([theirs(), card('mine')], 'write')
+    expect(byId('c1')).toMatchObject({ content: '', author_id: null })
+    phaseEvent('group')
+    await flush()
+    expect(byId('c1')).toMatchObject({ content: 'their text', author_id: null })
+    expect(cardReads()).toBe(1)
+    const m = mark()
+    await tick(60_000)
+    expect(pollsSince(m)).toEqual({ full: 3, retro: 3 }) // still the healthy schedule
+  })
+
+  it('texts that did not come are asked for again, cards only, and not for ever', async () => {
+    await open([theirs()], 'write')
+    server.failing.set('retro_cards', new Set(Array.from({ length: 50 }, (_, i) => i + 1)))
+    phaseEvent('group')
+    await flush()
+    expect(byId('c1')?.content).toBe('')
+    server.requests.length = 0
+    await tick(2_000)
+    expect(server.requests).toEqual(['retro_cards'])
+    await tick(4_000)
+    await tick(8_000)
+    await tick(1_000)
+    expect(cardReads()).toBeLessThanOrEqual(3)
+    server.failing.clear()
+    await tick(POLL_INTERVALS.healthyFullMs)
+    expect(byId('c1')?.content).toBe('their text')
+  })
+
+  it('cards that others write are found by the regular read without counting as missed', async () => {
+    await open([], 'write')
+    server.db.retro_cards.push(theirs() as Row)
+    await poll()
+    expect(byId('c1')).toMatchObject({ content: '', author_id: null })
+    const m = mark()
+    await tick(60_000)
+    expect(pollsSince(m)).toEqual({ full: 3, retro: 3 })
+  })
+
+  it('a missed change of somebody else\'s card still does count, once the texts are open', async () => {
+    await open([theirs()], 'group')
+    serverUpdate('c1', { group_id: 'g1' })
+    await poll()
+    await tick(DRIFT_CONFIRM_MS)
+    const m = mark()
+    await tick(20_000)
+    expect(pollsSince(m).full).toBe(4) // every 5 s
+  })
+
+  it('a card announced while people write costs one read of the cards, not of everything', async () => {
+    await open([], 'write')
+    await tick(1_000)
+    channel().broadcast('card_sync', { action: 'insert', card: { id: REAL, retro_id: RETRO_A, column_name: 'Start', content: '' } })
+    expect(byId(REAL)).toMatchObject({ column_name: 'Start', content: '', author_id: null, author_revealed: false })
+    server.db.retro_cards.push(theirs({ id: REAL }) as Row)
+    server.requests.length = 0
+    await tick(BROADCAST_GRACE_MS)
+    expect(server.requests.filter((t) => t !== 'retros')).toEqual(['retro_cards'])
+    expect(store().cardSync.placeholders).toEqual({})
+  })
+
+  it('a card written in another tab is recognised as one\'s own after one read, and so is an edit made there', async () => {
+    seed(RETRO_A, [])
+    await mountBoard()
+    server.requests.length = 0
+    channel().broadcast('card_sync', { action: 'insert', card: { id: 'c9', retro_id: RETRO_A, column_name: 'Start', content: '' } })
+    server.db.retro_cards.push(card('c9', { column_name: 'Start', content: 'from the other tab' }) as Row)
+    channel().db('retro_cards', 'INSERT', delivered({ id: 'c9', column_name: 'Start', content: 'from the other tab' }))
+    await tick(100)
+    expect(screen.getByText('from the other tab')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit card' })).toBeInTheDocument()
+    expect(cardReads()).toBe(1)
+    serverUpdate('c9', { content: 'edited there' })
+    channel().db('retro_cards', 'UPDATE', delivered({ id: 'c9', column_name: 'Start' }), delivered({ id: 'c9', column_name: 'Start' }))
+    await tick(100)
+    expect(screen.getByText('edited there')).toBeInTheDocument()
+    expect(cardReads()).toBe(2)
+  })
+
+  it('a revealed author arrives with one read, however it is announced', async () => {
+    await open([theirs()], 'discuss')
+    serverUpdate('c1', { author_revealed: true })
+    channel().broadcast('card_reveal', { card_id: 'c1' })
+    channel().db('retro_cards', 'UPDATE', delivered({ id: 'c1', content: 'their text', author_revealed: true }), { id: 'c1' })
+    await tick(200)
+    expect(byId('c1')).toMatchObject({ author_id: OTHER, author_revealed: true })
+    channel().broadcast('card_reveal', { card_id: 'c1' })
+    await tick(200)
+    expect(cardReads()).toBe(1)
+  })
+
+  it('a notice alone reveals nobody', async () => {
+    await open([theirs()], 'discuss')
+    channel().broadcast('card_reveal', { card_id: 'c1' })
+    channel().broadcast('card_reveal', {})
+    await tick(200)
+    expect(byId('c1')).toMatchObject({ author_id: null, author_revealed: false })
+  })
+
+  it('notices repeated without a reveal do not make the page read again and again; the row still does at once', async () => {
+    await open([theirs()], 'discuss')
+    for (let i = 0; i < 40; i++) {
+      channel().broadcast('card_reveal', { card_id: 'c1' })
+      channel().broadcast('card_reveal', { card_id: `unknown-${i}` })
+      await tick(100)
+    }
+    expect(cardReads()).toBe(1)
+    serverUpdate('c1', { author_revealed: true })
+    channel().db('retro_cards', 'UPDATE', delivered({ id: 'c1', content: 'their text', author_revealed: true }), { id: 'c1' })
+    await tick(100)
+    expect(byId('c1')?.author_id).toBe(OTHER)
+  })
+
+  it('a read that breaks off does not stop the later ones', async () => {
+    await open([theirs(), theirs({ id: 'c2' })], 'discuss')
+    server.throwNext.add('retro_cards')
+    channel().broadcast('card_reveal', { card_id: 'c1' })
+    await tick(200)
+    serverUpdate('c2', { author_revealed: true })
+    channel().broadcast('card_reveal', { card_id: 'c2' })
+    await tick(200)
+    expect(byId('c2')?.author_id).toBe(OTHER)
+  })
+
+  it('several revealed together are read together; a failed read is made up for by the regular one', async () => {
+    await open([theirs(), theirs({ id: 'c2' }), theirs({ id: 'c3' })], 'discuss')
+    server.throwNext.clear()
+    server.failing.set('retro_cards', new Set(Array.from({ length: 20 }, (_, i) => i + 1)))
+    for (const id of ['c1', 'c2', 'c3']) { serverUpdate(id, { author_revealed: true }); channel().broadcast('card_reveal', { card_id: id }) }
+    await tick(200)
+    expect(cardReads()).toBe(1)
+    server.failing.clear()
+    await poll()
+    expect(store().cards.map((c) => c.author_id)).toEqual([OTHER, OTHER, OTHER])
+  })
+
+  it('an author once known is not lost to a row, an edit or an older read', async () => {
+    await open([theirs({ author_revealed: true }), card('mine')], 'discuss')
+    channel().db('retro_cards', 'UPDATE', delivered({ id: 'c1', content: 'their text', author_revealed: true, group_id: 'g' }), { id: 'c1' })
+    channel().db('retro_cards', 'UPDATE', delivered({ id: 'mine', group_id: 'g' }), { id: 'mine' })
+    await tick(200)
+    expect([byId('c1')?.author_id, byId('mine')?.author_id, byId('mine')?.group_id]).toEqual([OTHER, ME, 'g'])
+    expect(cardReads()).toBe(0)
+  })
+})
+
+describe('rows bring no text: what is saved now is read', () => {
+  const row = (over: Partial<CardRow> & { id: string }) => {
+    const { author_id, participant_id, content, ...rest } = card(over.id, over)
+    void author_id; void participant_id; void content
+    return rest as Row
+  }
+  const reads = () => server.requests.filter((t) => t === 'retro_cards').length
+  const open = async (phase: string, cards = [card('c1', { author_id: OTHER, content: 'final text' })]) => {
+    seed(RETRO_A, cards, phase)
+    useRetroStore.setState({ cards: cards.map(asBoardCard(ME, server.db.retros) as never) })
+    mountHook()
+    await flush()
+    server.requests.length = 0
+  }
+
+  it('an edit saved at the last moment reaches the others as it was saved, with one read each', async () => {
+    await open('group')
+    serverUpdate('c1', { content: 'corrected' })
+    channel().db('retro_cards', 'UPDATE', row({ id: 'c1' }), row({ id: 'c1' }))
+    await tick(100)
+    expect(byId('c1')?.content).toBe('corrected')
+    expect(reads()).toBe(1)
+  })
+
+  it('several edits in a row end with the last one', async () => {
+    await open('group')
+    server.held.add('retro_cards')
+    serverUpdate('c1', { content: 'second' })
+    channel().db('retro_cards', 'UPDATE', row({ id: 'c1' }), row({ id: 'c1' }))
+    await tick(60) // this read finds the second version
+    serverUpdate('c1', { content: 'third' })
+    channel().db('retro_cards', 'UPDATE', row({ id: 'c1' }), row({ id: 'c1' }))
+    server.held.clear()
+    await release('retro_cards')
+    await tick(100)
+    expect(byId('c1')?.content).toBe('third')
+  })
+
+  it('grouping, moving and leaving a group keep the text and read nothing', async () => {
+    await open('group')
+    channel().db('retro_cards', 'UPDATE', row({ id: 'c1', group_id: 'g1' }), row({ id: 'c1' }))
+    channel().db('retro_cards', 'UPDATE', row({ id: 'c1', column_name: 'Stop' }), row({ id: 'c1', group_id: 'g1' }))
+    await tick(200)
+    expect(byId('c1')).toMatchObject({ content: 'final text', column_name: 'Stop', group_id: null })
+    expect(reads()).toBe(0)
+  })
+
+  it('a card that arrives after writing ended gets its text; a deleted one stays away', async () => {
+    await open('group', [])
+    server.db.retro_cards.push(card('late', { author_id: OTHER, content: 'late text' }) as Row)
+    channel().db('retro_cards', 'INSERT', row({ id: 'late' }))
+    await tick(100)
+    expect(byId('late')?.content).toBe('late text')
+    server.held.add('retro_cards')
+    channel().db('retro_cards', 'UPDATE', row({ id: 'late' }), row({ id: 'late' }))
+    await tick(60)
+    serverDelete('late')
+    channel().db('retro_cards', 'DELETE', undefined, { id: 'late' })
+    server.held.clear()
+    await release('retro_cards')
+    expect(byId('late')).toBeUndefined()
+  })
+
+  it('a card known from its announcement alone gets its text when the row arrives after writing ended', async () => {
+    await open('group', [])
+    useRetroStore.getState().applyBroadcastCard(card('c5', { author_id: null, content: '' }) as never)
+    server.db.retro_cards.push(card('c5', { author_id: OTHER, content: 'announced before' }) as Row)
+    channel().db('retro_cards', 'INSERT', row({ id: 'c5' }))
+    await tick(100)
+    expect(byId('c5')?.content).toBe('announced before')
+    expect(reads()).toBe(1)
+  })
+
+  it('without 070 the row still brings the text itself', async () => {
+    await open('group')
+    channel().db('retro_cards', 'UPDATE', card('c1', { author_id: OTHER, content: 'corrected' }) as Row, row({ id: 'c1' }))
+    await tick(100)
+    expect(byId('c1')?.content).toBe('corrected')
+    expect(reads()).toBe(0)
+  })
+})
+
+describe('what a card tells the others before it is saved', () => {
+  it('its column only; the typing indicator has an id for this one text, which ends with the card', async () => {
+    seed(RETRO_A, [])
+    let n = 0
+    vi.mocked(globalThis.crypto.randomUUID).mockImplementation(() => `00000000-0000-4000-8000-0000000001${String(++n).padStart(2, '0')}` as never)
+    h.createCard.mockImplementation(async (_r: string, content: string, _c: string, id: string) => ({ card: card(id, { content }) }))
+    await mountBoard()
+    await addCardViaUi('one')
+    await addCardViaUi('two')
+    const sent = channel().sent.map((m) => [m.event, m.payload] as const)
+    expect(sent.map(([event]) => event)).toEqual(['typing', 'card_sync', 'typing', 'card_sync'])
+    const typing = sent.filter(([e]) => e === 'typing').map(([, p]) => p.user_id)
+    const cards = sent.filter(([e]) => e === 'card_sync').map(([, p]) => p)
+    expect(new Set(typing).size).toBe(2)
+    expect(cards.map((p) => p.draft_id)).toEqual(typing)
+    for (const p of cards) expect(Object.keys(p.card as object).sort()).toEqual(['column_name', 'content', 'id', 'retro_id'])
+    expect(JSON.stringify(sent)).not.toMatch(new RegExp(`${ME}|one"|two"`))
+  })
+
+  it('receiving: the indicator goes when its card arrives, also from a tab that still names the writer', async () => {
+    seed(RETRO_A, [])
+    await mountBoard()
+    const typing = (user_id: string) => channel().broadcast('typing', { user_id, draft: { column: 'Start', length: 3 } })
+    typing('one-text'); typing(OTHER)
+    expect(screen.getAllByText('Someone is typing...')).toHaveLength(2)
+    channel().broadcast('card_sync', { action: 'insert', draft_id: 'one-text', card: { id: 'n1', retro_id: RETRO_A, column_name: 'Start', content: '' } })
+    expect(screen.getAllByText('Someone is typing...')).toHaveLength(1)
+    channel().broadcast('card_sync', { action: 'insert', card: card('n2', { author_id: OTHER, content: '' }) })
+    expect(screen.queryByText('Someone is typing...')).toBeNull()
+    expect(JSON.stringify(store().cards)).not.toContain(OTHER)
+  })
+})

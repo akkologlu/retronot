@@ -1,4 +1,6 @@
-# Migrations 063 and 064
+# Realtime: who receives what
+
+## Rows of the database: migrations 063 and 064
 
 `063` corrects the SELECT rule of `retro_groups`: before it, each group change made
 the change feed fail. `064` lets 8 rules of cards, groups, votes and action items
@@ -12,3 +14,70 @@ are reserved for the action item review and are not needed here. To undo, run
 `rollback_063_group_changes.sql`. On a database built from the 029 baseline, 064
 stops with an error and changes nothing, because rules it alters do not exist
 there.
+
+## The live channel of a retro: migration 073
+
+Each open retro uses one private channel, `retro:<id>` (`src/lib/realtime/retro-channel.ts`):
+
+| What | How | Who decides |
+|---|---|---|
+| changed rows | Postgres Changes | the rules of each table, for every row and listener |
+| typing, announced cards and votes, the card under discussion, suggested groups | Broadcast | `073`, when somebody joins |
+| who is online | Presence | `073`, when somebody joins |
+
+`073` adds two rules to `realtime.messages`, one for listening and one for sending. They let in
+whoever has a row in `retro_participants` for that retro. Not enough: the address, being in the
+team, having been a participant. Visitors without a login never get in. Opening a retro creates the
+row before the page connects, so people who come later or through a link need nothing else.
+
+**There is no way around it in the application.** If the private channel is refused, the page goes
+on with the poll and says Reconnecting…. Do not add a public channel as a fallback: it would be
+another room with the same name, open to everybody.
+
+**What arrives is not trusted.** Whoever is in the retro can send any message to it, also in the
+name of somebody else: Realtime does not say who sent it. So a message only changes what is shown for a
+moment. Rows decide about cards, votes, the phase and the moderator, and the database decides who
+may change them (`068`). An announced discussion card that no row confirms is looked up after 3.5 s.
+Messages contain no card text and no author; keep it that way.
+
+### When access ends
+
+Realtime asks the rules when a connection joins, and again when it brings a new login token. In
+between it remembers the answer.
+
+| After somebody was removed from the team | |
+|---|---|
+| Changed rows, and everything read from the database | end at once |
+| The page of the application | leaves the retro within seconds: it notices that its own row is gone |
+| A changed client that keeps its connection | goes on hearing and sending messages of the channel until its token is renewed or runs out: at most the lifetime of a token, one hour by default |
+| Joining again | refused at once |
+
+Signing out ends the channel of every open tab of that browser at once. A shorter hour would need a shorter
+token lifetime (Authentication settings), which affects the whole project.
+
+When a renewed token is refused, or the check fails for a moment, the server closes the channel and
+the Supabase library does not join it again. The application opens it again after 5 s.
+
+### Putting it into operation
+
+The order matters, because nobody can join a private channel before `073`:
+
+1. `supabase/checks/988_private_channels_preflight.sql`: go on only if the first row says `GO`.
+2. `supabase/migrations/073_private_retro_channels.sql`. The application from before is not affected.
+   The preflight then says `IN PLACE`, and `POL-13` of the readiness check passes.
+3. Deploy the application.
+4. When no tab uses the version from before any more: Dashboard > Realtime > Settings >
+   turn **Allow public access** off. This disconnects everybody once; pages reconnect by themselves.
+   Pages from before step 3 cannot reconnect, and follow the database with the poll until they are loaded again.
+
+| | without 073 | with 073, public access on | with 073, public access off |
+|---|---|---|---|
+| Application before 073 | works | works | rows by the poll only; no typing indicator, nobody known to be online |
+| Application with private channels | rows by the poll only; no typing indicator, nobody known to be online | works | works |
+
+While both versions are open in the same retro, each sees only its own people as online, and no
+typing or announcements of the other. Saved changes reach both. The moderator role cannot be taken
+over by mistake: `claim_moderator` looks at the moderator's heartbeat in the database.
+
+To go back, in this order: turn **Allow public access** on, deploy the version from before, and
+only then, if at all, run `supabase/operations/rollback_073_private_channels.sql`.

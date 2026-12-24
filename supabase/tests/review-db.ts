@@ -45,22 +45,32 @@ export class PgReviewDb extends ReviewDbBase {
         case 'in': return `${col} = ANY(${p(f.value)})`
       }
     }
+    // Like the API: only the columns asked for, so only those have to be readable.
+    const row = (alias: string, columns: string) => {
+      const plain = columns.replace(/\w+(![\w]+)?\([^)]*\)/g, '').split(',').map((c) => c.trim()).filter(Boolean)
+      return !plain.length || plain.includes('*') ? `to_jsonb(${alias})` : `jsonb_build_object(${plain.map((c) => `'${c}', ${alias}.${c}`)})`
+    }
+    const embed = (table: string) => new RegExp(`\\b${table}(?:![\\w]+)?\\(([^)]*)\\)`).exec(q.columns)?.[1] ?? '*'
+    const returned = () => (q.returning ? ` RETURNING ${row('t', q.columns)} AS r` : '')
     const conditions = () => (q.filters.length ? ` WHERE ${q.filters.map(where).join(' AND ')}` : '')
     let text: string
     let countText = ''
-    if (q.op === 'rpc') text = `SELECT public.${q.table}(${Object.entries(q.payload!).map(([k, v]) => `${k} => ${p(v)}`)}) AS r`
-    else if (q.op === 'insert') text = `INSERT INTO public.${q.table} AS t (${Object.keys(q.payload!)}) VALUES (${Object.values(q.payload!).map(p)})${q.returning ? ' RETURNING to_jsonb(t) AS r' : ''}`
-    else if (q.op === 'update') text = `UPDATE public.${q.table} AS t SET ${Object.entries(q.payload!).map(([k, v]) => `${k} = ${p(v)}`)}${conditions()}${q.returning ? ' RETURNING to_jsonb(t) AS r' : ''}`
-    else if (q.op === 'delete') text = `DELETE FROM public.${q.table} AS t${conditions()}${q.returning ? ' RETURNING to_jsonb(t) AS r' : ''}`
+    if (q.op === 'rpc' && q.table === 'board_cards') {
+      const from = `FROM public.board_cards(${Object.entries(q.payload!).map(([k, v]) => `${k} => ${p(v)}`)}) t${conditions()}`
+      text = `SELECT to_jsonb(t) AS r ${from}`
+    } else if (q.op === 'rpc') text = `SELECT public.${q.table}(${Object.entries(q.payload!).map(([k, v]) => `${k} => ${p(v)}`)}) AS r`
+    else if (q.op === 'insert') text = `INSERT INTO public.${q.table} AS t (${Object.keys(q.payload!)}) VALUES (${Object.values(q.payload!).map(p)})${returned()}`
+    else if (q.op === 'update') text = `UPDATE public.${q.table} AS t SET ${Object.entries(q.payload!).map(([k, v]) => `${k} = ${p(v)}`)}${conditions()}${returned()}`
+    else if (q.op === 'delete') text = `DELETE FROM public.${q.table} AS t${conditions()}${returned()}`
     else {
       const embeds = embedded(q).map(([table]) => {
         const key = q.table === 'action_items' ? FKS[table] : 'user_id'
-        return ` || jsonb_build_object('${table}', (SELECT to_jsonb(e) FROM public.${table} e WHERE e.id = t.${key}))`
+        return ` || jsonb_build_object('${table}', (SELECT ${row('e', embed(table))} FROM public.${table} e WHERE e.id = t.${key}))`
       }).join('')
       const from = `FROM public.${q.table} t${conditions()}`
       countText = `SELECT count(*)::int AS n ${from}`
       const order = q.order.map((o) => `t.${o.column} ${o.ascending ? 'ASC' : 'DESC'}`).join(', ')
-      text = `SELECT to_jsonb(t)${embeds} AS r ${from}${order ? ` ORDER BY ${order}` : ''}${q.limit !== undefined ? ` LIMIT ${q.limit}` : ''}`
+      text = `SELECT ${row('t', q.columns)}${embeds} AS r ${from}${order ? ` ORDER BY ${order}` : ''}${q.limit !== undefined ? ` LIMIT ${q.limit}` : ''}`
     }
     const c = await this.pool.connect()
     try {
@@ -70,7 +80,7 @@ export class PgReviewDb extends ReviewDbBase {
       const count = q.count ? ((await c.query(countText, values)).rows[0].n as number) : null
       const data = q.head ? null : (await c.query(text, values)).rows.map((x) => x.r)
       await c.query('COMMIT')
-      return { data: q.op === 'rpc' ? data![0] : q.op === 'select' || q.returning ? data : null, error: null, count }
+      return { data: q.op === 'rpc' && q.table !== 'board_cards' ? data![0] : q.op === 'select' || q.op === 'rpc' || q.returning ? data : null, error: null, count }
     } catch (e) {
       await c.query('ROLLBACK')
       return { data: null, error: { message: (e as Error).message, code: (e as { code: string }).code } }

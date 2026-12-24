@@ -33,7 +33,7 @@ Phase transitions are controlled by the **retro creator** (moderator) via the `a
 
 ### Realtime
 
-`useRetroRealtime` subscribes to Supabase Realtime postgres_changes for all retro tables, plus Presence for who is online. The write phase broadcasts "someone is typing" on the first key and then at most every 6 seconds (`src/lib/typing-signal.ts`), never per keystroke: every signal is delivered to everybody. State lives in Zustand (`useRetroStore`). A 5-second polling fallback handles any missed events.
+`useRetroRealtime` subscribes to Supabase Realtime postgres_changes for all retro tables, plus Presence for who is online, on one private channel for each retro that only its participants can join (`docs/realtime-access.md`). The write phase broadcasts "someone is typing" on the first key and then at most every 6 seconds (`src/lib/typing-signal.ts`), never per keystroke: every signal is delivered to everybody. State lives in Zustand (`useRetroStore`). A 5-second polling fallback handles any missed events.
 
 ### Auth
 
