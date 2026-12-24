@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   usePresenceStore.setState({ presence: 'synced' })
   useRetroStore.setState({
+    userId: 'u1',
     participants: ['u1', 'u2', 'u3'].map((user_id, i) => ({
       id: `p${i}`, user_id, online: i === 0, joined_at: `2026-01-01T00:0${i}:00Z`, users: { full_name: user_id },
     })) as never,

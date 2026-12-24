@@ -65,6 +65,10 @@ interface RetroState {
   actionItems: ActionItem[];
   participantUsers: Record<string, ParticipantUser>;
 
+  /** Who is looking, as checked by the server. Set and cleared together with the retro. */
+  userId: string | null;
+  setUserId: (userId: string) => void;
+
   setRetro: (retro: Retro) => void;
   /**
    * Applies a row from realtime. A row of an earlier visit of a phase arrived
@@ -169,6 +173,7 @@ interface RetroState {
 
 const initialState = {
   retro: null,
+  userId: null,
   phaseRequest: null,
   unsettledVisit: null,
   localDiscussionCard: null,
@@ -504,6 +509,8 @@ export const useRetroStore = create<RetroState>((setState, get) => {
     if (taken.length) set({ unsavedTexts: unsavedTexts.filter((t) => !mine(t)) });
     return taken;
   },
+
+  setUserId: (userId) => set({ userId }),
 
   setDraft: (userId, draft) =>
     set((state) => {

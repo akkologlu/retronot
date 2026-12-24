@@ -28,7 +28,7 @@ const setup = (phase: string, cards: object[], moderator = READER) => {
   s.setRealtimeChannel({ state: 'joined', send: async (m: (typeof sent)[number]) => { sent.push(m); return 'ok' } } as never)
 }
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
-const show = async (ui: React.ReactElement, me: string) => { h.me = me; const { container } = render(ui); await flush(); return container }
+const show = async (ui: React.ReactElement, me: string) => { h.me = me; useRetroStore.getState().setUserId(me); const { container } = render(ui); await flush(); return container }
 
 beforeEach(() => { useRetroStore.getState().reset(); sent.length = 0; h.createCard.mockReset() })
 afterEach(cleanup)

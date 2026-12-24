@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type KeyboardEvent } from 'react'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,7 @@ const CARD_MAX = 1000
 // snapshot or realtime event settle it.
 const NETWORK_ERROR = "Couldn't reach the server. Check your connection."
 const NOT_SAVED = "Your card wasn't saved. Check your connection and try again."
+const NOT_SENT = "Your card wasn't sent, because the page is still loading. Try again in a moment."
 const SAVE_UNCONFIRMED = "Couldn't confirm your card was saved. It will disappear if it wasn't."
 
 const KeptText = z.object({
@@ -38,6 +39,16 @@ const KeptText = z.object({
 type KeptText = z.infer<typeof KeptText>
 
 type CreateResult = { outcome: MutationOutcome; saved?: CardRow; message?: string; writingOver?: boolean }
+
+/**
+ * Enter sends, Shift+Enter is a new line. The Enter that picks a word in an input
+ * method (Safari: only key code 229) belongs to that, and a held key sends once.
+ */
+function onEnter(e: KeyboardEvent, send: () => void) {
+  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  if (!e.repeat) send()
+}
 
 const SHOWN_OF_TEXT = 140
 
@@ -60,7 +71,7 @@ function offerCopy(message: string, content: string) {
 }
 
 export default function WritePhase() {
-  const { retro, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
+  const { retro, userId, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
   const [newCardContent, setNewCardContent] = useState('')
   const [activeColumn, setActiveColumn] = useState<string | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
@@ -68,7 +79,6 @@ export default function WritePhase() {
   // Texts brought back by a reload, offered one after another.
   const [waitingBoxes, setWaitingBoxes] = useState<KeptText['boxes']>([])
   const [waitingEdits, setWaitingEdits] = useState<KeptText['edits']>([])
-  const [user, setUser] = useState<{ id: string } | null>(null)
   const [typing] = useState(() => createTypingSignal(() => useRetroStore.getState().realtimeChannel))
 
   const openEdit = (next?: KeptText['edits'][number]) => {
@@ -94,7 +104,7 @@ export default function WritePhase() {
   // and own cards and edits whose saving had not been confirmed.
   const currentText = () => {
     const unsaved = cards
-      .filter((c) => user && c.author_id === user.id && c.content && (cardSync.pending[c.id]?.creating || cardSync.placeholders[c.id]))
+      .filter((c) => userId && c.author_id === userId && c.content && (cardSync.pending[c.id]?.creating || cardSync.placeholders[c.id]))
       .map((c) => ({ column: c.column_name, content: c.content, id: c.id }))
     const box = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent }] : []
     const boxes = [...box, ...waitingBoxes, ...unsaved]
@@ -114,7 +124,7 @@ export default function WritePhase() {
     if (!editingCardId && edits.length) openEdit(edits.shift())
     setWaitingEdits(edits)
   }
-  useKeptText({ userId: user?.id ?? null, visit: retro, schema: KeptText, current: currentText, restore: restoreText })
+  useKeptText({ userId, visit: retro, schema: KeptText, current: currentText, restore: restoreText })
 
   // Texts that were not saved, or not sent when the phase ended, are offered as
   // soon as there is a box for them: now, or when the retro is back in writing.
@@ -123,49 +133,47 @@ export default function WritePhase() {
   useEffect(() => {
     latest.current = {
       offer: () => {
-        if (!user || !retro) return
-        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, user.id).map(({ column, content }) => ({ column, content }))
+        if (!userId || !retro) return
+        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, userId).map(({ column, content }) => ({ column, content }))
         if (!boxes.length) return
         if (!(activeColumn && newCardContent)) openBox(boxes.shift())
         setWaitingBoxes([...waitingBoxes, ...boxes])
       },
       leave: () => {
-        if (!user || !retro) return
+        if (!userId || !retro) return
         const open = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent }] : []
         useRetroStore.getState().keepUnsavedTexts(
-          [...open, ...waitingBoxes].map(({ column, content }) => ({ retroId: retro.id, userId: user.id, column, content })),
+          [...open, ...waitingBoxes].map(({ column, content }) => ({ retroId: retro.id, userId, column, content })),
         )
       },
     }
   })
-  const userId = user?.id
   useEffect(() => { if (userId && unsavedTexts.length) latest.current.offer() }, [userId, unsavedTexts])
   useEffect(() => () => latest.current.leave(), [])
 
   const supabase = createClient()
 
-  useEffect(() => {
-    let cancelled = false
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!cancelled) setUser(user)
-    })
-    return () => { cancelled = true }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // A second Enter or click before the page has caught up still sees the text that
+  // was just sent. It is that same submission, not another one.
+  const sending = useRef(false)
+  useEffect(() => { sending.current = false })
 
   if (!retro) return null
 
   const config = parseRetroConfig(retro.config)
   const columns = TEMPLATE_COLUMNS[retro.template_type] || config.customColumns || ['Column 1', 'Column 2', 'Column 3']
-  const isOwner = user && (retro.moderator_id ?? retro.created_by) === user.id
+  const isOwner = !!userId && (retro.moderator_id ?? retro.created_by) === userId
 
   const sendCardSync = (payload: Record<string, unknown>) => {
     realtimeChannel?.send({ type: 'broadcast', event: 'card_sync', payload })
   }
 
   const handleAddCard = async (column: string) => {
+    if (sending.current) return
     const parsed = CardContentSchema.safeParse(newCardContent)
     if (!parsed.success) { toast.error(parsed.error.issues[0].message); return }
-    if (!user) return
+    if (!userId) { toast.error(NOT_SENT); return }
+    sending.current = true
 
     // The card keeps this id once saved, so every copy of it (broadcast,
     // realtime row, poll, action result) refers to the same card.
@@ -175,7 +183,7 @@ export default function WritePhase() {
       retro_id: retro.id,
       content: parsed.data,
       column_name: column,
-      author_id: user.id,
+      author_id: userId,
       participant_id: null,
       group_id: null,
       author_revealed: false,
@@ -196,7 +204,7 @@ export default function WritePhase() {
     } finally {
       const { live, saved } = useRetroStore.getState().settleCardCreate(token, save.outcome, save.saved)
       if (live && !saved && save.outcome === 'failed') {
-        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId: user.id, column, content: parsed.data }])
+        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId, column, content: parsed.data }])
         if (save.writingOver || useRetroStore.getState().retro?.phase !== 'write') offerCopy(save.message ?? NOT_SAVED, parsed.data)
         else toast.error(save.message ?? NOT_SAVED)
         // Notify others to remove the card
@@ -346,7 +354,7 @@ export default function WritePhase() {
                 {cards
                   .filter((c) => c.column_name === column)
                   .map((card) => {
-                    const isMyCard = user && card.author_id === user.id
+                    const isMyCard = !!userId && card.author_id === userId
                     // Not while the card is still being saved or deleted, nor
                     // while its save is unconfirmed.
                     const pending = cardSync.pending[card.id]
@@ -371,7 +379,7 @@ export default function WritePhase() {
                                   className="min-h-[60px] text-sm"
                                   autoFocus
                                   onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleEditCard(card.id) }
+                                    onEnter(e, () => handleEditCard(card.id))
                                     if (e.key === 'Escape') closeEdit()
                                   }}
                                 />
@@ -461,12 +469,7 @@ export default function WritePhase() {
                     onBlur={() => typing.stop()}
                     className="min-h-[80px]"
                     autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault()
-                        handleAddCard(column)
-                      }
-                    }}
+                    onKeyDown={(e) => onEnter(e, () => handleAddCard(column))}
                   />
                   <div className="flex items-center justify-between">
                     <span className={`text-xs ${newCardContent.length >= CARD_MAX ? 'text-destructive' : 'text-muted-foreground'}`}>

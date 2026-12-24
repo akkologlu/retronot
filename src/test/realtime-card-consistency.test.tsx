@@ -23,6 +23,7 @@ import { useRetroStore } from '@/lib/store/retro-store'
 import { asBoardCard } from './helpers/board-cards'
 import { BROADCAST_GRACE_MS, MAX_TRACKED_ENTRIES } from '@/lib/store/card-sync'
 import { DRIFT_CONFIRM_MS, DRIFT_WINDOW_MS } from '@/lib/realtime/poll-schedule'
+import { useEffect } from 'react'
 import WritePhase from '@/components/retro/phases/write-phase'
 import { CARD_WRITE_TIMEOUT_MS, cardWriteQueue } from '@/lib/store/card-write-queue'
 import type { Database } from '@/types/supabase'
@@ -332,11 +333,12 @@ function mountHook(retroId = RETRO_A) {
 
 function Board({ retroId }: { retroId: string }) {
   useRetroRealtime(retroId, ME)
+  useEffect(() => store().setUserId(ME), [retroId]) // as RetroInitializer does
   return <WritePhase />
 }
 async function mountBoard(retroId = RETRO_A) {
   const view = render(<Board retroId={retroId} />)
-  await flush() // auth.getUser
+  await flush()
   return view
 }
 

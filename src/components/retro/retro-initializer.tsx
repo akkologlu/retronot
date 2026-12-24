@@ -37,6 +37,7 @@ export default function RetroInitializer({
 }: RetroInitializerProps) {
   const {
     setRetro,
+    setUserId,
     setParticipants,
     setCards,
     setGroups,
@@ -45,6 +46,9 @@ export default function RetroInitializer({
     setParticipantUsers,
     realtimeChannel,
   } = useRetroStore()
+
+  // The server has checked who this is: no screen has to ask, and wait, again.
+  useEffect(() => { setUserId(userId) }, [setUserId, userId, retro.id])
 
   useEffect(() => {
     setRetro(retro)
