@@ -139,7 +139,7 @@ describe('without the question', () => {
     render(news(null))
     const dialog = await opened()
     expect(dialog).not.toHaveTextContent('Get notified')
-    expect(dialog).toHaveTextContent('Faster retros')
+    expect(dialog).toHaveTextContent('Follow up on action items')
   })
 })
 
@@ -164,27 +164,27 @@ describe('the pictures', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     render(dialog())
     const order = [pressed()]
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       await pass(3_600)
       order.push(pressed())
     }
-    expect(order.map(([text]) => NEWS.features.findIndex(({ title }) => text!.startsWith(title)))).toEqual([0, 1, 2, 3, 0, 0, 0])
+    expect(order.map(([text]) => NEWS.features.findIndex(({ title }) => text!.startsWith(title)))).toEqual([0, 1, 0, 0, 0])
   })
 
   it('stay with the one that was chosen', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     render(dialog())
-    fireEvent.click(screen.getByRole('button', { name: /Faster retros/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Follow up/ }))
     await pass(10_000)
-    expect(pressed()).toEqual([expect.stringContaining('Faster retros')])
+    expect(pressed()).toEqual([expect.stringContaining('Follow up')])
   })
 
   it('follow the mouse once it moves, not one that rests where the window opens', () => {
     render(dialog())
-    const votes = screen.getByRole('button', { name: /Faster retros/ })
-    fireEvent.pointerEnter(votes, { pointerType: 'mouse' })
+    const second = screen.getByRole('button', { name: /Follow up/ })
+    fireEvent.pointerEnter(second, { pointerType: 'mouse' })
     expect(pressed()).toEqual([expect.stringContaining('Get notified')])
-    fireEvent(votes, Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }))
-    expect(pressed()).toEqual([expect.stringContaining('Faster retros')])
+    fireEvent(second, Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }))
+    expect(pressed()).toEqual([expect.stringContaining('Follow up')])
   })
 })

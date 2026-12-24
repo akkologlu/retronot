@@ -19,16 +19,6 @@ export const NEWS = {
       title: 'Follow up on action items',
       text: 'Review what’s still open from your last retro before you start writing.',
     },
-    {
-      scene: 'votes',
-      title: 'Faster retros',
-      text: 'Retros open quicker, and everyone sees your votes almost at once.',
-    },
-    {
-      scene: 'leave',
-      title: 'Leave when you need to',
-      text: 'There’s a leave button now. If the moderator leaves, someone else takes over.',
-    },
   ],
 } as const
 

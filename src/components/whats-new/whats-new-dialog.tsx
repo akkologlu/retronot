@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion'
-import { BellRing, ListChecks, Loader2, LogOut, Sparkles, X, Zap, type LucideIcon } from 'lucide-react'
+import { BellRing, ListChecks, Loader2, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
@@ -13,8 +13,6 @@ import { SCENES } from './scenes'
 const LOOKS: Record<SceneName, { icon: LucideIcon; tile: string }> = {
   notify: { icon: BellRing, tile: 'bg-amber-400/15 text-amber-600 dark:text-amber-400' },
   actions: { icon: ListChecks, tile: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400' },
-  votes: { icon: Zap, tile: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
-  leave: { icon: LogOut, tile: 'bg-rose-500/15 text-rose-600 dark:text-rose-400' },
 }
 
 const SCENE_MS = 3_600
@@ -68,7 +66,7 @@ export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: 
           <div className="relative flex flex-col overflow-hidden bg-[#0F172A] text-white">
             <div aria-hidden="true" className="absolute -left-16 -top-16 h-56 w-56 rounded-full bg-indigo-500/40 blur-3xl" />
             <div aria-hidden="true" className="absolute -bottom-20 -right-12 h-56 w-56 rounded-full bg-amber-400/25 blur-3xl" />
-            <div aria-hidden="true" className="relative h-44 max-md:[@media(max-height:700px)]:h-36 md:h-auto md:flex-1">
+            <div aria-hidden="true" className="relative h-44 max-md:[@media(max-height:700px)]:h-36 md:h-auto md:min-h-56 md:flex-1">
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={features[shown].scene}
@@ -92,13 +90,13 @@ export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: 
                 What’s new in RetroNot
               </DialogTitle>
               <DialogDescription className="text-sm text-slate-300">
-                A few things that make your next retro better.
+                Made to keep your team on track.
               </DialogDescription>
             </div>
           </div>
 
           <div className="flex min-w-0 flex-col">
-            <ul className="space-y-1 p-3 md:px-4 md:pb-4 md:pt-12">
+            <ul className="space-y-2 p-3 md:my-auto md:px-4 md:pt-12">
               {features.map((feature, index) => {
                 const { icon: Icon, tile } = LOOKS[feature.scene]
                 const active = index === shown

@@ -3,7 +3,7 @@
 /** Small pictures for the "What's new" window. Decoration: the text next to them says it all. */
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
-import { Bell, Check, Crown } from 'lucide-react'
+import { Bell, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { SceneName } from '@/lib/whats-new'
 
@@ -20,14 +20,6 @@ const Lines = ({ widths }: { widths: string[] }) => (
     ))}
   </div>
 )
-
-function Face({ name, className }: { name: string; className: string }) {
-  return (
-    <span className={cn('flex h-14 w-14 items-center justify-center rounded-full text-lg font-semibold text-white ring-4 ring-[#0F172A]', className)}>
-      {name}
-    </span>
-  )
-}
 
 /** A notification lands on the notes. */
 function Notify() {
@@ -112,62 +104,4 @@ function Actions() {
   )
 }
 
-/** Votes from several people arrive in quick succession. */
-function Votes() {
-  const colors = ['bg-indigo-500', 'bg-rose-500', 'bg-emerald-600', 'bg-indigo-500', 'bg-sky-600', 'bg-rose-500']
-  return (
-    <div className="relative">
-      <motion.div className="absolute -right-10 -top-5" initial={{ rotate: 0 }} animate={{ rotate: 9 }} transition={SPRING}>
-        <Note className="h-28 w-36 bg-amber-300/60" />
-      </motion.div>
-      <motion.div initial={{ rotate: 0, y: 12 }} animate={{ rotate: -4, y: 0 }} transition={SPRING}>
-        <Note className="w-48 bg-amber-400 p-4">
-          <p className="mb-4 text-sm font-semibold">Pair more often</p>
-          <div className="flex items-center">
-            {colors.map((color, i) => (
-              <motion.span
-                key={i}
-                className={cn('-mr-1 h-5 w-5 rounded-full ring-2 ring-amber-400', color)}
-                initial={{ scale: 0, y: -28 }}
-                animate={{ scale: 1, y: 0 }}
-                transition={{ ...SPRING, delay: 0.4 + i * 0.11 }}
-              />
-            ))}
-            <motion.span
-              className="ml-auto text-sm font-bold"
-              initial={{ opacity: 0, scale: 0.5 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ ...SPRING, delay: 1.15 }}
-            >
-              +6
-            </motion.span>
-          </div>
-        </Note>
-      </motion.div>
-    </div>
-  )
-}
-
-/** One person leaves, and the crown goes to the next. */
-function Leave() {
-  return (
-    <div className="relative flex gap-5 pt-9">
-      <motion.div animate={{ opacity: 0.3, y: 10 }} initial={{ opacity: 1, y: 0 }} transition={{ delay: 0.8, duration: 0.5 }}>
-        <Face name="A" className="bg-indigo-500" />
-      </motion.div>
-      <Face name="B" className="bg-emerald-600" />
-      <Face name="C" className="bg-rose-500" />
-      {/* 76px: a face and the gap to the next one. */}
-      <motion.div
-        className="absolute left-3.5 top-0"
-        initial={{ x: 0, y: 0, rotate: 0 }}
-        animate={{ x: [0, 38, 76], y: [0, -16, 0], rotate: [0, 14, 0] }}
-        transition={{ delay: 1, duration: 0.6, ease: 'easeInOut' }}
-      >
-        <Crown className="h-7 w-7 fill-amber-400 text-amber-400" />
-      </motion.div>
-    </div>
-  )
-}
-
-export const SCENES: Record<SceneName, () => ReactNode> = { notify: Notify, actions: Actions, votes: Votes, leave: Leave }
+export const SCENES: Record<SceneName, () => ReactNode> = { notify: Notify, actions: Actions }
