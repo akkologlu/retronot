@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { useRetroStore } from "@/lib/store/retro-store";
+import { LOCAL_DISCUSSION_CARD_GUARD_MS, useRetroStore } from "@/lib/store/retro-store";
 import { usePresenceStore } from "@/lib/store/presence-store";
 import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
@@ -9,6 +9,7 @@ import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { feedCard, placeholderFor, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
+import { privateRetroChannel, readSuggestions, readTyping } from "@/lib/realtime/retro-channel";
 import {
   DRIFT_CONFIRM_MS,
   DRIFT_WINDOW_MS,
@@ -33,8 +34,8 @@ type PresenceEntry = {
 function presentUserIds(channel: RealtimeChannel) {
   return Object.values(channel.presenceState())
     .flat()
-    .map((entry) => (entry as PresenceEntry).user_id)
-    .filter((uid): uid is string => !!uid);
+    .map((entry) => (entry as PresenceEntry)?.user_id)
+    .filter((uid): uid is string => typeof uid === "string" && !!uid);
 }
 
 // The safety poll follows an adaptive schedule (poll-schedule.ts). A poll that
@@ -61,6 +62,15 @@ const MAX_TEXT_RETRIES = 3;
 const OFFLINE_GRACE_MS = 5_000;
 /** Waits before another try when the server did not take note of this user's presence. */
 const TRACK_RETRY_MS = 5_000;
+/**
+ * The server checks the access again whenever the connection brings a new token.
+ * If that fails it closes the channel, and the library does not join it again.
+ */
+const REOPEN_MS = 5_000;
+/** An announced discussion card that no row confirms within this time: the database is asked. */
+const DISCUSSION_CONFIRM_MS = LOCAL_DISCUSSION_CARD_GUARD_MS + 500;
+/** The page is told at most this often that this user is not a participant. */
+const ACCESS_LOST_MS = 30_000;
 
 // An unmount may be followed by a remount (Back can briefly leave the retro
 // route), so the away signal waits and is cancelled if the retro mounts again.
@@ -73,7 +83,8 @@ const pendingAway = new Map<string, ReturnType<typeof setTimeout>>();
 // without one until the next regular beat.
 const FOLLOW_UP_BEATS_MS = [2_000, 6_000];
 
-export function useRetroRealtime(retroId: string, userId?: string) {
+/** `onAccessLost`: a read says that this user does not take part in the retro (any more). */
+export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?: () => void) {
   const supabase = createClient();
 
   const {
@@ -97,10 +108,13 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     applyServerRetro,
     setLocalDiscussionCard,
     setDraft,
+    setSuggestions,
     setRealtimeChannel,
     reset,
   } = useRetroStore();
 
+  const accessLost = useRef(onAccessLost);
+  useEffect(() => { accessLost.current = onAccessLost; });
   // This user's tabs in the retro, as presence lists them; null while unknown.
   const ownTabs = useRef<number | null>(null);
   // Whether a user counts as online, for participant rows that arrive.
@@ -117,6 +131,8 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     subscribed: () => void;
     /** Realtime sent a retro row that seems outdated: the database decides. */
     checkRetro: () => void;
+    /** This user's participant row was deleted: the database is asked. */
+    checkAccess: () => void;
     inputsChanged: () => void;
     /** A realtime event for a row: its new values, or null for a deletion. */
     noteEvent: (key: string, row: object | null) => void;
@@ -147,8 +163,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         deleted ? null : (row ?? null),
       );
     };
-    const channel = supabase.channel(`retro:${retroId}`);
-    setRealtimeChannel(channel);
+    // The channel in use; another one takes its place when the server closes it.
+    let channel: RealtimeChannel;
+    let reopenTimer: ReturnType<typeof setTimeout> | undefined;
+    // What an announcement says stands until the database has had its say.
+    let discussionTimer: ReturnType<typeof setTimeout> | undefined;
 
     // Rows do not say who wrote a card, nor what it says. Where that matters, for
     // a card this user wrote or changed in another tab, one whose text changed
@@ -274,7 +293,9 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         trackTimer = setTimeout(() => { if (current()) void track(); }, TRACK_RETRY_MS);
     };
 
-    channel
+    // Whoever is in the retro can send anything here: what arrives in a broadcast
+    // or in presence is checked for its shape, and changes only what is shown.
+    const listen = (current: RealtimeChannel) => current
       .on(
         "postgres_changes",
         {
@@ -356,8 +377,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
               .participants.find((p) => p.id === row.id);
             updateParticipant({ ...row, online: existing?.online ?? isOnline.current(row.user_id) });
           }
-          if (payload.eventType === "DELETE")
-            removeParticipant((payload.old as Partial<ParticipantRow>).id!);
+          if (payload.eventType === "DELETE") {
+            const mine = useRetroStore.getState().participants.find((p) => p.id === changed.id)?.user_id === userId;
+            if (userId && mine) pollControl.current?.checkAccess();
+            else removeParticipant(changed.id);
+          }
         },
       )
       .on(
@@ -402,6 +426,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         },
         (payload) => {
           noteEvent("retros", payload);
+          clearTimeout(discussionTimer);
           if (!applyServerRetro(payload.new as RetroRow)) pollControl.current?.checkRetro();
         },
       )
@@ -424,14 +449,11 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         },
       )
       .on("broadcast", { event: "typing" }, ({ payload }) => {
-        const { user_id, draft } = payload as {
-          user_id: string;
-          draft: { column: string; length: number } | null;
-        };
-        showDraft(user_id, draft ?? null);
+        const typing = readTyping(payload);
+        if (typing) showDraft(typing.id, typing.draft);
       })
       .on("broadcast", { event: "card_sync" }, ({ payload }) => {
-        const { action, card: announcedCard, cardId, oldId, draft_id } = payload as {
+        const { action, card: announcedCard, cardId, oldId, draft_id } = (payload ?? {}) as {
           action: "insert" | "update" | "delete" | "replace";
           card?: Partial<CardRow>;
           cardId?: string;
@@ -448,7 +470,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           // The card takes the place of the typing indicator for its text. Older
           // tabs name the writer instead.
           const draft = draft_id ?? announcedCard?.author_id;
-          if (draft) showDraft(draft, null);
+          if (typeof draft === "string") showDraft(draft, null);
         }
         if (action === "update" && card) applyBroadcastCard(card);
         if (action === "delete" && cardId) applyBroadcastCardDelete(cardId);
@@ -465,11 +487,21 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           addVote({ id, card_id, retro_id: retroId, participant_id: null, created_at: new Date().toISOString() }, "notice");
       })
       .on("broadcast", { event: "discussion_card" }, ({ payload }) => {
-        const { card_id } = payload as { card_id: string };
-        setLocalDiscussionCard(card_id);
+        const { card_id } = (payload ?? {}) as { card_id?: unknown };
+        const { cards, retro } = useRetroStore.getState();
+        if (card_id !== null && !cards.some((c) => c.id === card_id)) return;
+        setLocalDiscussionCard(card_id as string | null);
+        // Normally the row follows at once, or is here already.
+        clearTimeout(discussionTimer);
+        if (retro?.current_discussion_card_id === card_id) return;
+        discussionTimer = setTimeout(() => pollControl.current?.checkRetro(), DISCUSSION_CONFIRM_MS);
+      })
+      .on("broadcast", { event: "ai_suggestions" }, ({ payload }) => {
+        const suggestions = readSuggestions(payload);
+        if (suggestions) setSuggestions(suggestions);
       })
       .on("broadcast", { event: "card_reveal" }, ({ payload }) => {
-        const { card_id } = payload as { card_id: string };
+        const { card_id } = (payload ?? {}) as { card_id?: unknown };
         // Whether it is revealed, and by whom, is for the database to say.
         if (typeof card_id !== "string" || isRevealed(card_id)) return;
         if (Date.now() - (noticedAt.get(card_id) ?? -Infinity) < REVEAL_NOTICE_MS) return;
@@ -478,12 +510,13 @@ export function useRetroRealtime(retroId: string, userId?: string) {
       })
       .on("presence", { event: "join" }, ({ newPresences }) => {
         (newPresences as PresenceEntry[]).forEach((p) => {
-          if (p.user_id && p.draft) showDraft(p.user_id, p.draft);
+          const typing = readTyping(p);
+          if (typing?.draft) showDraft(typing.id, typing.draft);
         });
       })
       .on("presence", { event: "leave" }, ({ leftPresences }) => {
         (leftPresences as PresenceEntry[]).forEach((p) => {
-          if (p.user_id) showDraft(p.user_id, null);
+          if (typeof p.user_id === "string") showDraft(p.user_id, null);
         });
       })
       // Follows every list and every change, after its joins and leaves.
@@ -492,7 +525,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         updatePresence();
       })
       .subscribe(async (status) => {
-        if (!active) return;
+        if (!active || current !== channel) return;
         if (status === "SUBSCRIBED") {
           // Events sent before (or while the channel was down) never reach
           // this client: the poll catches up at once on every (re)join.
@@ -504,11 +537,25 @@ export function useRetroRealtime(retroId: string, userId?: string) {
           listed = false;
           updatePresence();
           pollControl.current?.inputsChanged();
+          if (status === "CLOSED") {
+            clearTimeout(reopenTimer);
+            reopenTimer = setTimeout(open, REOPEN_MS);
+          }
         }
       });
+    // Always the private channel: whoever is refused has the poll, and what the
+    // database lets them read.
+    const open = () => {
+      channel = privateRetroChannel(supabase, retroId);
+      setRealtimeChannel(channel);
+      listen(channel);
+    };
+    open();
 
     return () => {
       active = false;
+      clearTimeout(reopenTimer);
+      clearTimeout(discussionTimer);
       unsubscribeClaim();
       claim.stop();
       window.removeEventListener("online", updatePresence);
@@ -586,6 +633,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
     let fullWanted = false;
     let wantedCatchUp = false;
     let triggerQueued = false;
+    let accessLostAt = -Infinity;
     // Drift: changes realtime should have delivered.
     let driftUntil = 0;
     let driftTimer: ReturnType<typeof setTimeout> | null = null;
@@ -808,6 +856,15 @@ export function useRetroRealtime(retroId: string, userId?: string) {
         .abortSignal(signal);
       if (!live()) return;
       progress();
+      // Everybody on this page has a row of their own. Without it the user was
+      // removed or is signed out, and the other lists would come back empty.
+      if (serverParticipants && userId && !serverParticipants.some((p) => p.user_id === userId)) {
+        if (Date.now() - accessLostAt >= ACCESS_LOST_MS) {
+          accessLostAt = Date.now();
+          accessLost.current?.();
+        }
+        return;
+      }
       if (serverParticipants) {
         const { participants: current } = useRetroStore.getState();
         // Reported by realtime while this list was read: the event is newer.
@@ -1071,6 +1128,7 @@ export function useRetroRealtime(retroId: string, userId?: string) {
 
     pollControl.current = {
       checkRetro: () => (inFlight ? trigger(false) : void run("retro", false)),
+      checkAccess: () => trigger(false),
       subscribed: () => {
         suspects.clear(); // whatever was missed meanwhile is expected now
         trigger(true);

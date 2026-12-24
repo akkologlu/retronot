@@ -58,7 +58,7 @@ export function placeholderFor(card: Partial<CardRow>, retroId: string): CardRow
   if (typeof card?.id !== "string" || typeof card.column_name !== "string") return null;
   return {
     id: card.id,
-    retro_id: card.retro_id ?? retroId,
+    retro_id: retroId,
     column_name: card.column_name,
     content: "",
     author_id: null,

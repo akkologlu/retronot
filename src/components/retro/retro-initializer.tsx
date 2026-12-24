@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { useRetroRealtime } from '@/hooks/use-retro-realtime'
+import { useSameAccount } from '@/hooks/use-same-account'
 import { useBlockBackNavigation } from '@/hooks/use-block-back-navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/supabase'
@@ -74,8 +75,12 @@ export default function RetroInitializer({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retro.id])
 
-  // Start Realtime Subscription
-  useRetroRealtime(retro.id, userId)
+  const router = useRouter()
+  useSameAccount(userId)
+
+  // Start Realtime Subscription. Who was removed from the team, or signed out, gets
+  // the page that the server has for them, and with that this subscription ends.
+  useRetroRealtime(retro.id, userId, () => router.refresh())
 
   // Track presence so online/offline status works for all phases (including lobby)
   useEffect(() => {
@@ -85,7 +90,6 @@ export default function RetroInitializer({
 
   // Handle Phase Redirection
   const { retro: currentRetro } = useRetroStore()
-  const router = useRouter()
   const pathname = usePathname()
   const previousPhaseRef = useRef<string | null>(null)
 
