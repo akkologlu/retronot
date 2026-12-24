@@ -11,7 +11,8 @@ const ME = 'u1'
 const START = '2026-01-01T10:00:00.000Z'
 const LATER = '2026-01-01T10:20:00.000Z'
 const h = vi.hoisted(() => ({ create: vi.fn(), getUser: vi.fn() }))
-const signIn = (id: string | null) => h.getUser.mockImplementation(async () => ({ data: { user: id && { id } } }))
+let me: string | null
+const signIn = (id: string | null) => { me = id; h.getUser.mockImplementation(async () => ({ data: { user: id && { id } } })) }
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser: h.getUser } }) }))
 vi.mock('@/app/actions/card', () => ({ createCard: h.create, updateCardContent: () => new Promise(() => {}) }))
 vi.mock('@/app/actions/retro', () => ({ setDiscussionCard: async () => ({ success: true }) }))
@@ -29,6 +30,7 @@ async function open(Phase: () => React.ReactNode, more: { cards?: object[]; id?:
   useRetroStore.getState().reset()
   useRetroStore.getState().beginCardSync('r1')
   useRetroStore.setState({
+    userId: me,
     retro: { id: more.id ?? 'r1', phase, template_type: 'start-stop-continue', moderator_id: ME, created_by: ME, config: {}, phase_started_at: more.start === undefined ? START : more.start, current_discussion_card_id: 'c1' } as never,
     cards: (more.cards ?? [card('c1', 'Saved')]) as never,
   })
@@ -177,12 +179,11 @@ describe('CR-10: a kept text belongs to one person and one visit', () => {
   })
   it('it waits, untouched, until it is known who is here', async () => {
     await keep()
-    let answer: (value: unknown) => void = () => {}
-    h.getUser.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    signIn(null)
     await open(WritePhase)
     expect(box()).toBeNull()
     expect(sessionStorage).toHaveLength(1)
-    await act(async () => answer({ data: { user: { id: ME } } }))
+    act(() => useRetroStore.getState().setUserId(ME))
     expect(box()?.value).toBe('Not sent yet')
     expect(sessionStorage).toHaveLength(0)
   })
@@ -194,11 +195,10 @@ describe('CR-10: a kept text belongs to one person and one visit', () => {
   })
   it('it does not replace what was typed before that was known, but comes next', async () => {
     await keep()
-    let answer: (value: unknown) => void = () => {}
-    h.getUser.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    signIn(null)
     await open(WritePhase)
     write(0, 'Typed at once')
-    await act(async () => answer({ data: { user: { id: ME } } }))
+    act(() => useRetroStore.getState().setUserId(ME))
     expect([box()?.value, columnOf()]).toEqual(['Typed at once', 'Start'])
     await act(async () => { fireEvent.click(screen.getByText('Add')) })
     expect([box()?.value, columnOf()]).toEqual(['Not sent yet', 'Stop'])

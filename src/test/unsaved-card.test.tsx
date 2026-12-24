@@ -7,7 +7,7 @@ import { useRetroStore } from '@/lib/store/retro-store'
 
 const OVER = 'The writing phase ended before your card was saved.'
 const h = vi.hoisted(() => ({ create: vi.fn(), error: vi.fn(), user: 'u1' }))
-vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: h.user } } }) } }) }))
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
 vi.mock('@/app/actions/card', () => ({ createCard: h.create }))
 vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
 vi.mock('@/components/retro/phase-timer', () => ({ default: () => null }))
@@ -16,7 +16,7 @@ vi.mock('sonner', () => ({ toast: { error: h.error, warning: vi.fn(), success: v
 const store = () => useRetroStore.getState()
 const box = () => screen.queryByPlaceholderText('Type your thought...') as HTMLTextAreaElement | null
 const columnOf = () => box()!.closest('.rounded-xl')!.querySelector('h3')!.textContent
-const phase = (name: string, id = 'r1') => useRetroStore.setState({ retro: { id, phase: name, template_type: 'start-stop-continue', moderator_id: 'u2', created_by: 'u2', config: {} } as never })
+const phase = (name: string, id = 'r1') => useRetroStore.setState({ userId: h.user, retro: { id, phase: name, template_type: 'start-stop-continue', moderator_id: 'u2', created_by: 'u2', config: {} } as never })
 function Board() { return useRetroStore((s) => s.retro?.phase) === 'write' ? <WritePhase /> : <p>Another phase</p> }
 const go = (name: string) => act(async () => phase(name))
 const type = (column: number, text: string) => {
