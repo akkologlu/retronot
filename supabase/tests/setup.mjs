@@ -33,12 +33,13 @@ const databases = [
   ['review_058', null, until('058', legacy)],
   ['review_060', 'review_058', until('060').filter((f) => f >= '059')],
   ['review_069', 'review_060', files.filter((f) => f >= '061' && f < '070')], // before the cards were closed for reading
-  ['review_062', 'review_069', files.filter((f) => f >= '070')],
+  ['review_073', 'review_069', files.filter((f) => f >= '070' && f < '074')], // before membership decided who takes part
+  ['review_062', 'review_073', files.filter((f) => f >= '074')],
   ['review_ops', 'review_069', []], // for tests that pause reviews, also with the application from before 059, which 070 shuts out
   ['review_ops_058', 'review_058', []],
   ['baseline_058', null, until('058', canonical)],
-  // 064 needs rules that the 029 baseline lacks (RN-031), and 070 needs 064: there they stop and change nothing.
-  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !/^0(64|70|73)/.test(f))],
+  // 064 needs rules that the 029 baseline lacks (RN-031), and 070 and 074 need 064: there they stop and change nothing.
+  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !/^0(64|70|73|74)/.test(f))],
 ]
 
 const admin = await connect('postgres')
@@ -47,6 +48,7 @@ for (const role of ['anon', 'authenticated', 'service_role'])
 for (const [name] of databases) await admin.query(`DROP DATABASE IF EXISTS ${name}`)
 for (const [name, template, list] of databases) {
   await admin.query(`CREATE DATABASE ${name}${template ? ` TEMPLATE ${template}` : ''}`)
+  await admin.query(`ALTER DATABASE ${name} SET timezone TO 'UTC'`) // as Supabase does; several columns are only right in UTC
   await run(name, [...(template ? [] : [path.join(here, 'bootstrap.sql')]), ...list.map((f) => path.join(migrations, f))])
   console.log(`${name}: ${list.length} migrations${list.length ? ` (${list[0].slice(0, 3)}-${list.at(-1).slice(0, 3)})` : ''}`)
 }

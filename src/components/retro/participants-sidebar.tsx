@@ -5,6 +5,7 @@ import { usePresenceStore } from '@/lib/store/presence-store'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ParticipantCount } from '@/components/retro/participant-count'
+import { isFormerMember, shownParticipants } from '@/lib/participants'
 import { cn } from '@/lib/utils'
 import { withTimeout } from '@/lib/with-timeout'
 import { motion } from 'framer-motion'
@@ -53,7 +54,8 @@ export function ParticipantsSidebar() {
   const isModerator = currentUserId && (retro.moderator_id ?? retro.created_by) === currentUserId
   // The moderator of a finished or archived retro does not change (migration 068).
   const isOver = retro.phase === 'summary' || !!retro.archived_at
-  const sortedParticipants = [...participants].sort(
+  const shown = shownParticipants(retro, participants)
+  const sortedParticipants = [...shown].sort(
     (a, b) => new Date(a.joined_at).getTime() - new Date(b.joined_at).getTime() || a.id.localeCompare(b.id)
   )
 
@@ -122,7 +124,7 @@ export function ParticipantsSidebar() {
         <div className="space-y-2 p-4">
           {sortedParticipants.map((participant) => {
             const user = (participant as ParticipantWithUser).users
-            const name = user?.full_name || participant.guest_name || 'Anonymous'
+            const name = user?.full_name || participant.guest_name || (isFormerMember(retro, participant) ? 'Former member' : 'Anonymous')
             const avatarUrl = user?.avatar_url
             const initials = name.slice(0, 2).toUpperCase()
 
@@ -242,7 +244,7 @@ export function ParticipantsSidebar() {
       >
         <Users className="h-5 w-5" />
         <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-          {known ? participants.filter(p => p.online).length : participants.length}
+          {known ? shown.filter(p => p.online).length : shown.length}
         </span>
       </Button>
 

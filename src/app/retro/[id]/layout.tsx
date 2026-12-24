@@ -66,7 +66,7 @@ async function Retro({
           <p className="text-8xl font-bold tracking-tighter text-primary/20">404</p>
           <h1 className="text-2xl font-semibold tracking-tight">Retro not found</h1>
           <p className="text-muted-foreground text-sm max-w-xs mx-auto">
-            This retro may have been deleted or you don&apos;t have access. Ask your team admin for an invite link.
+            This retro may be finished or deleted, or you don&apos;t have access. Ask a member of the team for an invite link.
           </p>
         </div>
         <Button asChild>

@@ -77,7 +77,7 @@ export async function leaveTeam(teamId: string) {
 
   const { data: team } = await supabase.from('teams').select('owner_id').eq('id', teamId).single()
   if (!team) return { error: 'Team not found' }
-  if (team.owner_id === user.id) return { error: 'Team owner cannot leave. Transfer ownership or delete the team.' }
+  if (team.owner_id === user.id) return { error: 'The owner of a team cannot leave it.' }
 
   const { error } = await supabase
     .from('team_members')

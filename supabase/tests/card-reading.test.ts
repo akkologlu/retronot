@@ -281,6 +281,10 @@ describe('whether somebody is there: the check before a release', () => {
 })
 
 describe('applying, repeating and undoing it', () => {
+  // 074 builds on 070 and replaces some of its functions: it has to be undone first, and is not here.
+  let latest: PgReviewDb
+  beforeAll(async () => { latest = db; h.db = db = withHeaders(await createReviewDb('review_073')) })
+  afterAll(async () => { const old = db; h.db = db = latest; await old.pool.end() })
   const data = async (c: Session) => (await c.query(`
     SELECT n.t, query_to_xml(format('SELECT * FROM public.%I ORDER BY 1, 2', n.t), true, true, '')::text AS rows
     FROM (VALUES ('retros'), ('retro_votes'), ('retro_cards'), ('retro_groups'), ('retro_participants'), ('retro_presence'),

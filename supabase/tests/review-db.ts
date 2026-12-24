@@ -9,13 +9,16 @@ import { embedded, ReviewDbBase, type Filter, type Query, type Result, type Row 
 const pg = createRequire(`${process.env.PG_DIR}/package.json`)('pg')
 type Client = { query: (q: string, v?: unknown[]) => Promise<{ rows: Row[] }> }
 type Pool = Client & { connect: () => Promise<Client & { release: () => void }>; end: () => Promise<void> }
-const TABLES = 'action_items, retro_presence, retro_votes, retro_cards, retro_groups, retro_participants, retros, team_members, teams, public.users, auth.users'
+const TABLES = 'action_items, invite_links, retro_presence, retro_votes, retro_cards, retro_groups, retro_participants, retros, team_members, teams, public.users, auth.users'
+/** Functions that return rows. */
+const ROWS = new Set(['board_cards', 'check_retro_access'])
 const FKS: Record<string, string> = { users: 'assigned_to_user_id', retro_cards: 'card_id' }
 
 export class PgReviewDb extends ReviewDbBase {
   constructor(readonly pool: Pool) { super() }
   sql = async (text: string, values?: unknown[]) => (await this.pool.query(text, values)).rows
-  protected async wipe() { await this.sql(`BEGIN; SET LOCAL session_replication_role = replica; ${TABLES.split(', ').map((t) => `DELETE FROM ${t};`).join(' ')} COMMIT`) }
+  protected async wipe() { await this.sql(`BEGIN; SET LOCAL session_replication_role = replica; ${TABLES.split(', ').map((t) => `DELETE FROM ${t};`).join(' ')}
+    DO $$ BEGIN IF to_regclass('public.team_departures') IS NOT NULL THEN DELETE FROM public.team_departures; END IF; END $$; COMMIT`) }
   async seed(table: string, rows: Row[]) {
     for (const row of rows) {
       if (table === 'users') {
@@ -55,8 +58,8 @@ export class PgReviewDb extends ReviewDbBase {
     const conditions = () => (q.filters.length ? ` WHERE ${q.filters.map(where).join(' AND ')}` : '')
     let text: string
     let countText = ''
-    if (q.op === 'rpc' && q.table === 'board_cards') {
-      const from = `FROM public.board_cards(${Object.entries(q.payload!).map(([k, v]) => `${k} => ${p(v)}`)}) t${conditions()}`
+    if (q.op === 'rpc' && ROWS.has(q.table)) {
+      const from = `FROM public.${q.table}(${Object.entries(q.payload!).map(([k, v]) => `${k} => ${p(v)}`)}) t${conditions()}`
       text = `SELECT to_jsonb(t) AS r ${from}`
     } else if (q.op === 'rpc') text = `SELECT public.${q.table}(${Object.entries(q.payload!).map(([k, v]) => `${k} => ${p(v)}`)}) AS r`
     else if (q.op === 'insert') text = `INSERT INTO public.${q.table} AS t (${Object.keys(q.payload!)}) VALUES (${Object.values(q.payload!).map(p)})${returned()}`
@@ -80,7 +83,7 @@ export class PgReviewDb extends ReviewDbBase {
       const count = q.count ? ((await c.query(countText, values)).rows[0].n as number) : null
       const data = q.head ? null : (await c.query(text, values)).rows.map((x) => x.r)
       await c.query('COMMIT')
-      return { data: q.op === 'rpc' && q.table !== 'board_cards' ? data![0] : q.op === 'select' || q.op === 'rpc' || q.returning ? data : null, error: null, count }
+      return { data: q.op === 'rpc' && !ROWS.has(q.table) ? data![0] : q.op === 'select' || q.op === 'rpc' || q.returning ? data : null, error: null, count }
     } catch (e) {
       await c.query('ROLLBACK')
       return { data: null, error: { message: (e as Error).message, code: (e as { code: string }).code } }

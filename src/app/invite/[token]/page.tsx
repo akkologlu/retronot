@@ -50,11 +50,8 @@ export default async function InvitePage({
     const { error } = await supabase.rpc('join_team_via_invite', { p_token: token })
 
     if (error) {
-      // If the RPC fails, still try to redirect so the user isn't stuck
-      if (retroId) {
-        redirect(`/retro/${retroId}`)
-      }
-      redirect('/dashboard')
+      // Not a member now: this page looks at the invitation again and says so if it no longer works.
+      return redirect(`/invite/${token}${retroId ? `?retroId=${encodeURIComponent(retroId)}` : ''}`)
     }
 
     // If retroId is present, add to participants and go to retro
