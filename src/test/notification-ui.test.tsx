@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotificationSettings } from '@/app/(dashboard)/settings/_components/notification-settings'
 import { NotificationListener } from '@/components/notifications/notification-listener'
 import { NotificationPrompt } from '@/components/notifications/notification-prompt'
+import { setCookieChoice } from '@/lib/cookie-choice'
 import { getChoice, setChoice } from '@/lib/push/browser'
 import { fakePushBrowser, noPushBrowser, PUBLIC_KEY } from './helpers/fake-push'
 
@@ -35,6 +36,7 @@ vi.mock('@/lib/supabase/client', () => ({
 
 beforeEach(() => {
   localStorage.clear()
+  setCookieChoice('essential')
   vi.clearAllMocks()
   h.rpc.mockResolvedValue({ error: null })
   h.test.mockResolvedValue({})
@@ -45,6 +47,16 @@ afterEach(() => vi.unstubAllGlobals())
 const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
 const TITLE = 'Never miss a retrospective'
 const prompt = () => <NotificationPrompt userId="ana" publicKey={PUBLIC_KEY} />
+
+it('waits for the cookie banner, and comes once it is answered', async () => {
+  setCookieChoice(null)
+  fakePushBrowser()
+  render(prompt())
+  await settled()
+  expect(screen.queryByText(TITLE)).toBeNull()
+  act(() => setCookieChoice('essential'))
+  await screen.findByText(TITLE)
+})
 
 describe('the question after login', () => {
   it('asks once somebody could want it, without the question of the browser and without taking the page', async () => {

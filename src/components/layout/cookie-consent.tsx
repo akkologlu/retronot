@@ -1,96 +1,46 @@
 'use client'
 
-import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import { Button } from '@/components/ui/button'
 import { Cookie } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { setCookieChoice, useCookieChoice } from '@/lib/cookie-choice'
 
-const CONSENT_KEY = 'retronot-cookie-consent'
-
-interface CookieConsent {
-  essential: boolean
-  functional: boolean
-  analytics: boolean
-  timestamp: string
-}
-
-function getConsent(): CookieConsent | null {
-  if (typeof window === 'undefined') return null
-  try {
-    const raw = localStorage.getItem(CONSENT_KEY)
-    if (!raw) return null
-    return JSON.parse(raw) as CookieConsent
-  } catch {
-    return null
-  }
-}
-
-function setConsent(consent: CookieConsent) {
-  localStorage.setItem(CONSENT_KEY, JSON.stringify(consent))
-}
-
+/** On every page until it is answered. Statistics wait for it (visit-statistics.tsx), and so do our own questions. */
 export function CookieConsentBanner() {
-  const [visible, setVisible] = useState(false)
-
-  useEffect(() => {
-    const existing = getConsent()
-    if (!existing) {
-      const timer = setTimeout(() => setVisible(true), 500)
-      return () => clearTimeout(timer)
-    }
-  }, [])
-
-  const accept = (all: boolean) => {
-    setConsent({
-      essential: true,
-      functional: all,
-      analytics: all,
-      timestamp: new Date().toISOString(),
-    })
-    setVisible(false)
-  }
-
-  if (!visible) return null
+  if (useCookieChoice() !== null) return null
 
   return (
-    <div
-      className="fixed bottom-0 left-0 right-0 z-50 animate-in slide-in-from-bottom-4 duration-300"
-      role="dialog"
-      aria-label="Cookie consent"
+    <section
+      aria-label="Cookies"
+      className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-3xl rounded-xl border bg-card p-4 text-card-foreground shadow-lg duration-300 animate-in fade-in slide-in-from-bottom-4 motion-reduce:animate-none sm:flex sm:items-center sm:gap-6"
     >
-      <div className="border-t border-border bg-card/95 backdrop-blur-md px-6 py-4 shadow-lg">
-        <div className="mx-auto max-w-5xl flex flex-col sm:flex-row items-start sm:items-center gap-4">
-          <div className="flex items-start gap-3 flex-1 min-w-0">
-            <Cookie className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              We use cookies for authentication, preferences, and analytics.
-              Read our{' '}
-              <Link
-                href="/cookie-policy"
-                className="text-primary underline underline-offset-4 hover:text-primary/80 transition-colors"
-              >
-                Cookie Policy
-              </Link>{' '}
-              for details.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => accept(false)}
-            >
-              Essentials Only
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => accept(true)}
-            >
-              Accept All
-            </Button>
-          </div>
-        </div>
+      <div className="flex flex-1 gap-3">
+        <Cookie className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          We need a few cookies to keep you signed in. May we also collect visit statistics, to see what to improve?{' '}
+          <Link href="/cookie-policy" className="whitespace-nowrap text-foreground underline underline-offset-4 hover:text-primary">
+            Cookie Policy
+          </Link>
+        </p>
       </div>
-    </div>
+      {/* Two equal buttons: refusing is as easy as accepting. */}
+      <div className="mt-3 grid shrink-0 grid-cols-2 gap-2 sm:mt-0">
+        <Button variant="outline" size="sm" onClick={() => setCookieChoice('essential')}>
+          Essentials Only
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => setCookieChoice('all')}>
+          Accept All
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+/** For the cookie policy: takes the answer back, and the banner asks again. */
+export function ChangeCookieChoice() {
+  return (
+    <Button variant="outline" size="sm" onClick={() => setCookieChoice(null)}>
+      Change your choice
+    </Button>
   )
 }

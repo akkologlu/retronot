@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WhatsNew } from '@/components/whats-new/whats-new'
 import { WhatsNewDialog } from '@/components/whats-new/whats-new-dialog'
 import { getChoice, setChoice } from '@/lib/push/browser'
+import { setCookieChoice } from '@/lib/cookie-choice'
 import { hasNews, NEWS, SEEN_KEY } from '@/lib/whats-new'
 import { fakePushBrowser, noPushBrowser, PUBLIC_KEY } from './helpers/fake-push'
 
@@ -34,6 +35,7 @@ const seen = [[{ data: { [SEEN_KEY]: NEWS.id } }]]
 
 beforeEach(() => {
   localStorage.clear()
+  setCookieChoice('essential')
   vi.clearAllMocks()
   h.rpc.mockResolvedValue({ error: null })
   h.updateUser.mockResolvedValue({ error: null })
@@ -140,6 +142,16 @@ describe('without the question', () => {
     expect(dialog).not.toHaveTextContent('Get notified')
     expect(dialog).toHaveTextContent('Follow up on action items')
   })
+})
+
+it('waits for the cookie banner, and comes once it is answered', async () => {
+  setCookieChoice(null)
+  fakePushBrowser()
+  render(news())
+  await settled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  act(() => setCookieChoice('essential'))
+  await opened()
 })
 
 describe('the pictures', () => {

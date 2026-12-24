@@ -3,8 +3,8 @@ import { Inter } from 'next/font/google'
 import './globals.css'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeProvider } from 'next-themes'
-import { Analytics } from '@vercel/analytics/next'
-import { SpeedInsights } from '@vercel/speed-insights/next'
+import { CookieConsentBanner } from '@/components/layout/cookie-consent'
+import { VisitStatistics } from '@/components/layout/visit-statistics'
 
 const inter = Inter({ subsets: ['latin'] })
 
@@ -30,10 +30,10 @@ export default function RootLayout({
             Skip to content
           </a>
           {children}
+          <CookieConsentBanner />
           <Toaster />
         </ThemeProvider>
-        <Analytics />
-        <SpeedInsights />
+        <VisitStatistics />
       </body>
     </html>
   )

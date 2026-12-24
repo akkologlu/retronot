@@ -6,15 +6,18 @@ import { usePathname } from 'next/navigation'
 import { BellRing, Loader2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { shouldAsk, useNotificationQuestion } from '@/hooks/use-notification-question'
+import { useCookieChoice } from '@/lib/cookie-choice'
 
 export function NotificationPrompt({ userId, publicKey }: { userId: string; publicKey: string }) {
   // Settings has its own switch, and a choice made there counts here.
   const inSettings = usePathname() === '/settings'
+  // One question at a time: the cookie banner first.
+  const wait = !useCookieChoice() || inSettings
   const [open, setOpen] = useState(false)
   const { enabling, enable, later } = useNotificationQuestion(userId)
 
   useEffect(() => {
-    if (inSettings) return
+    if (wait) return
     let left = false
     shouldAsk(userId, publicKey)
       .then((ask) => {
@@ -25,7 +28,7 @@ export function NotificationPrompt({ userId, publicKey }: { userId: string; publ
       left = true
       setOpen(false)
     }
-  }, [inSettings, userId, publicKey])
+  }, [wait, userId, publicKey])
 
   const dismiss = () => {
     setOpen(false)

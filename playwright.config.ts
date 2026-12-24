@@ -21,6 +21,14 @@ export default defineConfig({
   reporter: 'html',
   use: {
     baseURL: BASE_URL,
+    // The cookie banner is answered, or it would cover what the specs click on.
+    // cookies.spec.ts and whats-new.spec.ts start without this.
+    storageState: {
+      cookies: [],
+      origins: [
+        { origin: new URL(BASE_URL).origin, localStorage: [{ name: 'retronot-cookie-consent', value: '{"essential":true,"analytics":false}' }] },
+      ],
+    },
     trace: 'on-first-retry',
   },
   projects: [
