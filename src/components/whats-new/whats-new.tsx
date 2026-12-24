@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { usePathname } from 'next/navigation'
 import { shouldAsk, useNotificationQuestion } from '@/hooks/use-notification-question'
+import { useCookieChoice } from '@/lib/cookie-choice'
 import { createClient } from '@/lib/supabase/client'
 import { NEWS, SEEN_KEY } from '@/lib/whats-new'
 import { withTimeout } from '@/lib/with-timeout'
@@ -23,11 +24,13 @@ interface WhatsNewProps {
 /** Rendered only for accounts that have not seen the news yet: see hasNews(). */
 export function WhatsNew({ userId, publicKey }: WhatsNewProps) {
   const pathname = usePathname()
+  const answered = !!useCookieChoice()
   const [state, setState] = useState<'waiting' | 'news' | 'question' | 'done'>('waiting')
   const { enabling, enable, later } = useNotificationQuestion(userId)
 
   useEffect(() => {
-    if (state !== 'waiting') return
+    // One thing at a time: the cookie banner first.
+    if (state !== 'waiting' || !answered) return
     let left = false
     // Settings has its own switch.
     const question = publicKey && pathname !== '/settings' ? withTimeout(shouldAsk(userId, publicKey), ASK_MS) : Promise.resolve(false)
@@ -39,7 +42,7 @@ export function WhatsNew({ userId, publicKey }: WhatsNewProps) {
     return () => {
       left = true
     }
-  }, [state, pathname, userId, publicKey])
+  }, [state, answered, pathname, userId, publicKey])
 
   const finish = () => {
     setState('done')

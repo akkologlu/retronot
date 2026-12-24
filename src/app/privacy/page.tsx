@@ -360,15 +360,21 @@ export default function PrivacyPage() {
                   </tr>
                   <tr>
                     <td className="px-4 py-3 font-medium">Analytics</td>
-                    <td className="px-4 py-3">Anonymous usage statistics for service improvement</td>
-                    <td className="px-4 py-3">90 days</td>
+                    <td className="px-4 py-3">Usage statistics for service improvement, only if you accept them in the cookie banner</td>
+                    <td className="px-4 py-3">No cookie</td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <p>
-              We do not use advertising or tracking cookies. You can control cookie settings in your
-              browser, but disabling essential cookies may prevent you from using the Service.
+              We do not use advertising or tracking cookies. You can change your choice in the{' '}
+              <Link
+                href="/cookie-policy"
+                className="text-primary underline underline-offset-4 hover:text-primary/80 transition-colors"
+              >
+                Cookie Policy
+              </Link>{' '}
+              at any time. You can also control cookies in your browser, but disabling essential cookies may prevent you from using the Service.
             </p>
           </section>
 

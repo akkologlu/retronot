@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
 import { ContactEmail } from '@/components/legal/contact-email'
+import { ChangeCookieChoice } from '@/components/layout/cookie-consent'
 
 export default function CookiePolicyPage() {
   return (
@@ -93,7 +94,9 @@ export default function CookiePolicyPage() {
             <h3 className="text-lg font-medium text-foreground mt-6">2.2 Functional Cookies</h3>
             <p className="text-foreground/80">
               These cookies enable enhanced functionality and personalization. The Service can
-              function without them, but some features may not work as expected.
+              function without them, but some features may not work as expected. Each one is stored
+              only when you use the feature it belongs to, whatever you chose in the cookie consent
+              banner.
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm border border-border rounded-lg overflow-hidden">
@@ -109,13 +112,13 @@ export default function CookiePolicyPage() {
                   <tr className="border-b border-border">
                     <td className="px-4 py-3 font-mono text-xs">theme</td>
                     <td className="px-4 py-3">next-themes</td>
-                    <td className="px-4 py-3">Remembers your preferred color theme (light, dark, or system)</td>
-                    <td className="px-4 py-3">1 year</td>
+                    <td className="px-4 py-3">Remembers your preferred color theme (light, dark, or system) once you change it (local storage)</td>
+                    <td className="px-4 py-3">Persistent</td>
                   </tr>
                   <tr className="border-b border-border">
-                    <td className="px-4 py-3 font-mono text-xs">retro-store-*</td>
+                    <td className="px-4 py-3 font-mono text-xs">retronot:keep-text:*</td>
                     <td className="px-4 py-3">RetroNot</td>
-                    <td className="px-4 py-3">Persists UI state for retrospective sessions (local storage)</td>
+                    <td className="px-4 py-3">Carries text you typed but have not saved over a page reload you asked for (session storage)</td>
                     <td className="px-4 py-3">Session</td>
                   </tr>
                   <tr>
@@ -129,15 +132,16 @@ export default function CookiePolicyPage() {
             </div>
             <p className="text-foreground/80">
               Your notification preference is stored only when you answer our question about
-              notifications or use the switch in Settings, whatever you chose in the cookie consent
-              banner. It contains &quot;on&quot; or &quot;off&quot;, and the ID of your account in its
-              name.
+              notifications or use the switch in Settings. It contains
+              &quot;on&quot; or &quot;off&quot;, and the ID of your account in its name.
             </p>
 
-            <h3 className="text-lg font-medium text-foreground mt-6">2.3 Analytics Cookies</h3>
+            <h3 className="text-lg font-medium text-foreground mt-6">2.3 Analytics</h3>
             <p className="text-foreground/80">
-              These cookies help us understand how visitors interact with the Service so we can
-              improve it. All analytics data is anonymized.
+              Visit statistics help us understand how the Service is used so we can improve it. They
+              are collected only after you choose &quot;Accept All&quot; in the cookie consent
+              banner. They set no cookies: visitors are told apart by a hash of the request, which
+              changes every 24 hours.
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm border border-border rounded-lg overflow-hidden">
@@ -150,11 +154,17 @@ export default function CookiePolicyPage() {
                   </tr>
                 </thead>
                 <tbody className="text-foreground/80">
+                  <tr className="border-b border-border">
+                    <td className="px-4 py-3">Web Analytics</td>
+                    <td className="px-4 py-3">Vercel</td>
+                    <td className="px-4 py-3">Counts visits: page address, referring page, approximate location, browser, operating system, and device type</td>
+                    <td className="px-4 py-3">No cookie</td>
+                  </tr>
                   <tr>
-                    <td className="px-4 py-3 font-mono text-xs">sentry-*</td>
-                    <td className="px-4 py-3">Sentry</td>
-                    <td className="px-4 py-3">Error tracking and performance monitoring — captures anonymized session replay and error context</td>
-                    <td className="px-4 py-3">90 days</td>
+                    <td className="px-4 py-3">Speed Insights</td>
+                    <td className="px-4 py-3">Vercel</td>
+                    <td className="px-4 py-3">Measures how fast pages load: page address, load times, network speed, country, browser, operating system, and device type</td>
+                    <td className="px-4 py-3">No cookie</td>
                   </tr>
                 </tbody>
               </table>
@@ -174,11 +184,6 @@ export default function CookiePolicyPage() {
                 by Supabase&apos;s authentication service to maintain your login session securely.
               </li>
               <li>
-                <strong>Sentry</strong> — Error monitoring. Sentry may store identifiers to
-                correlate error reports across sessions. No personally identifiable information is
-                intentionally collected.
-              </li>
-              <li>
                 <strong>Vercel</strong> — Hosting platform. Vercel may set performance-related
                 cookies for edge caching and request routing.
               </li>
@@ -192,23 +197,25 @@ export default function CookiePolicyPage() {
           <section className="space-y-4">
             <h2 className="text-xl font-semibold text-foreground">4. Your Cookie Choices</h2>
             <p>
-              When you first visit RetroNot, a cookie consent banner is displayed. You can choose to:
+              When you first visit <span className="font-medium text-foreground">retronot.com</span>, a
+              cookie consent banner is displayed. Until you answer it, there are no visit statistics.
+              You can choose:
             </p>
             <ul className="list-disc pl-6 space-y-2 text-foreground/80">
               <li>
-                <strong>Accept All:</strong> Enables all cookie categories (essential, functional,
-                and analytics).
+                <strong>Accept All:</strong> Essential cookies, and the visit statistics described in
+                section 2.3.
               </li>
               <li>
-                <strong>Essentials Only:</strong> Enables only cookies that are strictly necessary
-                for the Service to function. Functional and analytics cookies will not be set.
+                <strong>Essentials Only:</strong> No visit statistics. What section 2.2 lists is still
+                stored when you use the feature it belongs to.
               </li>
             </ul>
             <p>
-              You can change your cookie preferences at any time by clearing your browser&apos;s
-              local storage for <span className="font-medium text-foreground">retronot.com</span>{' '}
-              and refreshing the page. The consent banner will reappear.
+              You can change your choice at any time. It takes effect at once, and the banner asks you
+              again. The choice is kept separately in each browser you use.
             </p>
+            <ChangeCookieChoice />
           </section>
 
           {/* 5 */}
