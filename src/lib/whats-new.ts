@@ -6,8 +6,8 @@
 export const NEWS = {
   id: '2026-12',
   label: 'December update',
-  /** The day it goes live. Accounts made later know nothing else, so nothing is new to them. */
-  since: '2026-12-24T00:00:00Z',
+  /** When it goes live. Accounts made later know nothing else, so nothing is new to them. */
+  since: '2026-12-24T12:24:00Z',
   features: [
     {
       scene: 'notify',
