@@ -28,7 +28,6 @@ vi.mock('@/app/actions/retro', () => ({
   revealCardAuthor: mocks.revealCardAuthor,
 }))
 vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
-vi.mock('@/lib/ai', () => ({ draftActionItem: vi.fn() }))
 
 const MODERATOR = '00000000-0000-4000-8000-0000000000aa'
 const PARTICIPANT = '00000000-0000-4000-8000-0000000000bb'

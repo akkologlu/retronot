@@ -9,7 +9,7 @@ import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { feedCard, placeholderFor, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
-import { privateRetroChannel, readSuggestions, readTyping } from "@/lib/realtime/retro-channel";
+import { privateRetroChannel, readTyping } from "@/lib/realtime/retro-channel";
 import {
   DRIFT_CONFIRM_MS,
   DRIFT_WINDOW_MS,
@@ -108,7 +108,6 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
     applyServerRetro,
     setLocalDiscussionCard,
     setDraft,
-    setSuggestions,
     setRealtimeChannel,
     reset,
   } = useRetroStore();
@@ -495,10 +494,6 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         clearTimeout(discussionTimer);
         if (retro?.current_discussion_card_id === card_id) return;
         discussionTimer = setTimeout(() => pollControl.current?.checkRetro(), DISCUSSION_CONFIRM_MS);
-      })
-      .on("broadcast", { event: "ai_suggestions" }, ({ payload }) => {
-        const suggestions = readSuggestions(payload);
-        if (suggestions) setSuggestions(suggestions);
       })
       .on("broadcast", { event: "card_reveal" }, ({ payload }) => {
         const { card_id } = (payload ?? {}) as { card_id?: unknown };

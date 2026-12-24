@@ -92,7 +92,7 @@
 
 | Kontrol                               | Durum |
 | ------------------------------------- | ----- |
-| Rate Limiting (AI, Card, Vote, Login) | ✅    |
+| Rate Limiting (Card, Vote, Login)     | ✅    |
 | CSP Header                            | ✅    |
 | Open Redirect Prevention              | ✅    |
 | Input Validation (Zod)                | ✅    |
@@ -130,7 +130,7 @@ Tüm CRITICAL ve HIGH bulgular çözüldü. Kalan 7 madde performans optimizasyo
 ### Deploy Öncesi Kontrol Listesi
 
 - [ ] `054_security_fixes.sql` migration'ını production Supabase'e uygula
-- [ ] Environment variable'ları doğrula: `GEMINI_API_KEY`, `GROQ_API_KEY`, `UPSTASH_REDIS_REST_URL/TOKEN`
+- [ ] Environment variable'ları doğrula: `UPSTASH_REDIS_REST_URL/TOKEN`
 - [ ] `NEXT_PUBLIC_BASE_URL` production domain'e ayarla
 - [ ] Sentry DSN production project'e baksın
 - [ ] CSP header'ı production'da test et

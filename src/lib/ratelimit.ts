@@ -26,14 +26,6 @@ export const cardRatelimit = hasRedis
     })
   : noopRatelimit;
 
-export const aiRatelimit = hasRedis
-  ? new Ratelimit({
-      redis: Redis.fromEnv(),
-      limiter: Ratelimit.slidingWindow(10, "1 m"),
-      prefix: "ai",
-    })
-  : noopRatelimit;
-
 export const loginRatelimit = hasRedis
   ? new Ratelimit({
       redis: Redis.fromEnv(),

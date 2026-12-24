@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { GroupSuggestion } from "@/lib/ai";
 import type { TypingDraft } from "@/lib/typing-signal";
 import type { Database } from "@/types/supabase";
 
@@ -12,9 +11,6 @@ export function privateRetroChannel(supabase: SupabaseClient<Database, "public">
   return supabase.channel(`retro:${retroId}`, { config: { private: true } });
 }
 
-const MAX_SUGGESTIONS = 50;
-const MAX_SUGGESTED_CARDS = 500;
-const MAX_NAME = 120;
 const MAX_ID = 64;
 
 const isId = (value: unknown): value is string => typeof value === "string" && !!value && value.length <= MAX_ID;
@@ -26,18 +22,4 @@ export function readTyping(payload: unknown): { id: string; draft: TypingDraft |
   if (!draft) return { id, draft: null };
   if (typeof draft.column !== "string" || typeof draft.length !== "number") return null;
   return { id, draft: { column: draft.column, length: draft.length } };
-}
-
-/** The suggestions a message brings, or null if it does not say. */
-export function readSuggestions(payload: unknown): GroupSuggestion[] | null {
-  const list = (payload as { suggestions?: unknown } | null)?.suggestions;
-  if (!Array.isArray(list)) return null;
-  const names = new Set<string>();
-  return list.slice(0, MAX_SUGGESTIONS).flatMap((s: Partial<GroupSuggestion> | null) => {
-    if (typeof s?.name !== "string" || !Array.isArray(s.cardIds)) return [];
-    const name = s.name.trim().slice(0, MAX_NAME);
-    if (!name || names.has(name)) return [];
-    names.add(name);
-    return [{ name, cardIds: [...new Set(s.cardIds.filter(isId))].slice(0, MAX_SUGGESTED_CARDS) }];
-  });
 }

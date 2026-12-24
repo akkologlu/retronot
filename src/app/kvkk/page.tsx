@@ -139,10 +139,6 @@ export default function KVKKPage() {
               <li>Kullanıcı kimlik doğrulama ve hesap yönetimi</li>
               <li>Retrospektif oturumlarında gerçek zamanlı işbirliği sağlanması</li>
               <li>
-                Yapay zekâ destekli özelliklerin sunulması (retrospektif özetleri, duygu analizi,
-                aksiyon önerileri)
-              </li>
-              <li>
                 Şifre sıfırlama, takım davetleri gibi işlemsel e-postaların gönderilmesi
               </li>
               <li>
@@ -166,8 +162,7 @@ export default function KVKKPage() {
             </p>
             <ul className="list-disc pl-6 space-y-2 text-foreground/80">
               <li>
-                <strong>Açık rızanız:</strong> Yapay zekâ destekli özelliklerin kullanımı ve
-                analitik çerezlerin ayarlanması
+                <strong>Açık rızanız:</strong> Analitik çerezlerin ayarlanması
               </li>
               <li>
                 <strong>Sözleşmenin ifası:</strong> Platform hizmetlerinin sunulması, hesap
@@ -229,14 +224,9 @@ export default function KVKKPage() {
                     <td className="px-4 py-3">Uygulama barındırma ve edge fonksiyonları</td>
                     <td className="px-4 py-3">Global CDN</td>
                   </tr>
-                  <tr className="border-b border-border">
+                  <tr>
                     <td className="px-4 py-3 font-medium">Sentry</td>
                     <td className="px-4 py-3">Hata izleme ve performans takibi</td>
-                    <td className="px-4 py-3">ABD</td>
-                  </tr>
-                  <tr>
-                    <td className="px-4 py-3 font-medium">OpenAI / Yapay Zekâ Sağlayıcıları</td>
-                    <td className="px-4 py-3">Retrospektif özet ve analiz özellikleri</td>
                     <td className="px-4 py-3">ABD</td>
                   </tr>
                 </tbody>

@@ -17,8 +17,6 @@ const recommendedInProd = [
   "UPSTASH_REDIS_REST_URL",
   "UPSTASH_REDIS_REST_TOKEN",
   "NEXT_PUBLIC_SENTRY_DSN",
-  "GEMINI_API_KEY",
-  "GROQ_API_KEY",
 ] as const;
 
 export function validateEnv() {

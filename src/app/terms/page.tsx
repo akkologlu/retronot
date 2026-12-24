@@ -57,7 +57,6 @@ export default function TermsPage() {
               <li>Write feedback cards, group them thematically, and vote on items</li>
               <li>Facilitate discussions and track action items arising from retrospectives</li>
               <li>Manage teams, invite members, and archive past retrospectives</li>
-              <li>Generate AI-powered summaries and insights from retrospective data</li>
             </ul>
           </section>
 
@@ -158,33 +157,7 @@ export default function TermsPage() {
 
           {/* 7 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">7. AI Features</h2>
-            <p>
-              RetroNot may offer AI-powered features, including but not limited to automated
-              retrospective summaries, sentiment analysis, and action item suggestions. By using
-              these features:
-            </p>
-            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
-              <li>
-                You acknowledge that AI-generated outputs are provided as suggestions and should be
-                reviewed before use
-              </li>
-              <li>
-                Retrospective data processed by AI features is handled in accordance with our{' '}
-                <Link href="/privacy" className="text-primary underline underline-offset-4 hover:text-primary/80 transition-colors">
-                  Privacy Policy
-                </Link>
-              </li>
-              <li>
-                We do not guarantee the accuracy, completeness, or suitability of AI-generated
-                content
-              </li>
-            </ul>
-          </section>
-
-          {/* 8 */}
-          <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">8. Availability &amp; Modifications</h2>
+            <h2 className="text-xl font-semibold text-foreground">7. Availability &amp; Modifications</h2>
             <p>
               We strive to keep RetroNot available and reliable, but we do not guarantee uninterrupted
               or error-free access. We reserve the right to:
@@ -200,9 +173,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 9 */}
+          {/* 8 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">9. Intellectual Property</h2>
+            <h2 className="text-xl font-semibold text-foreground">8. Intellectual Property</h2>
             <p>
               The Service, including its design, code, branding, logo, and all associated
               intellectual property, is owned by RetroNot and protected by applicable intellectual
@@ -215,9 +188,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 10 */}
+          {/* 9 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">10. Limitation of Liability</h2>
+            <h2 className="text-xl font-semibold text-foreground">9. Limitation of Liability</h2>
             <p>
               To the fullest extent permitted by law, RetroNot and its operators, employees, and
               affiliates shall not be liable for any indirect, incidental, special, consequential, or
@@ -234,9 +207,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 11 */}
+          {/* 10 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">11. Indemnification</h2>
+            <h2 className="text-xl font-semibold text-foreground">10. Indemnification</h2>
             <p>
               You agree to indemnify, defend, and hold harmless RetroNot, its operators, directors,
               employees, and agents from any claims, liabilities, damages, losses, and expenses
@@ -245,9 +218,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 12 */}
+          {/* 11 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">12. Termination</h2>
+            <h2 className="text-xl font-semibold text-foreground">11. Termination</h2>
             <p>
               You may stop using the Service and delete your account at any time. We may also
               terminate or suspend your access at our discretion, without prior notice, if:
@@ -265,9 +238,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 13 */}
+          {/* 12 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">13. Governing Law</h2>
+            <h2 className="text-xl font-semibold text-foreground">12. Governing Law</h2>
             <p>
               These Terms shall be governed by and construed in accordance with the laws of the
               Republic of Turkey, without regard to conflict of law principles. Any disputes arising
@@ -276,9 +249,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 14 */}
+          {/* 13 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">14. Changes to These Terms</h2>
+            <h2 className="text-xl font-semibold text-foreground">13. Changes to These Terms</h2>
             <p>
               We may update these Terms from time to time. When we make changes, we will update the
               &quot;Last updated&quot; date at the top of this page. Continued use of the Service
@@ -290,9 +263,9 @@ export default function TermsPage() {
             </p>
           </section>
 
-          {/* 15 */}
+          {/* 14 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">15. Contact</h2>
+            <h2 className="text-xl font-semibold text-foreground">14. Contact</h2>
             <p>
               If you have any questions about these Terms, please contact us at:
             </p>

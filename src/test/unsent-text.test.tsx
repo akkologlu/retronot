@@ -16,7 +16,6 @@ vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser
 vi.mock('@/app/actions/card', () => ({ createCard: h.create, updateCardContent: () => new Promise(() => {}) }))
 vi.mock('@/app/actions/retro', () => ({ setDiscussionCard: async () => ({ success: true }) }))
 vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
-vi.mock('@/lib/ai', () => ({ draftActionItem: vi.fn() }))
 
 const card = (id: string, content: string, author_id = ME) => ({ id, retro_id: 'r1', column_name: 'Stop', content, author_id, group_id: null, author_revealed: false, participant_id: null, created_at: '2026-01-01T00:00:00Z' })
 const box = () => screen.queryByPlaceholderText('Type your thought...') as HTMLTextAreaElement | null

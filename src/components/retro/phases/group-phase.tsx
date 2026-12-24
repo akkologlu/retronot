@@ -8,14 +8,11 @@ import { TouchBackend } from 'react-dnd-touch-backend'
 import { Card, CardContent } from '@/components/ui/card'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/supabase'
-import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 import { useMemo, useState, useRef, useEffect } from 'react'
 import { TEMPLATE_COLUMNS } from '@/lib/constants'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { parseRetroConfig } from '@/lib/schemas'
-import { Sparkles, Loader2, X } from 'lucide-react'
-import { suggestGroups, type GroupSuggestion } from '@/lib/ai'
 
 const HTML5toTouch = {
   backends: [
@@ -149,12 +146,9 @@ function ColumnDropZone({ column, children, onUngroup }: { column: string; child
 }
 
 export default function GroupPhase() {
-  // The suggestions are shared: the retro's channel brings those of the others.
-  const { retro, cards, groups, addGroup, updateCard, suggestions: aiSuggestions, setSuggestions: setAiSuggestions } = useRetroStore()
+  const { retro, cards, groups, addGroup, updateCard } = useRetroStore()
   const supabase = createClient()
   const [userId, setUserId] = useState<string | null>(null)
-  const [aiLoading, setAiLoading] = useState(false)
-  const [aiError, setAiError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -162,13 +156,6 @@ export default function GroupPhase() {
       if (!cancelled) setUserId(data.user?.id ?? null)
     })
     return () => { cancelled = true }
-  }, [])
-
-  // They belong to this visit of the phase.
-  useEffect(() => {
-    const clear = () => useRetroStore.getState().setSuggestions([])
-    clear()
-    return clear
   }, [])
 
   const isOwner = userId && retro && (retro.moderator_id ?? retro.created_by) === userId
@@ -241,76 +228,6 @@ export default function GroupPhase() {
     else if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
   }
 
-  const broadcastSuggestions = (suggestions: GroupSuggestion[]) => {
-    useRetroStore.getState().realtimeChannel?.send({
-      type: 'broadcast',
-      event: 'ai_suggestions',
-      payload: { suggestions },
-    })
-  }
-
-  const handleAiSuggest = async () => {
-    if (!retro || aiLoading) return
-    setAiLoading(true)
-    setAiError(null)
-    broadcastSuggestions([])
-    try {
-      const ungrouped = cards.filter(c => !c.group_id)
-      const suggestions = await suggestGroups(ungrouped.length > 0 ? ungrouped : cards)
-      if (suggestions.length === 0) {
-        setAiError('No grouping suggestions found. Try with more cards.')
-      } else {
-        setAiSuggestions(suggestions)
-        broadcastSuggestions(suggestions)
-      }
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'AI request failed')
-    } finally {
-      setAiLoading(false)
-    }
-  }
-
-  const applyOneSuggestion = async (suggestion: GroupSuggestion) => {
-    if (!retro) return
-    const { data: group, error } = await supabase
-      .from('retro_groups')
-      .insert({ retro_id: retro.id, name: suggestion.name })
-      .select('*')
-      .single()
-    if (error || !group) { toast.error('Failed to create group'); return }
-    addGroup(group as GroupRow)
-    const targetColumn = cards.find(c => suggestion.cardIds.includes(c.id))?.column_name ?? 'Group'
-    for (const cardId of suggestion.cardIds) {
-      const card = useRetroStore.getState().cards.find(c => c.id === cardId)
-      if (!card) continue
-      const sourceGroupId = card.group_id
-      updateCard({ ...card, group_id: group.id, column_name: targetColumn })
-      await supabase.from('retro_cards').update({ group_id: group.id, column_name: targetColumn }).eq('id', cardId)
-      if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
-    }
-    toast.success(`Group "${suggestion.name}" created`)
-  }
-
-  const handleAcceptSuggestion = async (suggestion: GroupSuggestion) => {
-    await applyOneSuggestion(suggestion)
-    const next = aiSuggestions.filter(s => s.name !== suggestion.name)
-    setAiSuggestions(next)
-    broadcastSuggestions(next)
-  }
-
-  const handleAcceptAll = async () => {
-    for (const s of aiSuggestions) await applyOneSuggestion(s)
-    setAiSuggestions([])
-    broadcastSuggestions([])
-    toast.success('All groups applied')
-  }
-
-  const handleDismissSuggestions = () => {
-    setAiSuggestions([])
-    setAiError(null)
-    broadcastSuggestions([])
-  }
-
   const columnData = useMemo(() => {
     return columns.reduce((acc, column) => {
       const columnCards = cards.filter(c => c.column_name === column && (!c.group_id || !groups.some(g => g.id === c.group_id)))
@@ -335,81 +252,6 @@ export default function GroupPhase() {
             {retro && <PhaseControls retro={retro} isModerator={!!isOwner} nextVariant="outline" />}
           </div>
         </div>
-
-        {/* AI Suggestions Panel */}
-        {(aiSuggestions.length > 0 || aiError) && (
-          <div className="mb-4 flex-shrink-0 rounded-xl border border-violet-200 bg-violet-50 dark:bg-violet-950/20 dark:border-violet-800 overflow-hidden">
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 bg-violet-100/60 dark:bg-violet-900/30 border-b border-violet-200 dark:border-violet-800">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-violet-600" />
-                <span className="text-sm font-semibold text-violet-900 dark:text-violet-200">AI Group Suggestions</span>
-                {aiSuggestions.length > 0 && (
-                  <span className="rounded-full bg-violet-600 text-white text-xs px-2 py-0.5 font-medium">{aiSuggestions.length}</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {isOwner && aiSuggestions.length > 1 && (
-                  <Button size="sm" variant="outline" className="h-7 text-xs border-violet-300 text-violet-700 hover:bg-violet-100" onClick={handleAcceptAll}>
-                    Apply All
-                  </Button>
-                )}
-                {isOwner && (
-                  <Button variant="ghost" size="icon" className="h-7 w-7 text-violet-500 hover:text-violet-700" onClick={handleDismissSuggestions}>
-                    <X className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Error */}
-            {aiError && aiSuggestions.length === 0 && <p className="px-4 py-3 text-sm text-destructive">{aiError}</p>}
-
-            {/* Suggestion cards */}
-            {aiSuggestions.length > 0 && (
-              <div className="p-3 grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
-                {aiSuggestions.map((s, i) => {
-                  const accent = ['border-l-violet-500', 'border-l-blue-500', 'border-l-emerald-500', 'border-l-amber-500', 'border-l-rose-500', 'border-l-cyan-500'][i % 6]
-                  const cardContents = s.cardIds.map(id => cards.find(c => c.id === id)?.content).filter(Boolean) as string[]
-                  const visible = cardContents.slice(0, 2)
-                  const extra = cardContents.length - visible.length
-                  return (
-                    <div key={s.name} className={`flex flex-col rounded-lg bg-white dark:bg-card border border-l-4 ${accent} shadow-sm`}>
-                      <div className="p-2.5 flex-1">
-                        <div className="flex items-start justify-between gap-1.5 mb-1.5">
-                          <h4 className="font-semibold text-sm leading-tight">{s.name}</h4>
-                          <span className="shrink-0 rounded-full bg-muted text-muted-foreground text-xs px-1.5 py-0.5 font-medium">{s.cardIds.length}</span>
-                        </div>
-                        <ul className="space-y-0.5">
-                          {visible.map((content, ci) => (
-                            <li key={ci} className="text-xs text-muted-foreground flex gap-1.5 leading-snug">
-                              <span className="mt-1 shrink-0 h-1 w-1 rounded-full bg-muted-foreground/40 inline-block" />
-                              <span className="line-clamp-1">{content}</span>
-                            </li>
-                          ))}
-                          {extra > 0 && (
-                            <li className="text-xs text-muted-foreground/60 pl-2.5">+{extra} more</li>
-                          )}
-                        </ul>
-                      </div>
-                      {isOwner && (
-                        <div className="px-2.5 pb-2.5">
-                          <Button
-                            size="sm"
-                            className="w-full h-6 text-xs bg-violet-600 hover:bg-violet-700 text-white"
-                            onClick={() => handleAcceptSuggestion(s)}
-                          >
-                            Apply Group
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
 
         <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-3">
           {columns.map((column) => {

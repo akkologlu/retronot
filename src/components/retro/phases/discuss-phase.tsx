@@ -7,14 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { createClient } from '@/lib/supabase/client'
-import { ChevronLeft, ChevronRight, CheckCircle, Plus, Trash2, Calendar, User, EyeOff, Sparkles, Loader2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CheckCircle, Plus, Trash2, Calendar, User, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { setDiscussionCard, revealCardAuthor } from '@/app/actions/retro'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { motion } from 'framer-motion'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
-import { draftActionItem } from '@/lib/ai'
 import { Database } from '@/types/supabase'
 
 type ParticipantWithUser = Database['public']['Tables']['retro_participants']['Row'] & {
@@ -27,7 +26,6 @@ export default function DiscussPhase() {
   const { retro, cards, votes, actionItems, groups, addActionItem, removeActionItem, participants, participantUsers, updateCard, setLocalDiscussionCard, realtimeChannel } = useRetroStore()
   const [isUpdating, setIsUpdating] = useState(false)
   const [revealingCardId, setRevealingCardId] = useState<string | null>(null)
-  const [isDraftingAction, setIsDraftingAction] = useState(false)
   const [isAddingItem, setIsAddingItem] = useState(false)
   const [newActionItem, setNewActionItem] = useState('')
   const [assigneeId, setAssigneeId] = useState<string>('')
@@ -220,21 +218,6 @@ export default function DiscussPhase() {
     if (!userId) return null
     const p = (participants as ParticipantWithUser[]).find(p => p.user_id === userId)
     return p?.users?.full_name || p?.users?.email || null
-  }
-
-  const handleDraftAction = async () => {
-    if (!activeItem || isDraftingAction) return
-    const primaryCard = activeItem.cards[0]
-    setIsDraftingAction(true)
-    try {
-      const draft = await draftActionItem(primaryCard)
-      setNewActionItem(draft)
-      toast.success('Action item drafted — review and edit before saving')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'AI draft failed')
-    } finally {
-      setIsDraftingAction(false)
-    }
   }
 
   const handleRevealAuthor = async (cardId: string) => {

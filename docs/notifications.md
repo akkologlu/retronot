@@ -94,6 +94,6 @@ shows it. Safari always gets the system notification, because it withdraws the p
 - The operating system can hide notifications the browser allows (Windows: Settings, System, Notifications). The page
   cannot see that; the test button in the settings is there to find out.
 - A subscription that the browser replaces by itself is renewed on the next visit, not before.
-- What is stored and for how long is described in `/privacy` (section 2.4, 5 and 7) and `/kvkk` (2.5, 5.3 and 6), and what the
+- What is stored and for how long is described in `/privacy` (section 2.4, 4 and 6) and `/kvkk` (2.5, 5.3 and 6), and what the
   browser keeps in `/cookie-policy` (2.2 and 6). A change here that changes that has to change them too.
 - Retros created directly through the database are not announced.

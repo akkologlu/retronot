@@ -14,7 +14,6 @@ vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ auth: { getUser
 vi.mock('@/app/actions/card', () => ({ createCard: h.createCard, updateCardContent: vi.fn(), deleteCard: vi.fn() }))
 vi.mock('@/app/actions/retro', () => ({ setDiscussionCard: vi.fn(async () => ({ success: true })), revealCardAuthor: vi.fn() }))
 vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null }))
-vi.mock('@/lib/ai', () => ({ draftActionItem: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 const [WRITER, READER, RETRO] = ['00000000-0000-4000-8000-0000000000aa', '00000000-0000-4000-8000-0000000000bb', '00000000-0000-4000-8000-0000000000cc']
