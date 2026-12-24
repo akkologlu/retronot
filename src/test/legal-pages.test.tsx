@@ -30,6 +30,10 @@ describe.each(pages)('%s', (_name, Page, times) => {
     expect(html).toContain('retronot.com')
     expect(html).not.toContain('retronot.app')
   })
+
+  it('says nothing about AI, which RetroNot does not have', () => {
+    expect(open().html).not.toMatch(/\bAI\b|OpenAI|Gemini|Groq|yapay zek/i)
+  })
 })
 
 it('the cookie policy names what the browser keeps about notifications', () => {

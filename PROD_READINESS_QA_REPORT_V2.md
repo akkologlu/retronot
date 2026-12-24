@@ -269,7 +269,6 @@ await supabase
 | ---------------------- | -------------------- | --------------------------- |
 | `createCard`           | 30/dk                | ✅                          |
 | `createVote`           | 60/dk                | ✅                          |
-| AI API (`/api/ai`)     | 10/dk                | ✅                          |
 | `login`                | 10/5dk               | ✅                          |
 | `signup`               | 10/5dk               | ✅                          |
 | `loginWithMagicLink`   | 10/5dk               | ✅                          |
@@ -318,7 +317,6 @@ await supabase
 - [ ] `UPSTASH_REDIS_REST_URL` ve `UPSTASH_REDIS_REST_TOKEN` prod'da set edilmeli (rate limiting aktifleşir)
 - [ ] `NEXT_PUBLIC_SENTRY_DSN` prod'da set edilmeli
 - [ ] `NEXT_PUBLIC_BASE_URL` prod domain'ine set edilmeli
-- [ ] `GEMINI_API_KEY` veya `GROQ_API_KEY` prod'da set edilmeli
 - [ ] Migration 054 prod veritabanına uygulanmalı
 
 **Kısa Vadede Yapılması Önerilen (Sprint+1):**

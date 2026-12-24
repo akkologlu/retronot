@@ -147,10 +147,6 @@ export default function PrivacyPage() {
               <li>Provide, operate, and maintain the Service</li>
               <li>Authenticate your identity and manage your account</li>
               <li>Enable real-time collaboration in retrospective sessions</li>
-              <li>
-                Generate AI-powered features such as retrospective summaries, sentiment analysis,
-                and action item suggestions
-              </li>
               <li>Send transactional emails (e.g., password resets, team invitations)</li>
               <li>
                 Notify you about new retrospectives in your teams, and send the test notifications
@@ -164,28 +160,7 @@ export default function PrivacyPage() {
 
           {/* 4 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">4. AI Data Processing</h2>
-            <p>
-              When you use AI-powered features (e.g., retrospective summaries), your retrospective
-              content may be sent to third-party AI providers for processing. We take the following
-              precautions:
-            </p>
-            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
-              <li>
-                Only the minimum necessary data is sent to AI providers — specifically, card text
-                and action items relevant to the summary being generated
-              </li>
-              <li>
-                We do not send personally identifiable information (such as names or email addresses)
-                to AI providers unless it is part of the card content you wrote
-              </li>
-              <li>AI-generated outputs are stored within your retrospective session data</li>
-            </ul>
-          </section>
-
-          {/* 5 */}
-          <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">5. Data Sharing &amp; Disclosure</h2>
+            <h2 className="text-xl font-semibold text-foreground">4. Data Sharing &amp; Disclosure</h2>
             <p>
               We do not sell, rent, or trade your personal information. We may share your data only
               in the following circumstances:
@@ -227,9 +202,9 @@ export default function PrivacyPage() {
             </ul>
           </section>
 
-          {/* 6 */}
+          {/* 5 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">6. Data Storage &amp; Security</h2>
+            <h2 className="text-xl font-semibold text-foreground">5. Data Storage &amp; Security</h2>
             <p>
               Your data is stored on secure servers provided by Supabase (PostgreSQL) and hosted
               infrastructure provided by Vercel. We implement the following security measures:
@@ -251,9 +226,9 @@ export default function PrivacyPage() {
             </p>
           </section>
 
-          {/* 7 */}
+          {/* 6 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">7. Data Retention</h2>
+            <h2 className="text-xl font-semibold text-foreground">6. Data Retention</h2>
             <ul className="list-disc pl-6 space-y-2 text-foreground/80">
               <li>
                 <strong>Account Data:</strong> Retained as long as your account is active. Upon
@@ -295,9 +270,9 @@ export default function PrivacyPage() {
             </ul>
           </section>
 
-          {/* 8 */}
+          {/* 7 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">8. Your Rights</h2>
+            <h2 className="text-xl font-semibold text-foreground">7. Your Rights</h2>
             <p>
               Depending on your location, you may have the following rights regarding your personal
               data:
@@ -329,14 +304,14 @@ export default function PrivacyPage() {
               </li>
             </ul>
             <p>
-              To exercise any of these rights, please contact us as described in section 14. We will
+              To exercise any of these rights, please contact us as described in section 13. We will
               respond to your request within 30 days.
             </p>
           </section>
 
-          {/* 9 */}
+          {/* 8 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">9. Cookies</h2>
+            <h2 className="text-xl font-semibold text-foreground">8. Cookies</h2>
             <p>We use the following types of cookies:</p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm border border-border rounded-lg overflow-hidden">
@@ -378,35 +353,35 @@ export default function PrivacyPage() {
             </p>
           </section>
 
-          {/* 10 */}
+          {/* 9 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">10. International Data Transfers</h2>
+            <h2 className="text-xl font-semibold text-foreground">9. International Data Transfers</h2>
             <p>
               Your data may be transferred to and processed in countries other than your own. Our
               infrastructure providers (Supabase, Vercel) operate servers in multiple regions.
             </p>
             <p>
-              If you turned notifications on, this also applies to the push services in section 5.
+              If you turned notifications on, this also applies to the push services in section 4.
               They belong to your browser and may process data in other countries under their own
               terms.
             </p>
           </section>
 
-          {/* 11 */}
+          {/* 10 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">11. Children&apos;s Privacy</h2>
+            <h2 className="text-xl font-semibold text-foreground">10. Children&apos;s Privacy</h2>
             <p>
               RetroNot is not intended for use by individuals under the age of 16. We do not
               knowingly collect personal information from children. If we become aware that we have
               collected data from a child under 16, we will take steps to delete that information
               promptly. If you believe a child has provided us with personal data, please contact us
-              as described in section 14.
+              as described in section 13.
             </p>
           </section>
 
-          {/* 12 */}
+          {/* 11 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">12. Third-Party Services</h2>
+            <h2 className="text-xl font-semibold text-foreground">11. Third-Party Services</h2>
             <p>
               The Service integrates with the following third-party services. Each has its own
               privacy policy governing data usage:
@@ -422,9 +397,6 @@ export default function PrivacyPage() {
                 <strong>Sentry</strong> — Error monitoring and performance tracking
               </li>
               <li>
-                <strong>OpenAI / AI Providers</strong> — AI-powered summary and analysis features
-              </li>
-              <li>
                 <strong>Google, Microsoft, Mozilla, or Apple</strong> — Delivery of notifications to
                 your browser, only if you turned them on
               </li>
@@ -434,9 +406,9 @@ export default function PrivacyPage() {
             </p>
           </section>
 
-          {/* 13 */}
+          {/* 12 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">13. Changes to This Policy</h2>
+            <h2 className="text-xl font-semibold text-foreground">12. Changes to This Policy</h2>
             <p>
               We may update this Privacy Policy from time to time. When we make changes, we will
               update the &quot;Last updated&quot; date at the top of this page. For significant
@@ -448,9 +420,9 @@ export default function PrivacyPage() {
             </p>
           </section>
 
-          {/* 14 */}
+          {/* 13 */}
           <section className="space-y-4">
-            <h2 className="text-xl font-semibold text-foreground">14. Contact Us</h2>
+            <h2 className="text-xl font-semibold text-foreground">13. Contact Us</h2>
             <p>
               If you have any questions, concerns, or requests regarding this Privacy Policy or our
               data practices, please contact us at:

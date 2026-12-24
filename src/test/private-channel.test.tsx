@@ -8,7 +8,7 @@ import { createBrowserClient } from '@supabase/ssr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRetroRealtime } from '@/hooks/use-retro-realtime'
 import { useSameAccount } from '@/hooks/use-same-account'
-import { readSuggestions, readTyping } from '@/lib/realtime/retro-channel'
+import { readTyping } from '@/lib/realtime/retro-channel'
 import { usePresenceStore } from '@/lib/store/presence-store'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { FakeRealtimeSocket, tabs } from './helpers/fake-realtime'
@@ -156,14 +156,13 @@ describe('what other people send', () => {
   it('changes neither the phase nor the moderator, whatever it contains', async () => {
     const hook = await join()
     const before = store().retro
-    for (const event of ['typing', 'card_sync', 'vote_sync', 'discussion_card', 'card_reveal', 'ai_suggestions', 'retros', 'phase'])
-      for (const payload of [null, 'x', 7, [], {}, { phase: 'summary', moderator_id: ME, retro: { moderator_id: ME, phase: 'summary' } }, { action: 'insert', card: null }, { action: 'insert', card: { id: 1 } }, { user_id: { a: 1 }, draft: 'x' }, { suggestions: [null, 3, {}] }, { card_id: 9 }])
+    for (const event of ['typing', 'card_sync', 'vote_sync', 'discussion_card', 'card_reveal', 'retros', 'phase'])
+      for (const payload of [null, 'x', 7, [], {}, { phase: 'summary', moderator_id: ME, retro: { moderator_id: ME, phase: 'summary' } }, { action: 'insert', card: null }, { action: 'insert', card: { id: 1 } }, { user_id: { a: 1 }, draft: 'x' }, { card_id: 9 }])
         say(event, payload)
     push('presence_diff', { joins: { odd: { metas: [{ phx_ref: 'odd', user_id: { x: 1 }, draft: 5 }] } }, leaves: {} })
     await wait(100)
     expect(store().retro).toBe(before)
     expect(store().cards).toHaveLength(1)
-    expect(store().suggestions).toEqual([])
     expect(usePresenceStore.getState().presentUserIds).toEqual([ME, OTHER])
     expect(h.claim).not.toHaveBeenCalled()
     hook.unmount()
@@ -198,14 +197,7 @@ describe('what other people send', () => {
     hook.unmount()
   })
 
-  it('suggestions reach the store cleaned up', async () => {
-    const hook = await join()
-    say('ai_suggestions', { suggestions: [{ name: '  Speed ', cardIds: [CARD, CARD, 5] }, { name: 'Speed', cardIds: [] }, { name: '', cardIds: [] }, { name: 'No cards' }] })
-    expect(store().suggestions).toEqual([{ name: 'Speed', cardIds: [CARD] }])
-    say('ai_suggestions', { suggestions: [] })
-    expect(store().suggestions).toEqual([])
-    hook.unmount()
-    expect(readSuggestions({ suggestions: Array.from({ length: 80 }, (_, i) => ({ name: `n${i}`.padEnd(300, 'x'), cardIds: [] })) })).toHaveLength(50)
+  it('a typing signal with an impossible id is not read', () => {
     expect(readTyping({ user_id: 'x'.repeat(65), draft: null })).toBeNull()
   })
 })

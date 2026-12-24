@@ -28,7 +28,7 @@ const nextConfig: NextConfig = {
               "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https://api.dicebear.com",
-              `connect-src 'self' ${process.env.NEXT_PUBLIC_SUPABASE_URL || ""} wss://*.supabase.co https://generativelanguage.googleapis.com https://api.groq.com https://*.sentry.io`,
+              `connect-src 'self' ${process.env.NEXT_PUBLIC_SUPABASE_URL || ""} wss://*.supabase.co https://*.sentry.io`,
               "font-src 'self'",
               "frame-ancestors 'none'",
               "base-uri 'self'",

@@ -22,7 +22,7 @@ Each open retro uses one private channel, `retro:<id>` (`src/lib/realtime/retro-
 | What | How | Who decides |
 |---|---|---|
 | changed rows | Postgres Changes | the rules of each table, for every row and listener |
-| typing, announced cards and votes, the card under discussion, suggested groups | Broadcast | `073`, when somebody joins |
+| typing, announced cards and votes, the card under discussion | Broadcast | `073`, when somebody joins |
 | who is online | Presence | `073`, when somebody joins |
 
 `073` adds two rules to `realtime.messages`, one for listening and one for sending. They let in
