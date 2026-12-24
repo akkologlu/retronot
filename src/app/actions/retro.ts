@@ -15,6 +15,7 @@ import {
 import { isValidUUID } from "@/lib/schemas";
 import { getPreviousPhase, NEXT_PHASE, type Phase } from "@/lib/phases";
 import { nextStart, sameStart } from "@/lib/phase-visit";
+import { retroMovedOn } from "@/lib/refusal";
 import {
   isDecision,
   type Decision,
@@ -567,7 +568,7 @@ export async function revealCardAuthor(cardId: string) {
     .eq("id", cardId)
     .select("id");
 
-  if (error) return { error: error.code === "42501" ? "Not your card" : error.message };
+  if (error) return { error: error.code === "42501" && !retroMovedOn(error) ? "Not your card" : error.message };
   if (!revealed?.length) return { error: "Card not found" };
   return { success: true };
 }

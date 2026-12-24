@@ -31,7 +31,7 @@
 --     runtime. Checks marked "heuristic" compare definition text; the others
 --     compare catalog structure.
 --
--- Expected state: the 029 baseline (or 001-028) followed by 030-074.
+-- Expected state: the 029 baseline (or 001-028) followed by 030-075.
 -- Keep this file in step with new migrations.
 -- ============================================================================
 
@@ -258,7 +258,7 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-08', 'join_team_via_retro', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
        ARRAY['team_members', 'retro_participants', 'retro_link_admits'], true, false, '074 (replaces 055)'),
     ('FN-09', 'dissolve_group_if_empty', 'uuid', 'p_group_id uuid', 'void', 'definer', true,
-       ARRAY['takes_part_in_retro', 'retro_groups'], true, false, '074 (replaces 051)'),
+       ARRAY['takes_part_in_retro', 'retro_groups', 'archived_at is null', '''discuss'')'], true, false, '075 (replaces 051 / 074)'),
     ('FN-10', 'is_team_member', 'uuid', NULL, 'boolean', 'definer', true,
        ARRAY['team_members'], false, false, '021 / 029'),
     ('FN-11', 'can_create_retro', 'uuid', NULL, 'boolean', 'definer', true,
@@ -275,7 +275,7 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        ARRAY['public.users'], false, false, '003 / 029'),
     ('FN-17', 'resolve_previous_action_item', 'uuid, uuid, text', 'p_retro_id uuid, p_item_id uuid, p_decision text',
        'jsonb', 'definer', true,
-       ARRAY['auth.uid()', 'for update of r', 'for update of a', 'action_review_evidence', 'carried_over_from'], true, true, '059'),
+       ARRAY['auth.uid()', 'for update of r', 'for update of a', 'action_review_evidence', 'carried_over_from', 'v_retro.archived_at is not null'], true, true, '075 (replaces 059)'),
     -- Must run as the caller, like FN-05.
     ('FN-18', 'guard_action_item_resolution', '', '', 'trigger', 'invoker', true,
        ARRAY['resolution', 'carried_over_from', 'current_user', 'previousActionReview'], false, false, '062'),
@@ -333,7 +333,16 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        ARRAY['retro_participants', 'team_members', 'for key share', 'v_team_id is null'], false, false, '074'),
     -- Called by FN-36 with the rights of the inviter, so it needs EXECUTE.
     ('FN-40', 'hold_my_membership', 'uuid', 'p_team_id uuid', 'boolean', 'definer', true,
-       ARRAY['auth.uid()', 'team_members', 'for key share'], true, true, '074')
+       ARRAY['auth.uid()', 'team_members', 'for key share'], true, true, '074'),
+    -- Must run as the caller, like FN-05.
+    ('FN-41', 'guard_action_items', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'v_archived', 'v_allowed := old', 'new is distinct from v_allowed', 'not v_moderates', '15 seconds', '''review'', ''discuss''', 'new.created_by is distinct from auth.uid()', 'team_members', 'c.retro_id = v_retro_id'], false, false, '075'),
+    ('FN-42', 'protect_cards_by_phase', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'v_archived', '''review'', ''write'', ''group''', 'v_phase is distinct from ''group''', '= ''summary'''], false, false, '075'),
+    ('FN-43', 'guard_groups', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'r.phase = ''group'' and r.archived_at is null', 'new is distinct from v_allowed'], false, false, '075'),
+    ('FN-44', 'guard_retros_when_finished', '', '', 'trigger', 'invoker', true,
+       ARRAY['current_user', 'old.phase = ''summary''', 'v_allowed.archived_at := new.archived_at', 'new is distinct from v_allowed'], false, false, '075')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -353,7 +362,11 @@ expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, sou
     ('TRG-11', 'public', 'retro_votes', 'a_guard_votes', 'guard_votes', true, 12, NULL, '068'),
     ('TRG-12', 'public', 'retro_cards', 'protect_card_owner', 'protect_card_owner', true, 20, NULL, '069'),
     ('TRG-13', 'public', 'retros', 'guard_new_retro', 'guard_new_retro', true, 4, NULL, '074'),
-    ('TRG-14', 'public', 'invite_links', 'guard_new_invite', 'guard_new_invite', true, 4, NULL, '074')
+    ('TRG-14', 'public', 'invite_links', 'guard_new_invite', 'guard_new_invite', true, 4, NULL, '074'),
+    ('TRG-15', 'public', 'action_items', 'guard_action_items', 'guard_action_items', true, 28, NULL, '075'),
+    ('TRG-16', 'public', 'retro_cards', 'protect_cards_by_phase', 'protect_cards_by_phase', true, 28, NULL, '075'),
+    ('TRG-17', 'public', 'retro_groups', 'guard_groups', 'guard_groups', true, 28, NULL, '075'),
+    ('TRG-18', 'public', 'retros', 'guard_retros_when_finished', 'guard_retros_when_finished', true, 16, NULL, '075')
 ),
 
 -- Table privileges the application needs as "authenticated" (via PostgREST).
@@ -1074,6 +1087,22 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
           ('retro_cards', 'Author can reveal card', 'w', '((author_id = auth.uid()) AND (retro_id IN ( SELECT my_retro_ids() AS my_retro_ids)))')
         ) AS e (tbl, polname, cmd, rule) ON e.tbl = p.tbl AND e.polname = p.polname
         WHERE p.polpermissive AND (p.tbl IN ('team_members', 'retro_participants') AND p.polcmd <> 'r' OR p.tbl = 'retro_cards' AND p.polname = 'Author can reveal card')) x
+
+  UNION ALL
+  SELECT 'POL-15', 'policies', 'Templates are changed by who made them, while they are in the team (075)', 'required',
+    CASE WHEN count(*) = 3 AND bool_and(x.good) THEN 'PASS' ELSE 'FAIL' END,
+    'the 3 rules for adding, changing and deleting on retro_templates, and no other permissive one',
+    coalesce('unexpected or different: ' || string_agg('"' || x.polname || '"', ', ' ORDER BY x.polname) FILTER (WHERE NOT x.good), count(*) || ' of 3'),
+    CASE WHEN count(*) = 3 AND bool_and(x.good) THEN '' ELSE 'Permissive policies are combined with OR. Without is_team_member(), people who left the team can still change and delete its templates. Apply migration 075.' END
+  FROM (SELECT p.polname, coalesce(e.polname IS NOT NULL AND q.polcmd = e.cmd::"char" AND (q.polwithcheck IS NULL OR e.cmd = 'a')
+            AND replace(pg_get_expr(CASE e.cmd WHEN 'a' THEN q.polwithcheck ELSE q.polqual END, q.polrelid), 'public.', '') = e.rule, false) AS good
+        FROM policies p JOIN pg_policy q ON q.oid = p.oid
+        LEFT JOIN (VALUES
+          ('Team members can create templates', 'a', '(is_team_member(team_id) AND (auth.uid() = created_by))'),
+          ('Template creator can update', 'w', '((created_by = auth.uid()) AND is_team_member(team_id))'),
+          ('Template creator can delete', 'd', '((created_by = auth.uid()) AND is_team_member(team_id))')
+        ) AS e (polname, cmd, rule) ON e.polname = p.polname
+        WHERE p.tbl = 'retro_templates' AND p.polpermissive AND p.polcmd <> 'r') x
 
   UNION ALL
   SELECT 'POL-11', 'policies', 'While people write, a card is read by its author only (070)', 'required',

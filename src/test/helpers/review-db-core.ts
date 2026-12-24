@@ -25,7 +25,7 @@ export type Query = {
   expect?: 'single' | 'maybeSingle'
   user: string
 }
-export type Result = { data: unknown; error: { message: string; code?: string } | null; count?: number | null }
+export type Result = { data: unknown; error: { message: string; code?: string; hint?: string | null } | null; count?: number | null }
 export type Match = { op: Query['op'] | 'write'; table?: string }
 
 export interface ReviewDb {

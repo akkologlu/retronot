@@ -14,7 +14,7 @@ const GONE = id(99)
 
 const dbs: Record<string, PgReviewDb> = {}
 beforeAll(async () => {
-  for (const name of ['review_058', 'review_060', 'review_062', 'baseline_058', 'baseline_062']) dbs[name] = await createReviewDb(name)
+  for (const name of ['review_058', 'review_060', 'review_062', 'review_074', 'baseline_058', 'baseline_062']) dbs[name] = await createReviewDb(name)
 })
 afterAll(async () => { for (const db of Object.values(dbs)) await db.pool.end() })
 
@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -237,18 +237,22 @@ describe('readiness check 995', () => {
     ...['01', '03', '04', '06', '07', '08', '09', '15', '26', '29', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40'].map((n) => `FN-${n}`)].map((c) => `${c} FAIL`),
     'EXE-06 WARN', 'FN-10 WARN', 'FN-11 WARN', 'FN-12 WARN', 'FN-16 WARN']
   REST.push(...M074)
+  // 075, which needs 074. FN-17 is there on both histories, but still decides for archived retros.
+  const M075 = ['FN-41', 'FN-42', 'FN-43', 'FN-44', 'POL-15', 'TRG-15', 'TRG-16', 'TRG-17', 'TRG-18'].map((c) => `${c} FAIL`)
+  REST.push(...M075)
   const M058 = read('migrations/058_moderator_presence.sql')
   const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
   const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
-  // 064 cannot be applied to the 029 history (RN-031), nor can 070, 073 and 074, which need it.
+  // 064 cannot be applied to the 029 history (RN-031), nor can 070, 073, 074 and 075, which need it.
   it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
-    expect(await problems('baseline_062')).toEqual([...M074, 'POL-05 FAIL'].sort())
+    expect(await problems('review_074')).toEqual([...M075, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'].sort())
+    expect(await problems('baseline_062')).toEqual([...M074, ...M075, 'FN-17 FAIL', 'POL-05 FAIL'].sort())
   })
   it('names what is missing at each earlier stage', async () => {
-    expect(await problems('review_060')).toEqual([...REST, CODES, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
+    expect(await problems('review_060')).toEqual([...REST, CODES, 'FN-17 FAIL', 'POL-06 FAIL', 'TRG-07 WARN'].sort())
     expect(await problems('review_058')).toEqual([...REST, CODES, ...M059_MISSING, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
     expect(await problems('baseline_058')).toEqual([...REST, ...M059_MISSING, 'POL-05 FAIL'].sort())
   })
@@ -322,6 +326,14 @@ describe('readiness check 995', () => {
     ['who left can still delete cards', 'ALTER POLICY "Authors can delete own cards" ON retro_cards USING (author_id = auth.uid())', 'POL-10 FAIL'],
     ['the address in a profile can be changed', 'GRANT UPDATE (email) ON users TO authenticated', 'PRIV-31 FAIL'],
     ['who left can be read', 'GRANT SELECT ON team_departures TO authenticated; CREATE POLICY more ON team_departures FOR SELECT USING (true)', 'PRS-02 WARN'],
+    // 075
+    ['actions can be rewritten', 'DROP TRIGGER guard_action_items ON action_items', 'TRG-15 FAIL'],
+    ['finished retros can be regrouped', 'ALTER TABLE retro_cards DISABLE TRIGGER protect_cards_by_phase', 'TRG-16 FAIL'],
+    ['groups change in every phase', 'DROP TRIGGER guard_groups ON retro_groups', 'TRG-17 FAIL'],
+    ['a finished retro can be changed', 'DROP TRIGGER guard_retros_when_finished ON retros', 'TRG-18 FAIL'],
+    ['a guard runs as its owner, and so refuses nobody', 'ALTER FUNCTION guard_action_items() SECURITY DEFINER', 'FN-41 FAIL'],
+    ['who left can still change templates', 'ALTER POLICY "Template creator can update" ON retro_templates USING (auth.uid() = created_by)', 'POL-15 FAIL'],
+    ['another rule opens the templates', 'CREATE POLICY more ON retro_templates FOR DELETE USING (true)', 'POL-15 FAIL'],
   ])('notices when %s', (_what, change, ...problem) => inTransaction(async (c) => {
     await c.query(change)
     expect(await problemsIn(c)).toEqual([...problem, 'TRG-07 WARN'].sort())

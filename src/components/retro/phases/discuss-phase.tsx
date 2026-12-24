@@ -16,6 +16,7 @@ import { motion } from 'framer-motion'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { Database } from '@/types/supabase'
 import { shownParticipants } from '@/lib/participants'
+import { refusalText } from '@/lib/refusal'
 
 type ParticipantWithUser = Database['public']['Tables']['retro_participants']['Row'] & {
   users?: { full_name: string | null; email: string | null; avatar_url?: string | null } | null
@@ -196,22 +197,25 @@ export default function DiscussPhase() {
       if (error) throw error
       removeActionItem(tempId)
       if (data) addActionItem(data)
-    } catch {
+    } catch (error) {
       removeActionItem(tempId)
       setNewActionItem(content)
-      toast.error('Failed to add action item')
+      toast.error(refusalText(error as { message: string }, 'Failed to add action item'))
     } finally {
       setIsAddingItem(false)
     }
   }
 
   const handleDeleteActionItem = async (id: string) => {
+    const item = actionItems.find((i) => i.id === id)
     removeActionItem(id)
     try {
       const { error } = await supabase.from('action_items').delete().eq('id', id)
       if (error) throw error
-    } catch {
-      toast.error('Failed to delete action item')
+    } catch (error) {
+      // If it is really gone, the next sync removes it again.
+      if (item && useRetroStore.getState().retro?.id === item.retro_id) addActionItem(item)
+      toast.error(refusalText(error as { message: string }, 'Failed to delete action item'))
     }
   }
 
