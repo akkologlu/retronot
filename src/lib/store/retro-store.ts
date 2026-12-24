@@ -12,6 +12,7 @@ import type {
 } from "@/lib/store/card-sync";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { withoutClosedTexts, type FeedCard } from "@/lib/board-cards";
+import type { GroupSuggestion } from "@/lib/ai";
 import { sameData } from "@/lib/same-data";
 import { startedEarlier, type Visit } from "@/lib/phase-visit";
 
@@ -161,6 +162,10 @@ interface RetroState {
     drafts: Record<string, { column: string; length: number }>,
   ) => void;
 
+  /** Groups the AI suggested, for everybody who is grouping. */
+  suggestions: GroupSuggestion[];
+  setSuggestions: (suggestions: GroupSuggestion[]) => void;
+
   realtimeChannel: RealtimeChannel | null;
   setRealtimeChannel: (channel: RealtimeChannel | null) => void;
 
@@ -179,6 +184,7 @@ const initialState = {
   actionItems: [],
   participantUsers: {},
   drafts: {},
+  suggestions: [],
   realtimeChannel: null,
   unsavedTexts: [],
 };
@@ -325,6 +331,7 @@ export const useRetroStore = create<RetroState>((setState, get) => {
       const actionItems = removeById(state.actionItems, id);
       return actionItems === state.actionItems ? state : { actionItems };
     }),
+  setSuggestions: (suggestions) => set({ suggestions }),
   setRealtimeChannel: (realtimeChannel) =>
     set((state) => (state.realtimeChannel === realtimeChannel ? state : { realtimeChannel })),
 

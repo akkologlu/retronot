@@ -19,8 +19,7 @@ type VoteRow = Database['public']['Tables']['retro_votes']['Row']
 const NO_ANSWER = "Couldn't confirm your vote. Check your connection."
 
 // Tells the others at once; the vote itself is saved by a request of its own.
-// The broadcast is not RLS-scoped, so it
-// does not say who voted.
+// Everybody in the retro receives the broadcast, so it does not say who voted.
 const announceVote = (action: 'insert' | 'delete', { id, card_id }: VoteRow) => {
   useRetroStore.getState().realtimeChannel?.send({
     type: 'broadcast', event: 'vote_sync', payload: action === 'insert' ? { action, id, card_id } : { action, id },

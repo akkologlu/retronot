@@ -16,7 +16,6 @@ import { PhaseControls } from '@/components/retro/phase-controls'
 import { parseRetroConfig } from '@/lib/schemas'
 import { Sparkles, Loader2, X } from 'lucide-react'
 import { suggestGroups, type GroupSuggestion } from '@/lib/ai'
-import type { RealtimeChannel } from '@supabase/supabase-js'
 
 const HTML5toTouch = {
   backends: [
@@ -150,13 +149,12 @@ function ColumnDropZone({ column, children, onUngroup }: { column: string; child
 }
 
 export default function GroupPhase() {
-  const { retro, cards, groups, addGroup, updateCard } = useRetroStore()
+  // The suggestions are shared: the retro's channel brings those of the others.
+  const { retro, cards, groups, addGroup, updateCard, suggestions: aiSuggestions, setSuggestions: setAiSuggestions } = useRetroStore()
   const supabase = createClient()
   const [userId, setUserId] = useState<string | null>(null)
   const [aiLoading, setAiLoading] = useState(false)
-  const [aiSuggestions, setAiSuggestions] = useState<GroupSuggestion[]>([])
   const [aiError, setAiError] = useState<string | null>(null)
-  const aiChannelRef = useRef<RealtimeChannel | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -166,18 +164,12 @@ export default function GroupPhase() {
     return () => { cancelled = true }
   }, [])
 
-  // Realtime channel for AI suggestions — all participants see the same suggestions
+  // They belong to this visit of the phase.
   useEffect(() => {
-    if (!retro) return
-    const ch = supabase.channel(`retro:${retro.id}:ai-suggestions`)
-    ch.on('broadcast', { event: 'suggestions' }, ({ payload }) => {
-      setAiSuggestions((payload as { suggestions: GroupSuggestion[] }).suggestions ?? [])
-      setAiError(null)
-    }).subscribe()
-    aiChannelRef.current = ch
-    return () => { ch.unsubscribe() }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [retro?.id])
+    const clear = () => useRetroStore.getState().setSuggestions([])
+    clear()
+    return clear
+  }, [])
 
   const isOwner = userId && retro && (retro.moderator_id ?? retro.created_by) === userId
 
@@ -250,9 +242,9 @@ export default function GroupPhase() {
   }
 
   const broadcastSuggestions = (suggestions: GroupSuggestion[]) => {
-    aiChannelRef.current?.send({
+    useRetroStore.getState().realtimeChannel?.send({
       type: 'broadcast',
-      event: 'suggestions',
+      event: 'ai_suggestions',
       payload: { suggestions },
     })
   }
@@ -371,7 +363,7 @@ export default function GroupPhase() {
             </div>
 
             {/* Error */}
-            {aiError && <p className="px-4 py-3 text-sm text-destructive">{aiError}</p>}
+            {aiError && aiSuggestions.length === 0 && <p className="px-4 py-3 text-sm text-destructive">{aiError}</p>}
 
             {/* Suggestion cards */}
             {aiSuggestions.length > 0 && (
