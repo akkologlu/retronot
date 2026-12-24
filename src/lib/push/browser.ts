@@ -178,10 +178,12 @@ export function onPermissionChange(changed: () => void): () => void {
  * the question of the browser was closed, or hardly to be seen. Edge shows only a bell
  * next to the address and gives up after a few seconds, but the bell stays and still
  * works. The choice is kept, so notifications start as soon as it is allowed there.
+ * `onAnswered` is called before the subscription, which can take a while.
  */
-export async function enableDevice(userId: string, publicKey: string): Promise<DeviceStatus> {
+export async function enableDevice(userId: string, publicKey: string, onAnswered?: () => void): Promise<DeviceStatus> {
   if (!isSupported()) return isIos() ? 'needs-install' : 'unsupported'
   const permission = await Notification.requestPermission()
+  onAnswered?.()
   if (permission === 'denied') return 'blocked'
   if (permission !== 'granted') {
     setChoice(userId, 'on')

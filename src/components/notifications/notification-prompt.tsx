@@ -4,39 +4,23 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { BellRing, Loader2, X } from 'lucide-react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { createClient } from '@/lib/supabase/client'
-import { NOTIFICATIONS_ON } from '@/components/notifications/notification-listener'
-import { enableDevice, getChoice, setChoice, syncDevice } from '@/lib/push/browser'
-
-/** Nobody is asked who said "Maybe later" on any device, or has no team that could start a retro. */
-async function mayAsk(userId: string) {
-  const supabase = createClient()
-  const [settings, teams] = await Promise.all([
-    supabase.from('notification_settings').select('enabled, prompt_dismissed_at').eq('user_id', userId).maybeSingle(),
-    supabase.from('team_members').select('team_id').eq('user_id', userId).limit(1),
-  ])
-  if (settings.error || teams.error) return false
-  return settings.data?.enabled !== false && !settings.data?.prompt_dismissed_at && teams.data.length > 0
-}
+import { shouldAsk, useNotificationQuestion } from '@/hooks/use-notification-question'
 
 export function NotificationPrompt({ userId, publicKey }: { userId: string; publicKey: string }) {
   // Settings has its own switch, and a choice made there counts here.
   const inSettings = usePathname() === '/settings'
   const [open, setOpen] = useState(false)
-  const [enabling, setEnabling] = useState(false)
+  const { enabling, enable, later } = useNotificationQuestion(userId)
 
   useEffect(() => {
-    if (inSettings || getChoice(userId) !== null) return
+    if (inSettings) return
     let left = false
-    const ask = async () => {
-      const status = await syncDevice(userId, publicKey)
-      if (status !== 'off' || left) return
-      const eligible = await mayAsk(userId)
-      if (eligible && !left && getChoice(userId) === null) setOpen(true)
-    }
-    void ask().catch(() => {})
+    shouldAsk(userId, publicKey)
+      .then((ask) => {
+        if (ask && !left) setOpen(true)
+      })
+      .catch(() => {})
     return () => {
       left = true
       setOpen(false)
@@ -45,44 +29,7 @@ export function NotificationPrompt({ userId, publicKey }: { userId: string; publ
 
   const dismiss = () => {
     setOpen(false)
-    setChoice(userId, 'off')
-    // For the other devices of this person. Here it is remembered either way.
-    void createClient()
-      .from('notification_settings')
-      .upsert({ user_id: userId, prompt_dismissed_at: new Date().toISOString() })
-      .then(() => {})
-  }
-
-  const enable = async () => {
-    setEnabling(true)
-    try {
-      const status = await enableDevice(userId, publicKey)
-      if (status === 'on') {
-        toast.success(NOTIFICATIONS_ON, { id: NOTIFICATIONS_ON })
-        setOpen(false)
-      } else {
-        setOpen(false)
-        if (status === 'blocked') {
-          toast.error('Your browser blocks notifications for RetroNot', { description: 'You can change this under Settings.' })
-        } else if (status === 'unanswered') {
-          toast.warning('Your browser has not allowed notifications yet', {
-            description: 'If there is a bell next to the address of this page, click it and choose Allow. You can also try again under Settings.',
-            duration: 30_000,
-            closeButton: true,
-          })
-        } else {
-          // The choice is saved, so every page tries again.
-          toast.warning('Notifications are not ready yet', {
-            description: 'Your browser did not confirm them. RetroNot tries again on the next page.',
-          })
-        }
-      }
-    } catch {
-      setOpen(false)
-      toast.error('Notifications could not be turned on', { description: 'You can try again under Settings.' })
-    } finally {
-      setEnabling(false)
-    }
+    later()
   }
 
   if (!open) return null
@@ -117,7 +64,7 @@ export function NotificationPrompt({ userId, publicKey }: { userId: string; publ
         <Button variant="ghost" size="sm" onClick={dismiss} disabled={enabling}>
           Maybe later
         </Button>
-        <Button size="sm" onClick={enable} disabled={enabling}>
+        <Button size="sm" onClick={() => void enable(publicKey).finally(() => setOpen(false))} disabled={enabling}>
           {enabling && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           Enable notifications
         </Button>

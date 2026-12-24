@@ -80,7 +80,7 @@ export default function KVKKPage() {
               <li>Retrospektif oturumlarında oluşturulan kartlar, yorumlar ve aksiyon maddeleri</li>
               <li>Oylama verileri</li>
               <li>Takım üyeliği ve davet bilgileri</li>
-              <li>Oturum geçmişi ve kullanım tercihleri</li>
+              <li>Oturum geçmişi, kullanım tercihleri ve gördüğünüz son yenilik duyurusu</li>
             </ul>
 
             <h3 className="text-lg font-medium text-foreground">2.4 İşlem Güvenliği Verileri</h3>

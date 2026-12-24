@@ -57,7 +57,8 @@ export default function PrivacyPage() {
                 <strong>Account Information:</strong> When you register, we collect your email
                 address, display name, and profile picture (if provided). If you sign in via a
                 third-party provider (e.g., Google, GitHub), we receive your name, email, and avatar
-                from that provider.
+                from that provider. We also remember which &quot;What&apos;s new&quot; message you
+                have already seen.
               </li>
               <li>
                 <strong>Retrospective Content:</strong> Cards, comments, votes, group labels, action

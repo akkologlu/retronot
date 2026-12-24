@@ -3,7 +3,9 @@ import { createClient } from '@/lib/supabase/server'
 import Sidebar from '@/components/layout/sidebar'
 import { NotificationListener } from '@/components/notifications/notification-listener'
 import { NotificationPrompt } from '@/components/notifications/notification-prompt'
+import { WhatsNew } from '@/components/whats-new/whats-new'
 import { pushConfig } from '@/lib/push/config'
+import { hasNews } from '@/lib/whats-new'
 
 export default async function DashboardLayout({
   children,
@@ -35,11 +37,12 @@ export default async function DashboardLayout({
       <main id="main-content" className="flex-1 overflow-y-auto p-8 pt-20 md:pt-8">
         {children}
       </main>
-      {publicKey && (
-        <>
-          <NotificationListener userId={user.id} publicKey={publicKey} />
-          <NotificationPrompt userId={user.id} publicKey={publicKey} />
-        </>
+      {publicKey && <NotificationListener userId={user.id} publicKey={publicKey} />}
+      {/* The news ask about notifications too, so there is only one of the two. */}
+      {hasNews(user) ? (
+        <WhatsNew userId={user.id} publicKey={publicKey ?? null} />
+      ) : (
+        publicKey && <NotificationPrompt userId={user.id} publicKey={publicKey} />
       )}
     </div>
   )
