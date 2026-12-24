@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -229,16 +229,21 @@ describe('readiness check 995', () => {
     return found
   }
   const REST = ['CAR-02 FAIL', 'EXE-26 FAIL', 'FN-18 FAIL', 'FN-19 FAIL', 'FN-23 FAIL', 'FN-26 FAIL', 'POL-07 FAIL', 'TRG-08 FAIL', 'TRG-09 FAIL', // 061 to 066
-    'EXE-29 FAIL', 'FN-03 FAIL', 'FN-04 FAIL', 'FN-27 FAIL', 'FN-28 FAIL', 'FN-29 FAIL', 'TRG-10 FAIL', 'TRG-11 FAIL'] // 068
+    'EXE-29 FAIL', 'FN-03 FAIL', 'FN-04 FAIL', 'FN-27 FAIL', 'FN-28 FAIL', 'FN-29 FAIL', 'TRG-10 FAIL', 'TRG-11 FAIL', // 068
+    'EXE-31 FAIL', 'FN-30 FAIL', 'FN-31 FAIL', 'TRG-12 FAIL', // 069
+    'POL-11 FAIL', 'PRIV-30 FAIL', // 070
+    'POL-12 FAIL'] // 071
+  REST.push('POL-13 FAIL') // 073
   const M058 = read('migrations/058_moderator_presence.sql')
   const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
   const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
-  // 064 cannot be applied to the 029 history (RN-031), so POL-07 fails there.
+  // 064 cannot be applied to the 029 history (RN-031), nor can 070, which needs it: POL-07, POL-11 and PRIV-30 fail there.
+  // Nor can 073, which builds on it: POL-13.
   it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
-    expect(await problems('baseline_062')).toEqual(['POL-05 FAIL', 'POL-07 FAIL'])
+    expect(await problems('baseline_062')).toEqual(['POL-05 FAIL', 'POL-07 FAIL', 'POL-11 FAIL', 'POL-13 FAIL', 'PRIV-30 FAIL'])
   })
   it('names what is missing at each earlier stage', async () => {
     expect(await problems('review_060')).toEqual([...REST, CODES, 'POL-06 FAIL', 'TRG-07 WARN'].sort())
@@ -275,10 +280,30 @@ describe('readiness check 995', () => {
     ['the guard of the votes comes after the one that counts', 'ALTER TRIGGER a_guard_votes ON retro_votes RENAME TO guard_votes', 'TRG-11 FAIL'],
     ['the guard of the votes does not see votes that are taken back', 'DROP TRIGGER a_guard_votes ON retro_votes; CREATE TRIGGER a_guard_votes BEFORE INSERT ON retro_votes FOR EACH ROW EXECUTE FUNCTION guard_votes()', 'TRG-11 FAIL'],
     ['a finished retro can be handed over', UNDONE_TRANSFER, 'FN-04 FAIL'],
+    ['the guard of the cards runs as its owner', 'ALTER FUNCTION protect_card_owner() SECURITY DEFINER', 'FN-30 FAIL'],
+    ['the guard of the cards is disabled', 'ALTER TABLE retro_cards DISABLE TRIGGER protect_card_owner', 'TRG-12 FAIL'],
+    ['the guard of the cards does not see new cards', 'DROP TRIGGER protect_card_owner ON retro_cards; CREATE TRIGGER protect_card_owner BEFORE UPDATE ON retro_cards FOR EACH ROW EXECUTE FUNCTION protect_card_owner()', 'TRG-12 FAIL'],
+    ['nobody may read the board', 'REVOKE EXECUTE ON FUNCTION board_cards(uuid) FROM authenticated', 'EXE-31 FAIL'],
+    ['visitors may read the board', 'GRANT EXECUTE ON FUNCTION board_cards(uuid) TO anon', 'EXE-31 WARN'],
+    ['the board is read with the rights of the caller', 'ALTER FUNCTION board_cards(uuid) SECURITY INVOKER', 'FN-31 FAIL'],
+    ['another rule lets people read cards', 'CREATE POLICY more ON retro_cards FOR SELECT USING (true)', 'POL-11 FAIL'],
+    ['a rule for everything lets people read cards', "CREATE POLICY more ON retro_cards FOR ALL USING (retro_id IN (SELECT my_retro_ids()))", 'POL-10 FAIL', 'POL-11 FAIL', 'POL-12 FAIL'],
+    ['cards are taken at any time', 'ALTER POLICY "Participants can create cards" ON retro_cards WITH CHECK (retro_id IN (SELECT my_retro_ids()))', 'POL-12 FAIL'],
+    ['another rule takes cards', 'CREATE POLICY more ON retro_cards FOR INSERT WITH CHECK (author_id = auth.uid())', 'POL-12 FAIL'],
+    ['the rule for one\'s own cards was widened', 'ALTER POLICY "Participants can view cards" ON retro_cards USING (retro_id IN (SELECT my_retro_ids()))', 'POL-11 FAIL'],
+    ['the texts are open in one phase more', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('my_open_retro_ids()'::regprocedure), '''group'',', '''write'', ''group'','); END $x$`, 'POL-01 FAIL', 'POL-07 FAIL', 'POL-11 FAIL'],
+    ['texts can be read from the table and the change feed', 'GRANT SELECT (content) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
+    ['the author can be read', 'GRANT SELECT (author_id) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
+    ['the author can be guessed', 'GRANT UPDATE (author_id) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
+    ['the whole table can be read again', 'GRANT SELECT ON retro_cards TO anon', 'PRIV-30 FAIL'],
+    ['a column was added and nobody decided who reads it', 'ALTER TABLE retro_cards ADD COLUMN mood text; GRANT SELECT ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
+    ['the application cannot group', 'REVOKE UPDATE (group_id) ON retro_cards FROM authenticated', 'PRIV-30 FAIL'],
+    ['another rule lets people delete cards', 'CREATE POLICY more ON retro_cards FOR DELETE USING (true)', 'POL-10 FAIL'],
+    ['the rule for deleting cards was widened', 'ALTER POLICY "Authors can delete own cards" ON retro_cards USING (true)', 'POL-10 FAIL'],
     ['a guard has a condition', 'DROP TRIGGER guard_action_review ON retros; CREATE TRIGGER guard_action_review BEFORE INSERT OR UPDATE ON retros FOR EACH ROW WHEN (NEW.phase IS NULL) EXECUTE FUNCTION guard_action_review()', 'TRG-09 FAIL'],
-  ])('notices when %s', (_what, change, problem) => inTransaction(async (c) => {
+  ])('notices when %s', (_what, change, ...problem) => inTransaction(async (c) => {
     await c.query(change)
-    expect(await problemsIn(c)).toEqual([problem, 'TRG-07 WARN'].sort())
+    expect(await problemsIn(c)).toEqual([...problem, 'TRG-07 WARN'].sort())
   }, 'review_062'))
 })
 

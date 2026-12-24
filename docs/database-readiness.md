@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 068. It contains no
+This document describes the repository as of migration 073. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `068` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `073` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`068` | Incremental changes applied on top of either of the above. |
+| `030`–`073` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data checks
@@ -39,6 +39,7 @@ Migrations the current application code depends on most directly:
 | `060` | back-fill of `resolution` from earlier reviews; repeatable | team page, health page |
 | `061` | unique index `action_items_one_successor` | at most one carried copy per action |
 | `062` | triggers `guard_action_item_resolution`, `guard_action_review` | refuse direct API writes around the review |
+| `073` | two rules on `realtime.messages`: only participants join the live channel of a retro | `lib/realtime/retro-channel.ts` (see `realtime-access.md`) |
 
 The application also depends on names that are easy to miss:
 
@@ -97,13 +98,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors, except `064` on the second, checked on
+There are two sequences. Both apply without errors, except `064`, `070` and `073` on the second, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `068` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `068` (`064` stops there) | **no** | `POL-05` and `POL-07` FAIL |
+| `001` … `028`, then `030` … `073` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070` and `073`, which need it) | **no** | `POL-05`, `POL-07`, `POL-11`, `POL-13` and `PRIV-30` FAIL |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -257,8 +258,8 @@ publication says nothing about whether events reach the browser.
 Every check is either **required** or **informational**:
 
 - Informational: `CHK-02` (phase default), `HIST-01` (CLI migration
-  history), `LIM-01` (runtime authorization) and `LIM-02` (API schema
-  cache). They explain results but never change the overall status.
+  history), `LIM-01` (runtime authorization), `LIM-02` (API schema
+  cache) and `LIM-03` (public access to Realtime). They explain results but never change the overall status.
 - Required: every other check.
 
 `SUM-00` reports the overall status of the required checks, in this order:
@@ -285,6 +286,18 @@ Some results need context:
 - `FN-03`, `FN-04`, `FN-27` to `FN-29`, `EXE-29`, `TRG-10` and `TRG-11` FAIL: `068` is not
   applied, was undone, or was changed (section 12). The application works, but
   its rules for phases and votes can be bypassed through the API;
+- `FN-30`, `FN-31`, `EXE-31` and `TRG-12` FAIL: `069` is not applied, was undone, or was
+  changed (section 13). The application works, but people in a retro can take over the
+  cards of others through the API. An application that reads through `board_cards()`
+  does not work without it;
+- `POL-11` and `PRIV-30` FAIL: `070` is not applied, was undone, or was changed
+  (section 14). The application works, but everybody in the team can read the texts of
+  others while they write, and who wrote what, through the API. `PRIV-30` with
+  "missing" is the other way round: the application cannot read or save cards;
+- `POL-10` FAIL: the rule that only authors delete their cards (`054`) is missing or
+  wider than that;
+- `POL-13` FAIL: `073` is missing or changed, or `realtime.messages` has another rule. See
+  `realtime-access.md`;
 - `POL-05` FAIL on a database built from `029`: the defect described in
   section 3. Signed-in users cannot read retros there.
 - `CAR-02`, `FN-18`, `FN-19`, `FN-23`, `TRG-08` and `TRG-09` FAIL between the
@@ -326,7 +339,7 @@ make a migration safe to repeat.
 
 Of the later migrations, `059`, `061` and `062` fail when repeated (an object
 already exists) and change nothing. `060` is written to be repeated
-(section 10), and so is `068` (section 12).
+(section 10), and so are `068` (section 12), `069` (section 13) and `070` (section 14).
 
 So:
 
@@ -652,7 +665,7 @@ concurrency, authorization, migrations and the checks, on a local PostgreSQL
 It needs a throwaway server on `127.0.0.1` with a password-less superuser
 `postgres`, and the `pg` package in a folder outside the repository. `setup.mjs`
 **drops and recreates** the databases `review_058`, `review_060`, `review_062`,
-`review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
+`review_069`, `review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
 reach a remote database.
 
 ```bash
@@ -728,3 +741,141 @@ readiness check of the commit before `068` has the same result as before.
 | `LOOK` | Unexpected, but no obstacle: another trigger (`Q-07`), votes that clients can edit (`Q-08`), an unknown phase, which cannot be left after `068` (`Q-11`), votes whose card or participant belongs to another retro (`Q-12`). A person decides. |
 | `STOP` | One of `Q-01` to `Q-06` is not as the migrations create it. `details` names the objects. `missing`: not there. `partial`: only some parts of `068` are there. `unexpected`: there, but with another definition. |
 | `IN PLACE` | `068` is there completely. |
+
+## 13. Whose card it is (`069`)
+
+Everybody who takes part moves every card between groups and columns, so the rule for
+changing cards (`023`) lets participants change any card. What they may change about it is
+decided by `protect_card_owner()` (error code `42501`):
+
+| Request | Allowed for |
+|---|---|
+| Add a card | a participant, while the phase is `write` (`051`), as its author and with no entry (`participant_id`) or one's own; a group has to belong to the same retro |
+| Change the text | the author |
+| Reveal the author | the author; it cannot be undone (`051`) |
+| Change the group or the column | every participant, also of cards by others; a new group has to belong to the same retro |
+| Change anything else (id, retro, author, entry, creation time) | nobody |
+| Delete | the author (`054`) |
+
+Moderating gives no further rights. A card without an author belongs to nobody: it can be
+grouped, but not edited, revealed or deleted. The guard compares the whole row, so **a new
+column can only be changed by an administrator until a migration allows it**;
+`card-ownership.test.ts` fails until somebody has decided.
+
+As in section 12, only requests of the API are looked at. Dissolving a group, foreign keys,
+the SQL editor and the service role are not affected (the text is the exception: `051` keeps
+others from changing it everywhere).
+
+**`board_cards(retro)`** returns the cards of a retro as the caller may see them:
+
+| Phase | Participants, the moderator included | Members of the team who do not take part | Everybody else |
+|---|---|---|---|
+| `lobby`, `review`, `write` | every card; the text of others is empty | nothing | nothing |
+| `group`, `vote`, `discuss`, `summary` | every card with its text | every card with its text | nothing |
+
+`author_id` and `participant_id` are given for one's own cards and for revealed ones, in
+every phase. A phase it does not know counts as writing. The application reads every
+card through it. `069` does not change who can read the table; `070` does.
+
+`069` changes no data. Cards that do not follow the rules stay as they are; the preflight
+counts them (`Q-10`, `Q-11`). It works with the application before and after it.
+
+1. Run `supabase/checks/992_card_ownership_preflight.sql`. Go on only if `Q-00` says `GO`.
+2. Apply `069` as a whole. If it reports a lock timeout, nothing was changed: run it
+   again. Repeating it is safe.
+3. Run the preflight again (`IN PLACE`) and the readiness check.
+
+To undo it, run `supabase/operations/rollback_069_card_ownership.sql` as a whole, but not
+while an application that reads through `board_cards()` is live. The preflight then says `GO`
+again, and the readiness check of the commit before `069` has the same result as before.
+
+| `Q-00` | Meaning |
+|---|---|
+| `GO` | `069` is not there, and everything it needs is. |
+| `WAIT` | A change is being saved (`Q-09`). Run it again later. |
+| `LOOK` | Unexpected, but no obstacle: another trigger (`Q-07`), cards in a group of another retro (`Q-10`), cards with the entry of somebody else (`Q-11`). A person decides. |
+| `STOP` | One of `Q-01` to `Q-06`, or the rules for cards (`Q-08`), is not as the migrations create it. `details` names the objects. |
+| `IN PLACE` | `069` is there completely. |
+
+## 14. Who reads a card, and who wrote it (`070`)
+
+Until `070` the table and the change feed give every text and every author to everybody in
+the team, in every phase. Since `070`:
+
+| | While people write (`lobby`, `review`, `write`) | From grouping on |
+|---|---|---|
+| Rows of the table, and events of the change feed | one's own cards only, whoever moderates | every card, for the whole team |
+| Columns `content`, `author_id` and `participant_id` | nobody | nobody |
+
+Going back to writing closes the texts again. Members of the team who do not take part
+get nothing while people write. Who wrote a card is told by `board_cards()` only (section 13):
+for one's own cards and for revealed ones.
+
+For somebody who writes code against `retro_cards`:
+
+- `select('*')`, `content` or `author_id` anywhere in a query, also in a filter, an order or
+  an embedded `retro_cards(content)`, and `returning *` are refused with `42501`. Name the
+  columns (`CARD_COLUMNS`), or call `board_cards()`, which is the only way to a text. It takes filters,
+  `order` and `limit` like a table.
+- An update or delete with a filter on the author is refused. It is not needed: `069` and
+  `054` decide who may change and delete.
+- Events of the change feed have no text and no author, and nobody but the author gets any `INSERT` or
+  `UPDATE` while people write. `DELETE` events reach everybody and contain the id only.
+- **A new column can be read and changed by nobody until a migration grants it.** `PRIV-30`
+  fails if one is open without a decision.
+- Rules for reading add up. Another `SELECT` or `ALL` policy on `retro_cards` opens the cards
+  again: `POL-11` fails, and `070` refuses to run.
+
+The change feed decides who gets an event when it delivers it, not when the change was saved,
+and an event contains the row before the change, too. An edit saved in the last moment before
+grouping would bring everybody the text from before it. That is why nobody can read `content`
+from the table: **no event contains any text, in any phase**, and `board_cards()` returns the
+text that is saved now.
+
+`070` changes no data. **The application that reads through `board_cards()` has to be live
+before it**; the one before that gets an error instead of the cards. Browser tabs opened before
+that release have to be reloaded.
+
+**Choose a moment when nobody has a retro open, before the release of the application as well
+as before `070`.** Run `supabase/checks/990_activity.sql` twice, five minutes apart: `A-00` has
+to say `QUIET` both times. `Q-14` of the preflight is not enough. It only sees retros whose
+phase was moved in the last 12 hours, so it misses people in the lobby or in a finished retro
+and a retro resumed after days, and it cannot tell a retro in use from one that was left.
+`990` counts the pages that report to `retro_presence`. It cannot see a sleeping computer, the
+dashboard, or somebody who comes a minute later, so tell the teams as well.
+
+1. Run `supabase/checks/991_card_privacy_preflight.sql`. Go on only if `Q-00` says `GO`.
+2. Apply `070` as a whole. If it reports a lock timeout, nothing was changed: run it
+   again. Repeating it is safe.
+3. Run the preflight again (`IN PLACE`) and the readiness check.
+
+**No clear answer to `070` or to its rollback** (time-out, closed tab, lost connection): the
+request may still be running, or may have been completed. Do not repeat it and do not undo it.
+Wait a minute, then run the preflight twice. `Q-05` tells what is in place: `not there`,
+`complete`, or something in between, which a transaction cannot leave behind and which is a
+reason to stop. Both runs have to say the same, with `Q-09` `ok`; only then decide.
+
+To undo it, run `supabase/operations/rollback_070_card_privacy.sql` as a whole. It opens the
+texts and the authors to the team again. Both versions of the application work with it. Undo
+`070` before `069`, and before an application from before the release goes live again.
+
+| `Q-00` | Meaning |
+|---|---|
+| `GO` | `070` is not there, and everything it needs is. |
+| `WAIT` | A change is being saved (`Q-09`). Run it again later. |
+| `LOOK` | Unexpected, but no obstacle: another way to the cards (`Q-08`), the change feed (`Q-10`), a role of the API that belongs to another role (`Q-11`). A person decides. |
+| `STOP` | One of `Q-01` to `Q-07` is not as the migrations create it. `details` names the objects. |
+| `IN PLACE` | `070` is there completely. |
+
+`Q-12` to `Q-14` are for information: cards without an author, and retros under way.
+
+## 15. Cards on their way when writing ends (`071`)
+
+A card is saved if the retro is in writing, or in the first 15 seconds of grouping. Until
+`071` it had to arrive before the phase changed, and one sent a moment earlier was refused. It
+appears on the grouping board as soon as it is saved. Later cards are refused as before, and the
+page offers their text for copying.
+
+`071` changes one rule and no data, and works with every version of the application, in any
+order. Apply it as a whole; after a lock timeout, or to be sure, run it again. `POL-12` of the
+readiness check tells whether it is there. Undo: `rollback_071_cards_on_their_way.sql`.

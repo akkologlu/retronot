@@ -5,7 +5,7 @@
  * no data. On the history production has (see phase-consistency.test.ts).
  */
 import fs from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as retroActions from '@/app/actions/retro'
 import { getPreviousPhase, NEXT_PHASE, PHASE_ORDER, type Phase } from '@/lib/phases'
 import { A, api, B, C, CUR, MEMBER, MOD, NEXT, OPEN, OUTSIDER, pending, PREV, reset, review, settings, TEAM, voteActions } from './fixtures'
@@ -32,11 +32,12 @@ const OLD = process.env.OLD_APP_DIR
 let db: PgReviewDb
 beforeAll(async () => { h.db = db = await createReviewDb('review_062') })
 afterAll(() => db.pool.end())
-beforeEach(async () => {
+async function prepare() {
   await reset(db)
   await db.seed('retro_cards', [[CARD, CUR], [OTHER_CARD, NEXT]].map(([id, retro_id]) => ({ id, retro_id, content: 'card', column_name: 'x', author_id: MOD })))
   await db.patch('retros', CUR, { phase: 'write', config: decided, phase_started_at: START })
-})
+}
+beforeEach(prepare)
 
 const row = async (id = CUR) => (await db.rows('retros')).find((r) => r.id === id)!
 const votes = () => db.rows('retro_votes')
@@ -262,6 +263,12 @@ describe('everything else works as before', () => {
     const app = version === 'this version' ? { ...retroActions, ...voteActions(() => db) } : {
       ...(await import(/* @vite-ignore */ `${OLD}/src/app/actions/retro.ts`)), ...(await import(/* @vite-ignore */ `${OLD}/src/app/actions/vote.ts`)),
     } as typeof retroActions & ReturnType<typeof voteActions>
+    if (version !== 'this version') { // 070 shuts it out: it reads the texts of cards from the table
+      const full = db
+      h.db = db = await createReviewDb('review_069')
+      onTestFinished(async () => { const old = db; h.db = db = full; await old.pool.end() })
+      await prepare()
+    }
     await db.sql(`UPDATE action_items SET completed = true WHERE retro_id = '${PREV}'`)
     await db.patch('retros', CUR, { phase: 'lobby', config: settings, phase_started_at: null })
     const phase = async () => (await row()).phase

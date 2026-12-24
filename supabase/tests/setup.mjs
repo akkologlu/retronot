@@ -32,12 +32,13 @@ const canonical = files.filter((f) => f >= '029')
 const databases = [
   ['review_058', null, until('058', legacy)],
   ['review_060', 'review_058', until('060').filter((f) => f >= '059')],
-  ['review_062', 'review_060', files.filter((f) => f >= '061')],
-  ['review_ops', 'review_062', []], // for tests that pause reviews
+  ['review_069', 'review_060', files.filter((f) => f >= '061' && f < '070')], // before the cards were closed for reading
+  ['review_062', 'review_069', files.filter((f) => f >= '070')],
+  ['review_ops', 'review_069', []], // for tests that pause reviews, also with the application from before 059, which 070 shuts out
   ['review_ops_058', 'review_058', []],
   ['baseline_058', null, until('058', canonical)],
-  // 064 needs rules that the 029 baseline lacks (RN-031): there it stops and changes nothing.
-  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !f.startsWith('064'))],
+  // 064 needs rules that the 029 baseline lacks (RN-031), and 070 needs 064: there they stop and change nothing.
+  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && !/^0(64|70|73)/.test(f))],
 ]
 
 const admin = await connect('postgres')
