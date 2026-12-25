@@ -14,7 +14,7 @@ const GONE = id(99)
 
 const dbs: Record<string, PgReviewDb> = {}
 beforeAll(async () => {
-  for (const name of ['review_058', 'review_060', 'review_062', 'review_074', 'baseline_058', 'baseline_062']) dbs[name] = await createReviewDb(name)
+  for (const name of ['review_058', 'review_060', 'review_062', 'review_074', 'review_075', 'baseline_058', 'baseline_062']) dbs[name] = await createReviewDb(name)
 })
 afterAll(async () => { for (const db of Object.values(dbs)) await db.pool.end() })
 
@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed', '076_mood_check_in', '077_card_themes', '078_card_reactions', '079_quick_polls', '080_playful_state'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
     await expect(c.query(`UPDATE retros SET phase = 'review' WHERE id = '${CUR}'`)).rejects.toThrow(/paused/)
@@ -240,16 +240,22 @@ describe('readiness check 995', () => {
   // 075, which needs 074. FN-17 is there on both histories, but still decides for archived retros.
   const M075 = ['FN-41', 'FN-42', 'FN-43', 'FN-44', 'POL-15', 'TRG-15', 'TRG-16', 'TRG-17', 'TRG-18'].map((c) => `${c} FAIL`)
   REST.push(...M075)
+  // 076 to 080, which need 074.
+  const range = (key: string, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${key}-${String(from + i).padStart(2, '0')} FAIL`)
+  const FUN = [...range('TBL', 14, 18), ...range('COL', 14, 18), ...range('RLS', 14, 18), ...range('PRS', 14, 18), ...range('KEY', 6, 10), ...range('FK', 33, 41),
+    ...range('FN', 45, 63), ...range('KEEP', 1, 2), ...['45', '46', '48', '49', '50', '51', '52', '53', '54', '59', '60', '61'].map((n) => `EXE-${n} FAIL`), 'TRG-19 FAIL', 'TRG-20 FAIL', 'COL-06 FAIL']
+  REST.push(...FUN)
   const M058 = read('migrations/058_moderator_presence.sql')
   const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
   const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
-  // 064 cannot be applied to the 029 history (RN-031), nor can 070, 073, 074 and 075, which need it.
+  // 064 cannot be applied to the 029 history (RN-031), nor can 070 and everything from 073 on, which need it.
   it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
-    expect(await problems('review_074')).toEqual([...M075, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'].sort())
-    expect(await problems('baseline_062')).toEqual([...M074, ...M075, 'FN-17 FAIL', 'POL-05 FAIL'].sort())
+    expect(await problems('review_075')).toEqual([...FUN, 'TRG-07 WARN'].sort())
+    expect(await problems('review_074')).toEqual([...FUN, ...M075, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'].sort())
+    expect(await problems('baseline_062')).toEqual([...M074, ...M075, ...FUN, 'FN-17 FAIL', 'POL-05 FAIL'].sort())
   })
   it('names what is missing at each earlier stage', async () => {
     expect(await problems('review_060')).toEqual([...REST, CODES, 'FN-17 FAIL', 'POL-06 FAIL', 'TRG-07 WARN'].sort())
@@ -334,6 +340,25 @@ describe('readiness check 995', () => {
     ['a guard runs as its owner, and so refuses nobody', 'ALTER FUNCTION guard_action_items() SECURITY DEFINER', 'FN-41 FAIL'],
     ['who left can still change templates', 'ALTER POLICY "Template creator can update" ON retro_templates USING (auth.uid() = created_by)', 'POL-15 FAIL'],
     ['another rule opens the templates', 'CREATE POLICY more ON retro_templates FOR DELETE USING (true)', 'POL-15 FAIL'],
+    // 076 to 080
+    ['the check-in shows its distribution while it is open', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('retro_mood(uuid)'::regprocedure), '''counts'', NULL', '''counts'', (SELECT jsonb_object_agg(m.mood, 1) FROM public.retro_moods m)'); END $x$`, 'FN-45 FAIL'],
+    ['the totals are given out from one answer on', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('finish_poll(uuid)'::regprocedure), '>= 3', '>= 1'); END $x$`, 'FN-55 FAIL'],
+    ['answers can be read', 'GRANT SELECT ON retro_moods TO authenticated', 'PRS-14 WARN'],
+    ['who reacted can be read', 'GRANT SELECT ON retro_card_reactions TO anon', 'PRS-16 WARN'],
+    ['the check-in stays open when the retro starts', 'ALTER TABLE retros DISABLE TRIGGER close_mood_check_in', 'TRG-19 FAIL'],
+    ['polls stay open in a finished retro', 'DROP TRIGGER close_polls_with_retro ON retros', 'TRG-20 FAIL'],
+    ['the design of a card can be read from the table', 'GRANT SELECT (theme) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
+    ['the design of a card can be guessed', 'GRANT UPDATE (theme) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
+    ['the board gives the designs of others to everybody', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('board_cards_themed(uuid)'::regprocedure), 'b.content <> ''''', 'true'); END $x$`, 'FN-59 FAIL'],
+    ['strangers get the state of a retro', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('playful_state(uuid,text[],uuid[])'::regprocedure), 'IF NOT public.takes_part_in_retro(p_retro_id, auth.uid())', 'IF false'); END $x$`, 'FN-60 FAIL'],
+    ['two polls can be open', 'DROP INDEX retro_polls_one_open', 'KEY-10 FAIL'],
+    ['clients can close any poll', 'GRANT EXECUTE ON FUNCTION finish_poll(uuid) TO authenticated', 'SEC-01 FAIL'],
+    ['old answers are not deleted any more', `SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'delete-expired-moods'`, 'KEEP-01 FAIL'],
+    ['the deletion was switched off', `UPDATE cron.job SET active = false WHERE jobname = 'delete-expired-poll-answers'`, 'KEEP-01 FAIL'],
+    ['answers are kept longer', `ALTER TABLE retro_moods ALTER expires_at SET DEFAULT now() + interval '30 days'`, 'KEEP-02 FAIL'],
+    ['answers that have ended are counted', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('finish_poll(uuid)'::regprocedure), 'a.expires_at > clock_timestamp()', 'true'); END $x$`, 'FN-55 FAIL'],
+    ['clients can delete old answers', 'GRANT EXECUTE ON FUNCTION delete_expired_moods() TO authenticated', 'SEC-01 FAIL'],
+    ['visitors can react', 'GRANT EXECUTE ON FUNCTION set_card_reaction(uuid, text, boolean) TO anon', 'EXE-50 WARN'],
   ])('notices when %s', (_what, change, ...problem) => inTransaction(async (c) => {
     await c.query(change)
     expect(await problemsIn(c)).toEqual([...problem, 'TRG-07 WARN'].sort())

@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 075. It contains no
+This document describes the repository as of migration 080. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `075` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `080` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`075` | Incremental changes applied on top of either of the above. |
+| `030`–`080` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data checks
@@ -42,6 +42,7 @@ Migrations the current application code depends on most directly:
 | `073` | two rules on `realtime.messages`: only participants join the live channel of a retro | `lib/realtime/retro-channel.ts` (see `realtime-access.md`) |
 | `074` | membership decides about access; leaving keeps history; `team_departures` (section 16) | retro layout, invite page, participants |
 | `075` | finished and archived retros are closed; actions, cards and groups change only in their phase; `guard_action_items`, `protect_cards_by_phase`, `guard_groups`, `guard_retros_when_finished` (section 17) | group, discussion and review phase, team page, templates |
+| `076`–`080` | mood check-in, card designs, card reactions, quick polls, and one read for them (section 18) | `lib/engagement/`; the application works without them and hides what is missing |
 
 The application also depends on names that are easy to miss:
 
@@ -100,13 +101,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors, except `064`, `070`, `073`, `074` and `075` on the second, checked on
+There are two sequences. Both apply without errors, except `064`, `070` and `073` to `080` on the second, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `075` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070`, `073`, `074` and `075`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070`, `073`, `074` and `075` |
+| `001` … `028`, then `030` … `080` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070` and `073` to `080`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070` and `073` to `080` |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -304,6 +305,9 @@ Some results need context:
 - `FN-41` to `FN-44`, `TRG-15` to `TRG-18` or `POL-15` FAIL, or `FN-09` or `FN-17` FAIL alone: `075` is
   not applied, was undone, or was changed (section 17). The application works, but closed retros can be
   changed through the API. `FN-09` alone: `074` was run again after `075`; run `075` again;
+- `TBL-14` to `TBL-18`, `KEY-06` to `KEY-09`, `FN-45` to `FN-61`, `TRG-19` or `TRG-20` FAIL: one of
+  `076` to `080` is not applied, was undone, or was changed (section 18). Retros work; the part that
+  belongs to it is hidden;
 - `POL-13` FAIL: `073` is missing or changed, or `realtime.messages` has another rule. See
   `realtime-access.md`;
 - `POL-05` FAIL on a database built from `029`: the defect described in
@@ -1064,3 +1068,88 @@ it would bring back its version of `dissolve_group_if_empty()`. If that happened
 To undo it, run `supabase/operations/rollback_075_closed_retros.sql`. Both versions of the application work
 with it. Closed retros can then be changed through the API again, and what is changed or deleted that way
 is lost. The rule for templates stays. Undo `075` before `074` or anything earlier.
+
+## 18. Mood check-in, card designs, reactions and polls (`076`–`080`)
+
+| Migration | What people can do | What is kept |
+|---|---|---|
+| `076` | say in the lobby how the sprint felt, one of eight, or skip it | while the lobby is open: one answer per person, for less than 24 hours. When it closes: only the totals |
+| `077` | give their own card one of eight designs | `retro_cards.theme` |
+| `078` | react to a card once writing is over, up to 5 different of 22 reactions | who used which reaction on which card |
+| `079` | answer a poll of the moderator, 2 to 6 options, one poll at a time | while it is open: one answer per person, for less than 24 hours. When it closes: only the totals |
+| `080` | nothing new: a page reads the check-in, the polls and the reactions in one request (`playful_state()`), and learns which of them this database has (`playful_offers()`) | nothing |
+
+Live reactions, which float over the screen, are not in the database (`realtime-access.md`).
+
+**Who learns what.** The API roles have no right on the new tables. They only call functions, which
+find out themselves who asks:
+
+- Everybody in the retro learns how many answered, and their own answer. Nobody learns whose the others
+  are, the moderator neither.
+- The totals of a check-in or a poll appear **once, when it closes, and only from 3 answers on**. A total
+  that changes while people answer would tell what the last one said. At closing the single answers are
+  deleted, so that nobody can look them up later, an administrator neither. With fewer than 3 answers only
+  their number is kept.
+- The design of a card is hidden like its text: during review and writing `board_cards_themed()` gives it only
+  to the author, together with the text of `board_cards()`, and the table and the change feed do not give it to anybody.
+- Reactions on cards are readable as totals, and only in the phases in which the texts are.
+
+**How long single answers are kept.** Until the lobby or the poll closes, and never for 24 hours. Every
+answer carries `expires_at`: the full hour in which it was given plus 23 hours. (Not the exact time: with who
+was online it would tell who answered what.) So an answer counts for 22 to 23 hours. From then on no read and no
+total has it, whether it is deleted already or not, and the person can answer again. Another answer starts a new
+period, the same answer again does not.
+
+Two jobs of `pg_cron`, `delete-expired-moods` and `delete-expired-poll-answers`, delete such answers **at every full hour (UTC)**.
+They need no open page and no application. An answer that ends at 10:00 is deleted by the run of 10:00, at most 23 hours
+after it was given; if a run is missed, by the next one, within 24 hours. If `pg_cron` stands still for longer, answers
+stay in the table until it runs again, but still count for nothing. The jobs pass over an answer that somebody
+is changing at that moment and never wait. Totals that were kept before, and polls themselves, are not touched. A poll
+without answers stays open until somebody closes it. A backup made before a deletion still has the answers.
+
+Look at the last runs, or run one by hand:
+
+```sql
+SELECT j.jobname, d.status, d.return_message, d.start_time FROM cron.job j JOIN cron.job_run_details d USING (jobid)
+WHERE j.jobname LIKE 'delete-expired-%' ORDER BY d.start_time DESC LIMIT 6;
+SELECT public.delete_expired_moods(), public.delete_expired_poll_answers();
+```
+
+`pg_cron` keeps a row for each run in `cron.job_run_details` and never deletes them: 48 a day for these two.
+
+**What it cannot do.** With 3 or 4 answers people can still conclude something: if all answers are the
+same, everybody knows them, and two who tell each other theirs know the third. Reactions on cards have
+no lower limit: whoever watches a total while somebody clicks may guess who it was. An
+administrator can read answers in the database until they are deleted, and who reacted
+as long as the retro exists.
+
+**Rules the database keeps.** The check-in can be answered only in the lobby. A card changes its design
+only through its author, until voting starts. Polls are started and closed by the moderator of that moment, also after a hand-over,
+and never change the phase. An open poll closes with the retro. Finished and archived retros take nothing
+more. A refusal carries a `HINT` (`open`, `limit`, `phase`, `moderator`).
+
+### Order
+
+1. Run `supabase/checks/985_engagement_preflight.sql`. Do not go on with a `STOP`.
+2. Apply `076`, `077`, `078`, `079`, `080`, one after the other. All need `074`, `077` also `070`
+   and `075`; otherwise each stands alone. `080` gives what is there: without `078`, for example, everything but the
+   reactions. Each works with the application from before it and waits at most
+   5 seconds for a change that is being saved; after a lock timeout nothing was changed: run it again.
+3. Run the preflight again and the readiness check. Stop on a required `FAIL`.
+4. Release the application. Without a migration it hides the part that belongs to it, without `080` all of them.
+
+**Nothing here replaces a function of an earlier migration.** `board_cards()` stays the one of `074`:
+`board_cards_themed()` calls it and adds the design, so the rule for the texts exists once. That is why
+`074` and `075` can be run again at any time, before or after `076` to `080`. (`074` always together with
+`075` after it, because `075` replaces `dissolve_group_if_empty()`; that was so before.) A later migration
+that changes `board_cards()` without changing its columns is followed by `board_cards_themed()` at once.
+`supabase/tests/engagement-rollout.test.ts` runs these orders. Deleting an account takes the single
+answers and reactions of the person along (`ON DELETE CASCADE`); totals stay, they name nobody.
+
+### Undoing it
+
+First the application, then `rollback_080`, `rollback_079`, `rollback_078`, `rollback_077`, `rollback_076` in
+`supabase/operations/`, as many as needed. Each says at its beginning how to save what it deletes.
+`rollback_076` and `rollback_079` also remove their job; `pg_cron` stays, because `072` uses it.
+**They delete** the polls, the reactions, the designs of the cards, and the totals of the check-ins; cards, votes, groups and
+actions stay. Usually it is enough to undo the application: the old one works with the new database.

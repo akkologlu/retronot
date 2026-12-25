@@ -271,8 +271,10 @@ describe('applying, repeating and undoing it', () => {
     await c.query(body(M075).replace(/\n/g, '\r\n'))
     expect(differ(after, await catalog(c))).toEqual([])
     expect(await verdict(c)).toBe('IN PLACE')
-    expect((await c.query(read('checks/995_verify_production_readiness.sql'))).rows.filter((r) => r.requirement === 'required' && r.status === 'FAIL')).toEqual([])
     expect(await data(c)).toEqual(rows)
+    // With what came later, the database is complete.
+    for (const later of fs.readdirSync('supabase/migrations').filter((f) => f >= '076').sort()) await c.query(body(read(`migrations/${later}`)))
+    expect((await c.query(read('checks/995_verify_production_readiness.sql'))).rows.filter((r) => r.requirement === 'required' && r.status === 'FAIL')).toEqual([])
   }))
   it('the preflight counts, and names nobody', () => inTransaction('review_074', async (c) => {
     await c.query(ROWS)

@@ -77,3 +77,18 @@ export const voteActions = (db: () => PgReviewDb) => ({
   },
   removeVote: async (id: string) => (await deleteVote(db().client() as never, id)) as { success?: boolean; error?: string },
 })
+
+/** More people of TEAM, all of whom take part in these retros. For everything that counts from three answers on. */
+export const PEOPLE = Array.from({ length: 6 }, (_, i) => id(501 + i))
+export async function crowd(db: PgReviewDb, retros: string[], people = PEOPLE) {
+  await db.seed('users', people.map((u, i) => ({ id: u, email: `p${i}@example.test`, full_name: `P${i}` })))
+  await db.seed('team_members', people.map((user_id) => ({ team_id: TEAM, user_id })))
+  await db.seed('retro_participants', retros.flatMap((retro_id) => people.map((user_id) => ({ retro_id, user_id }))))
+}
+export const leaveTeam = (db: PgReviewDb, user: string) => db.sql('DELETE FROM team_members WHERE team_id = $1 AND user_id = $2', [TEAM, user])
+/** What a signed-in person and a visitor may do with a table directly. Nothing, for answers that stay private. */
+export const rightsOn = async (db: PgReviewDb, table: string) =>
+  (await db.sql(`SELECT r || ' ' || p AS x FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+    WHERE has_table_privilege(r, $1, p) OR p IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND has_any_column_privilege(r, $1, p)`, [`public.${table}`])).map((r) => r.x)
+export const inChangeFeed = async (db: PgReviewDb, table: string) =>
+  (await db.sql(`SELECT 1 AS x FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND tablename = $1`, [table])).length > 0
