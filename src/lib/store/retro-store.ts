@@ -45,6 +45,8 @@ export interface UnsavedText {
   userId: string;
   column: string;
   content: string;
+  /** The design chosen for it. */
+  theme?: string;
 }
 
 /** The last phase move sent, until it is answered. Overdue: it was given up waiting for. */

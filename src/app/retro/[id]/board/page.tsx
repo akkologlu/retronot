@@ -9,6 +9,7 @@ import VotePhase from '@/components/retro/phases/vote-phase'
 import DiscussPhase from '@/components/retro/phases/discuss-phase'
 import { PhaseTransitionOverlay } from '@/components/retro/phase-transition-overlay'
 import { Loader2 } from 'lucide-react'
+import { revealBoard } from '@/lib/engagement/reveal'
 import { PHASE_ORDER, type Phase as RetroPhase } from '@/lib/phases'
 import { AnimatePresence, motion } from 'framer-motion'
 
@@ -32,6 +33,9 @@ export default function RetroBoardPage() {
   const { retro } = useRetroStore()
   const prevPhaseRef = useRef<string | null>(null)
   const [overlay, setOverlay] = useState<{ phase: Phase; direction: 'forward' | 'back' } | null>(null)
+  // Writing has just ended, while this page was open: the designs of the cards come up
+  // once, when they can be seen.
+  const toReveal = useRef(false)
 
   useEffect(() => {
     const current = retro?.phase
@@ -47,8 +51,15 @@ export default function RetroBoardPage() {
         PHASE_ORDER.indexOf(current) < PHASE_ORDER.indexOf(prevPhaseRef.current as RetroPhase)
       setOverlay({ phase: current as Phase, direction: movedBack ? 'back' : 'forward' })
     }
+    toReveal.current = prevPhaseRef.current === 'write' && current === 'group'
     prevPhaseRef.current = current
   }, [retro?.phase])
+
+  const endOverlay = () => {
+    setOverlay(null)
+    if (toReveal.current) revealBoard()
+    toReveal.current = false
+  }
 
   if (!retro) return <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin" /></div>
 
@@ -73,7 +84,7 @@ export default function RetroBoardPage() {
           <PhaseTransitionOverlay
             phase={overlay.phase}
             direction={overlay.direction}
-            onDone={() => setOverlay(null)}
+            onDone={endOverlay}
           />
         )}
       </AnimatePresence>

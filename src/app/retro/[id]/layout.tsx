@@ -4,7 +4,10 @@ import { loadRetro } from '@/lib/load-retro'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import RetroInitializer from '@/components/retro/retro-initializer'
-import { ParticipantsSidebar } from '@/components/retro/participants-sidebar'
+import { ParticipantsButton, ParticipantsSidebar } from '@/components/retro/participants-sidebar'
+import { BesideSidebar, EngagementDock } from '@/components/retro/engagement/engagement-dock'
+import { LiveLayer } from '@/components/retro/engagement/live-reactions'
+import '@/components/retro/engagement/engagement.css'
 import { RetroSkeleton } from '@/components/retro/retro-skeleton'
 import { Logo } from '@/components/layout/logo'
 import { NotificationListener } from '@/components/notifications/notification-listener'
@@ -98,7 +101,7 @@ async function Retro({
   }
 
   return (
-    <div className="flex h-screen flex-col bg-background">
+    <div className="flex h-dvh flex-col bg-background">
       <RetroInitializer
         retro={result.retro}
         participants={result.participants}
@@ -108,12 +111,15 @@ async function Retro({
         actionItems={result.actionItems}
         userId={userId}
       />
-      <div className="flex flex-1 overflow-hidden">
+      <div className="group/retro flex flex-1 overflow-hidden">
         <ParticipantsSidebar />
+        <BesideSidebar />
         <main id="main-content" className="flex-1 overflow-auto">
           {children}
         </main>
       </div>
+      <EngagementDock place="bar" lead={<ParticipantsButton />} />
+      <LiveLayer />
     </div>
   )
 }

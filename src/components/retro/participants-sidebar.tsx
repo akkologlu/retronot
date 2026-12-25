@@ -4,6 +4,8 @@ import { useRetroStore } from '@/lib/store/retro-store'
 import { usePresenceStore } from '@/lib/store/presence-store'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { DockButton } from '@/components/retro/engagement/dock-button'
+import { EngagementDock } from '@/components/retro/engagement/engagement-dock'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { isFormerMember, shownParticipants } from '@/lib/participants'
 import { cn } from '@/lib/utils'
@@ -12,7 +14,8 @@ import { motion } from 'framer-motion'
 import { parseRetroConfig } from '@/lib/schemas'
 import { transferModerator } from '@/app/actions/retro'
 import { createClient } from '@/lib/supabase/client'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { showParticipants, useParticipantsDrawer } from '@/lib/store/participants-drawer'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, LogOut, Shield, Sun, Moon, Users, X } from 'lucide-react'
@@ -27,11 +30,29 @@ type ParticipantWithUser = {
   users?: { full_name: string | null; avatar_url: string | null } | null
 }
 
+/** For the bar under the board, where the sidebar is a drawer. */
+export function ParticipantsButton() {
+  const { participants, retro } = useRetroStore()
+  const presence = usePresenceStore((s) => s.presence)
+  if (!retro) return null
+  const shown = shownParticipants(retro, participants)
+  return (
+    <DockButton
+      label="Participants"
+      aria-label="Show participants"
+      icon={<span className="flex items-center gap-1"><span className="text-xs font-bold leading-none text-foreground">{presence === 'synced' ? shown.filter(p => p.online).length : shown.length}</span><Users className="size-4" /></span>}
+      onClick={() => showParticipants(true)}
+    />
+  )
+}
+
 export function ParticipantsSidebar() {
   const { participants, retro, votes } = useRetroStore()
   const { presence, presentUserIds } = usePresenceStore()
   const [currentUserId, setCurrentUserId] = useState<string | null>(null)
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const mobileOpen = useParticipantsDrawer((s) => s.open)
+  // Another retro does not begin with the drawer of the last one.
+  useEffect(() => () => showParticipants(false), [])
   const [leaveOpen, setLeaveOpen] = useState(false)
   const [isLeaving, setIsLeaving] = useState(false)
   const router = useRouter()
@@ -95,7 +116,7 @@ export function ParticipantsSidebar() {
     router.push('/dashboard')
   }
 
-  const sidebarContent = (
+  const sidebarContent = (dock?: ReactNode) => (
     <>
       <div className="flex h-14 items-center justify-between border-b px-4">
         <span className="font-semibold leading-tight"><ParticipantCount /></span>
@@ -112,8 +133,8 @@ export function ParticipantsSidebar() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 md:hidden"
-            onClick={() => setMobileOpen(false)}
+            className="h-9 w-9 md:hidden"
+            onClick={() => showParticipants(false)}
             aria-label="Close participants"
           >
             <X className="h-4 w-4" />
@@ -193,6 +214,7 @@ export function ParticipantsSidebar() {
           })}
         </div>
       </ScrollArea>
+      {dock}
       {retro.phase !== 'summary' && (
         <div className="border-t p-2">
           <Button
@@ -234,39 +256,25 @@ export function ParticipantsSidebar() {
         </DialogContent>
       </Dialog>
 
-      {/* Mobile toggle button */}
-      <Button
-        variant="outline"
-        size="icon"
-        className="fixed bottom-4 right-4 z-50 h-12 w-12 rounded-full shadow-lg md:hidden"
-        onClick={() => setMobileOpen(true)}
-        aria-label="Show participants"
-      >
-        <Users className="h-5 w-5" />
-        <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-          {known ? shown.filter(p => p.online).length : shown.length}
-        </span>
-      </Button>
-
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/50 md:hidden"
-          onClick={() => setMobileOpen(false)}
+          onClick={() => showParticipants(false)}
         />
       )}
 
       {/* Mobile drawer */}
       <div className={cn(
-        "fixed inset-y-0 left-0 z-50 w-72 min-h-0 flex-col overflow-hidden border-r bg-muted/30 backdrop-blur-sm transition-transform duration-200 md:hidden",
+        "fixed inset-y-0 left-0 z-50 w-72 min-h-0 flex-col overflow-hidden border-r bg-background transition-transform duration-200 md:hidden",
         mobileOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'
       )}>
-        {sidebarContent}
+        {sidebarContent()}
       </div>
 
       {/* Desktop sidebar */}
       <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r bg-muted/30 md:flex">
-        {sidebarContent}
+        {sidebarContent(<EngagementDock place="sidebar" />)}
       </div>
     </>
   )

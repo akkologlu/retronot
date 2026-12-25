@@ -14,7 +14,7 @@ test.describe("What's new", () => {
     await page.getByLabel('Email').fill(TEST_EMAIL)
     await page.getByLabel('Password').fill(TEST_PASSWORD)
     await page.getByRole('button', { name: 'Sign In' }).click()
-    const news = page.getByRole('dialog', { name: /new in RetroNot/ })
+    const news = page.getByRole('dialog', { name: /more fun/ })
     await expect(news).toBeVisible({ timeout: 30000 })
 
     const saved = page.waitForResponse((r) => r.url().includes('/auth/v1/user') && r.request().method() === 'PUT')

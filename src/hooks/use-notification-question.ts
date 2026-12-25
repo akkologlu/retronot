@@ -22,7 +22,7 @@ export async function shouldAsk(userId: string, publicKey: string): Promise<bool
   return (await mayAsk(userId)) && getChoice(userId) === null
 }
 
-/** The two answers. Both places that ask use them, so an answer in one counts in the other. */
+/** The two answers. */
 export function useNotificationQuestion(userId: string) {
   const [enabling, setEnabling] = useState(false)
 

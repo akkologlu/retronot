@@ -6,11 +6,12 @@ import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
-import { feedCard, placeholderFor, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
+import { feedCard, placeholderFor, readThemedCards, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
 import { shownParticipants } from "@/lib/participants";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import { privateRetroChannel, readTyping } from "@/lib/realtime/retro-channel";
+import { createEngagementSync, ENGAGEMENT_EVENT, type EngagementSync } from "@/lib/engagement/sync";
 import {
   DRIFT_CONFIRM_MS,
   DRIFT_WINDOW_MS,
@@ -126,6 +127,8 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
     status: "connecting",
     joins: 0,
   });
+  // Moods, polls and reactions: read along with the poll, but not as often.
+  const engagement = useRef<EngagementSync | null>(null);
   // Set by the poll effect: what the channel tells it.
   const pollControl = useRef<{
     subscribed: () => void;
@@ -144,6 +147,8 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
     let active = true;
     connection.current = { status: "connecting", joins: 0 };
     useRetroStore.getState().beginCardSync(retroId, userId);
+    const playful = createEngagementSync(supabase, retroId);
+    engagement.current = playful;
     // Typing indicators end by themselves: the signal that ends one can get lost.
     const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const showDraft = (uid: string, draft: TypingDraft | null) => {
@@ -192,7 +197,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         if (!active || !open.length) continue;
         const handle = useRetroStore.getState().beginCardSnapshot();
         try {
-          const { data } = await supabase.rpc("board_cards", { p_retro_id: retroId }, { get: true }).in("id", open);
+          const { data } = await readThemedCards((name) => supabase.rpc(name, { p_retro_id: retroId }, { get: true }).in("id", open));
           if (active && Array.isArray(data)) useRetroStore.getState().applyCardRead(data as CardRow[], handle);
         } catch {
           // Like a failed answer: the poll brings it.
@@ -505,6 +510,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         noticedAt.set(card_id, Date.now());
         void askForCard(card_id, "reveal");
       })
+      .on("broadcast", { event: ENGAGEMENT_EVENT }, ({ payload }) => playful.receive(payload))
       .on("presence", { event: "join" }, ({ newPresences }) => {
         (newPresences as PresenceEntry[]).forEach((p) => {
           const typing = readTyping(p);
@@ -562,6 +568,8 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       draftTimers.forEach((t) => clearTimeout(t));
       supabase.removeChannel(channel);
       setRealtimeChannel(null);
+      playful.stop();
+      engagement.current = null;
       reset();
     };
   }, [retroId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -703,12 +711,14 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       let expected: number | null = null;
       let pages = 0;
       for (; pages < MAX_CARD_PAGES; pages++) {
-        let query = supabase.rpc("board_cards", { p_retro_id: retroId }, { get: true, count: "exact" });
-        if (after) query = query.gt("id", after);
-        const { data, error, count } = await query
-          .order("id", { ascending: true })
-          .limit(CARD_PAGE_SIZE)
-          .abortSignal(signal);
+        const { data, error, count } = await readThemedCards((name) => {
+          let query = supabase.rpc(name, { p_retro_id: retroId }, { get: true, count: "exact" });
+          if (after) query = query.gt("id", after);
+          return query
+            .order("id", { ascending: true })
+            .limit(CARD_PAGE_SIZE)
+            .abortSignal(signal);
+        });
         if (!live()) return null;
         progress();
         if (error || !Array.isArray(data)) return incomplete();
@@ -1070,6 +1080,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         current.lastProgress = Date.now();
       };
       const joins = connection.current.joins;
+      if (scope === "full") engagement.current?.check(catchUp, connection.current.status === "subscribed");
       const detect = !catchUp && connection.current.status === "subscribed";
       const changes: Change[] = [];
       try {

@@ -5,15 +5,18 @@ import { DndProvider, useDrag, useDrop } from 'react-dnd'
 import { MultiBackend, TouchTransition, MouseTransition } from 'react-dnd-multi-backend'
 import { HTML5Backend } from 'react-dnd-html5-backend'
 import { TouchBackend } from 'react-dnd-touch-backend'
-import { Card, CardContent } from '@/components/ui/card'
+import { CardContent } from '@/components/ui/card'
+import { DesignedCard } from '@/components/retro/engagement/card-design'
+import { ReactionsInTurn } from '@/components/retro/engagement/card-reactions'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/supabase'
 import { toast } from 'sonner'
-import { useMemo, useState, useRef, useEffect } from 'react'
+import { memo, useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { TEMPLATE_COLUMNS } from '@/lib/constants'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { parseRetroConfig } from '@/lib/schemas'
 import { refusalText } from '@/lib/refusal'
+import { useDrawingTime } from '@/lib/engagement/reveal'
 
 const HTML5toTouch = {
   backends: [
@@ -33,8 +36,9 @@ const ItemType = { CARD: 'card' }
 type CardRow = Database['public']['Tables']['retro_cards']['Row']
 type GroupRow = Database['public']['Tables']['retro_groups']['Row']
 
-function DraggableCard({ card, onDropOnCard }: { card: CardRow; onDropOnCard: (draggedId: string, targetId: string) => void }) {
-  const [{ isDragging }, drag] = useDrag(() => ({
+// The board renders again with every change of the retro; a card only when it changed itself.
+const DraggableCard = memo(function DraggableCard({ card, onDropOnCard }: { card: CardRow; onDropOnCard: (draggedId: string, targetId: string) => void }) {
+  const [{ isDragging }, drag, preview] = useDrag(() => ({
     type: ItemType.CARD,
     item: { id: card.id, groupId: card.group_id },
     collect: (monitor) => ({ isDragging: monitor.isDragging() }),
@@ -44,16 +48,18 @@ function DraggableCard({ card, onDropOnCard }: { card: CardRow; onDropOnCard: (d
     accept: ItemType.CARD,
     drop: (item: { id: string }) => { if (item.id !== card.id) onDropOnCard(item.id, card.id) },
     collect: (monitor) => ({ isOver: monitor.isOver() }),
-  }), [card.id])
+  }), [card.id, onDropOnCard])
 
   return (
-    <div ref={(node) => { drag(drop(node)) }} style={{ opacity: isDragging ? 0.5 : 1 }}>
-      <Card className={`mb-2 cursor-move bg-card shadow-sm hover:shadow-md transition-all ${isOver ? 'ring-2 ring-primary ring-offset-2' : ''}`}>
-        <CardContent className="p-3">{card.content}</CardContent>
-      </Card>
+    <div ref={(node) => { drop(preview(node)) }} style={{ opacity: isDragging ? 0.5 : 1 }}>
+      <DesignedCard card={card} className={`mb-2 gap-0 bg-card pb-3 pt-0 shadow-sm hover:shadow-md transition-all ${isOver ? 'ring-2 ring-primary ring-offset-2' : ''}`}>
+        {/* Held by its text. The reactions are for clicking. */}
+        <CardContent ref={(node) => { drag(node) }} className="cursor-move px-3 pb-3 pt-9">{card.content}</CardContent>
+        <ReactionsInTurn cardId={card.id} className="px-3" />
+      </DesignedCard>
     </div>
   )
-}
+})
 
 function GroupContainer({
   group, cards, onDropOnGroup, onDropOnCard,
@@ -72,7 +78,7 @@ function GroupContainer({
   const [editing, setEditing] = useState(false)
   const [nameValue, setNameValue] = useState(group.name)
   const inputRef = useRef<HTMLInputElement>(null)
-  const { updateGroup } = useRetroStore()
+  const updateGroup = useRetroStore((s) => s.updateGroup)
   const supabase = createClient()
 
   const saveGroupName = async () => {
@@ -147,8 +153,13 @@ function ColumnDropZone({ column, children, onUngroup }: { column: string; child
 }
 
 export default function GroupPhase() {
-  const { retro, cards, groups, addGroup, updateCard } = useRetroStore()
-  const supabase = createClient()
+  useDrawingTime()
+  const retro = useRetroStore((s) => s.retro)
+  const cards = useRetroStore((s) => s.cards)
+  const groups = useRetroStore((s) => s.groups)
+  const addGroup = useRetroStore((s) => s.addGroup)
+  const updateCard = useRetroStore((s) => s.updateCard)
+  const [supabase] = useState(createClient)
   const [userId, setUserId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -169,12 +180,12 @@ export default function GroupPhase() {
 
   // Atomically dissolve via RPC: DB checks card count under a lock, preventing
   // the race where two clients concurrently drag the last card out of a group.
-  const checkAndDissolveGroup = async (groupId: string) => {
+  const checkAndDissolveGroup = useCallback(async (groupId: string) => {
     await supabase.rpc('dissolve_group_if_empty', { p_group_id: groupId })
     // Realtime DELETE event on retro_groups will remove it from the store.
-  }
+  }, [supabase])
 
-  const handleAddToGroup = async (cardId: string, groupId: string) => {
+  const handleAddToGroup = useCallback(async (cardId: string, groupId: string) => {
     const currentCards = useRetroStore.getState().cards
     const card = currentCards.find(c => c.id === cardId)
     if (!card || card.group_id === groupId) return
@@ -185,9 +196,10 @@ export default function GroupPhase() {
     const { error } = await supabase.from('retro_cards').update({ group_id: groupId, column_name: targetColumn }).eq('id', cardId)
     if (error) { toast.error(refusalText(error, 'Failed to group card')); updateCard(card) }
     else if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
-  }
+  }, [supabase, updateCard, checkAndDissolveGroup])
 
-  const handleMergeCards = async (draggedCardId: string, targetCardId: string) => {
+  const handleMergeCards = useCallback(async (draggedCardId: string, targetCardId: string) => {
+    const { retro } = useRetroStore.getState()
     if (!retro) return
     const currentCards = useRetroStore.getState().cards
     const currentGroups = useRetroStore.getState().groups
@@ -219,7 +231,7 @@ export default function GroupPhase() {
     if (dragged.error || target.error) toast.error(refusalText(dragged.error ?? target.error, 'Failed to group cards'))
 
     if (sourceGroupId && !dragged.error) await checkAndDissolveGroup(sourceGroupId)
-  }
+  }, [supabase, addGroup, updateCard, checkAndDissolveGroup, handleAddToGroup])
 
   const handleUngroup = async (cardId: string, targetColumn: string) => {
     const currentCards = useRetroStore.getState().cards
@@ -249,9 +261,9 @@ export default function GroupPhase() {
 
   return (
     <DndProvider backend={MultiBackend} options={HTML5toTouch}>
-      <div className="flex h-full flex-col p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-2xl font-bold">Grouping Phase</h2>
+      <div className="flex h-full flex-col p-4 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="whitespace-nowrap text-xl font-bold sm:text-2xl">Grouping Phase</h2>
           <div className="flex items-center gap-2">
             <div className="text-sm text-muted-foreground hidden sm:block">Drag cards to group · double-click to rename</div>
             {retro && <PhaseControls retro={retro} isModerator={!!isOwner} nextVariant="outline" />}

@@ -1,11 +1,15 @@
 'use client'
 
-import { useState, useEffect, useRef, type KeyboardEvent } from 'react'
+import { memo, useState, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
+import { DesignArt, designClass, DesignedCard, DesignPicker, useChosenTheme } from '@/components/retro/engagement/card-design'
+import { cn } from '@/lib/utils'
+import { chooseTheme } from '@/lib/engagement/actions'
+import { themeOf, type ThemeId } from '@/lib/engagement/catalog'
 import { Plus, Send, Pencil, Check, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
@@ -20,7 +24,7 @@ import type { MutationOutcome } from '@/lib/store/card-sync'
 import { cardWriteQueue, withWriteTimeout } from '@/lib/store/card-write-queue'
 import { useKeptText } from '@/lib/kept-text'
 import { createTypingSignal } from '@/lib/typing-signal'
-import { announced, type CardRow } from '@/lib/board-cards'
+import { announced, readThemedCards, type CardRow } from '@/lib/board-cards'
 
 const CARD_MAX = 1000
 
@@ -33,7 +37,7 @@ const NOT_SENT = "Your card wasn't sent, because the page is still loading. Try 
 const SAVE_UNCONFIRMED = "Couldn't confirm your card was saved. It will disappear if it wasn't."
 
 const KeptText = z.object({
-  boxes: z.array(z.object({ column: z.string(), content: z.string(), id: z.string().optional() })),
+  boxes: z.array(z.object({ column: z.string(), content: z.string(), id: z.string().optional(), theme: z.string().optional() })),
   edits: z.array(z.object({ id: z.string(), content: z.string() })),
 })
 type KeptText = z.infer<typeof KeptText>
@@ -73,6 +77,9 @@ function offerCopy(message: string, content: string) {
 export default function WritePhase() {
   const { retro, userId, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
   const [newCardContent, setNewCardContent] = useState('')
+  // Every new card starts as a plain one.
+  const [newTheme, setNewTheme] = useState<ThemeId>('classic')
+  const newText = useRef<HTMLTextAreaElement>(null)
   const [activeColumn, setActiveColumn] = useState<string | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
@@ -92,6 +99,7 @@ export default function WritePhase() {
   }
   const openBox = (next?: KeptText['boxes'][number]) => {
     setActiveColumn(next?.column ?? null)
+    setNewTheme(themeOf(next?.theme))
     if (next) setNewCardContent(next.content)
   }
   const closeBox = () => {
@@ -105,8 +113,8 @@ export default function WritePhase() {
   const currentText = () => {
     const unsaved = cards
       .filter((c) => userId && c.author_id === userId && c.content && (cardSync.pending[c.id]?.creating || cardSync.placeholders[c.id]))
-      .map((c) => ({ column: c.column_name, content: c.content, id: c.id }))
-    const box = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent }] : []
+      .map((c) => ({ column: c.column_name, content: c.content, id: c.id, theme: themeOf(c.theme) }))
+    const box = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent, theme: newTheme }] : []
     const boxes = [...box, ...waitingBoxes, ...unsaved]
     const edit = editingCardId ? [{ id: editingCardId, content: editContent }] : []
     const unsavedEdits = cards
@@ -134,16 +142,16 @@ export default function WritePhase() {
     latest.current = {
       offer: () => {
         if (!userId || !retro) return
-        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, userId).map(({ column, content }) => ({ column, content }))
+        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, userId).map(({ column, content, theme }) => ({ column, content, theme }))
         if (!boxes.length) return
         if (!(activeColumn && newCardContent)) openBox(boxes.shift())
         setWaitingBoxes([...waitingBoxes, ...boxes])
       },
       leave: () => {
         if (!userId || !retro) return
-        const open = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent }] : []
+        const open = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent, theme: newTheme }] : []
         useRetroStore.getState().keepUnsavedTexts(
-          [...open, ...waitingBoxes].map(({ column, content }) => ({ retroId: retro.id, userId, column, content })),
+          [...open, ...waitingBoxes].map(({ column, content, theme }) => ({ retroId: retro.id, userId, column, content, theme })),
         )
       },
     }
@@ -188,6 +196,7 @@ export default function WritePhase() {
       group_id: null,
       author_revealed: false,
       created_at: new Date().toISOString(),
+      theme: newTheme,
     }
 
     const token = useRetroStore.getState().beginCardCreate(optimisticCard)
@@ -204,7 +213,7 @@ export default function WritePhase() {
     } finally {
       const { live, saved } = useRetroStore.getState().settleCardCreate(token, save.outcome, save.saved)
       if (live && !saved && save.outcome === 'failed') {
-        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId, column, content: parsed.data }])
+        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId, column, content: parsed.data, theme: newTheme }])
         if (save.writingOver || useRetroStore.getState().retro?.phase !== 'write') offerCopy(save.message ?? NOT_SAVED, parsed.data)
         else toast.error(save.message ?? NOT_SAVED)
         // Notify others to remove the card
@@ -229,7 +238,7 @@ export default function WritePhase() {
   const saveNewCard = async (card: CardRow, epoch: number): Promise<CreateResult> => {
     try {
       const result = await withWriteTimeout(
-        createCard(card.retro_id!, card.content, card.column_name, card.id),
+        createCard(card.retro_id!, card.content, card.column_name, card.id, ...(card.theme && card.theme !== 'classic' ? [card.theme] : [])),
       )
       if (result.card) return { outcome: 'ok', saved: result.card }
       return { outcome: 'failed', message: result.error ?? 'Failed to add card', writingOver: result.writingOver }
@@ -241,7 +250,7 @@ export default function WritePhase() {
     if (cardSync.pending[card.id]?.rowSeen || cardSync.deleted[card.id]) return { outcome: 'ok' }
     try {
       const { data, error } = await withWriteTimeout(
-        supabase.rpc('board_cards', { p_retro_id: card.retro_id }).eq('id', card.id).maybeSingle(),
+        readThemedCards((name) => supabase.rpc(name, { p_retro_id: card.retro_id }).eq('id', card.id).maybeSingle()),
       )
       if (error || !data) return { outcome: 'unknown' }
       if (data.author_id !== card.author_id || data.retro_id !== card.retro_id)
@@ -320,10 +329,10 @@ export default function WritePhase() {
   }
 
   return (
-    <div className="flex h-full flex-col p-6">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="flex h-full flex-col p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
         <div className="flex items-center gap-4">
-          <h2 className="text-2xl font-bold">Write Phase</h2>
+          <h2 className="whitespace-nowrap text-xl font-bold sm:text-2xl">Write Phase</h2>
           {config.phaseTimers?.write && retro.phase_started_at && (
             <PhaseTimer
               durationMinutes={config.phaseTimers.write}
@@ -350,6 +359,7 @@ export default function WritePhase() {
             </h3>
 
             <div className="flex-1 space-y-4 overflow-y-auto pr-2">
+              <Still when={retro.phase !== 'write' && !editingCardId}>
               <AnimatePresence mode="popLayout">
                 {cards
                   .filter((c) => c.column_name === column)
@@ -369,7 +379,7 @@ export default function WritePhase() {
                         exit={{ opacity: 0, scale: 0.9 }}
                         layout
                       >
-                        <Card className="bg-card shadow-sm group relative">
+                        <DesignedCard card={card} className="bg-card shadow-sm group relative">
                           <CardContent className="p-3">
                             {isEditing ? (
                               <div className="space-y-2">
@@ -409,7 +419,8 @@ export default function WritePhase() {
                                   {isMyCard ? card.content : 'Hidden Content'}
                                 </div>
                                 {canChange && (
-                                  <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
+                                  <div className={cn('absolute top-1 right-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100 transition-opacity flex gap-1', themeOf(card.theme) !== 'classic' && 'rounded-md border bg-background')}>
+                                    <OwnDesign card={card} />
                                     <button
                                       className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted"
                                       onClick={() => { setEditingCardId(card.id); setEditContent(card.content) }}
@@ -423,7 +434,7 @@ export default function WritePhase() {
                               </>
                             )}
                           </CardContent>
-                        </Card>
+                        </DesignedCard>
                       </motion.div>
                     )
                   })}
@@ -453,12 +464,16 @@ export default function WritePhase() {
                     </motion.div>
                   ))}
               </AnimatePresence>
+              </Still>
             </div>
 
             <div className="mt-4">
               {activeColumn === column ? (
                 <div className="space-y-2">
+                  <div className={cn('rounded-md', designClass(newTheme), newTheme !== 'classic' && 'border')}>
+                  <DesignArt theme={newTheme} />
                   <Textarea
+                    ref={newText}
                     placeholder="Type your thought..."
                     value={newCardContent}
                     onChange={(e) => {
@@ -467,15 +482,17 @@ export default function WritePhase() {
                       typing.typed(column, content.length)
                     }}
                     onBlur={() => typing.stop()}
-                    className="min-h-[80px]"
+                    className={cn('min-h-[80px]', newTheme !== 'classic' && 'border-transparent bg-transparent pb-9 text-inherit shadow-none placeholder:text-inherit placeholder:opacity-70 dark:bg-transparent')}
                     autoFocus
                     onKeyDown={(e) => onEnter(e, () => handleAddCard(column))}
                   />
-                  <div className="flex items-center justify-between">
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <span className={`text-xs ${newCardContent.length >= CARD_MAX ? 'text-destructive' : 'text-muted-foreground'}`}>
                       {newCardContent.length} / {CARD_MAX}
                     </span>
                     <div className="flex gap-2">
+                      <DesignPicker value={newTheme} onChange={setNewTheme} onClose={() => newText.current?.focus()} />
                       <Button size="sm" onClick={() => handleAddCard(column)} disabled={newCardContent.length === 0 || newCardContent.length > CARD_MAX}>
                         <Send className="mr-2 h-3 w-3" /> Add
                       </Button>
@@ -504,6 +521,21 @@ export default function WritePhase() {
       </div>
     </div>
   )
+}
+
+/**
+ * Writing is over and this page fades out while the next one is built: its cards
+ * stay as they are, instead of following every change of the board once more.
+ */
+const Still = memo(
+  function Still({ children }: { when: boolean; children: ReactNode }) { return <>{children}</> },
+  (_, next) => next.when,
+)
+
+/** Another look for a card that is saved already. */
+function OwnDesign({ card }: { card: CardRow }) {
+  const shown = useChosenTheme(card)
+  return <DesignPicker compact value={shown} onChange={(theme) => { if (theme !== shown) chooseTheme(createClient(), card.id, theme) }} />
 }
 
 function DeleteButton({ onDelete }: { onDelete: () => void }) {

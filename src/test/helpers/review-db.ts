@@ -62,7 +62,7 @@ class MemoryReviewDb extends ReviewDbBase {
   protected async execute(q: Query): Promise<Result> {
     if (q.op === 'rpc') {
       if (q.table === 'reviewable_action_items') return { data: this.reviewable(q.payload!.p_retro_id), error: null }
-      if (q.table === 'board_cards')
+      if (q.table.startsWith('board_cards'))
         return { data: this.table('retro_cards').filter((r) => r.retro_id === q.payload!.p_retro_id && q.filters.every((f) => passes(r, f))), error: null }
       if (q.table !== 'resolve_previous_action_item')
         return { data: null, error: { message: `Could not find the function public.${q.table}`, code: 'PGRST202' } }

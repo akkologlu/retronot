@@ -67,7 +67,7 @@ class FakeSupabase {
   }
   removeChannel = vi.fn(async () => 'ok')
   rpc = vi.fn((name: string, args?: { p_retro_id: string }, options?: { count?: string; head?: boolean }) => {
-    if (name === 'board_cards') return new FakeQuery(this, 'retro_cards', asBoardCard(ME, this.db.retros)).select('*', options).eq('retro_id', args!.p_retro_id)
+    if (name.startsWith('board_cards')) return new FakeQuery(this, 'retro_cards', asBoardCard(ME, this.db.retros)).select('*', options).eq('retro_id', args!.p_retro_id)
     this.rpcs.push({ name, at: Date.now() })
     return Promise.resolve({ data: null, error: null })
   })

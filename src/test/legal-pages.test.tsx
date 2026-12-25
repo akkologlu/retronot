@@ -1,6 +1,6 @@
 /** The contact address of the legal pages, and what the pages must not say. */
 import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import CookiePolicyPage from '@/app/cookie-policy/page'
 import KvkkPage from '@/app/kvkk/page'
 import PrivacyPage from '@/app/privacy/page'
@@ -39,4 +39,30 @@ describe.each(pages)('%s', (_name, Page, times) => {
 it('the cookie policy names what the browser keeps about notifications', () => {
   const { container } = render(<CookiePolicyPage />)
   expect(container.textContent).toContain('retronot-notifications:*')
+})
+
+describe('moods, reactions and polls', () => {
+  const text = (Page: () => React.ReactNode) => render(<Page />).container.textContent!.replace(/\s+/g, ' ')
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it.each([
+    ['privacy', PrivacyPage, ['Mood check-in', 'Poll answers', 'Card reactions', 'Card moods', 'delete the single ones', 'three or more answers', 'let people guess', 'Mood & Poll Answers', 'within 24 hours', 'older ones once an hour']],
+    ['kvkk', KvkkPage, ['Ruh hali yanıtı', 'Anket yanıtı', 'Kart tepkileri', 'Kart görünümü', 'tek tek yanıtlar silinir', 'en az üç yanıt', 'tahmin edilebilir', 'Ruh hali ve anket yanıtları', '24 saat içinde silinir', 'saatte bir silinir']],
+  ] as const)('%s says what is stored, what others see and for how long', (_name, Page, words) => {
+    const shown = text(Page)
+    words.forEach((word) => expect(shown).toContain(word))
+    // Nobody checked how long backups are kept.
+    expect(shown).not.toMatch(/up to 30 days beyond deletion|silme sonrasında 30 gün/)
+  })
+
+  it.each([
+    ['privacy', PrivacyPage, /Live reactions/],
+    ['kvkk', KvkkPage, /canlı tepkiler/],
+    ['cookies', CookiePolicyPage, /live reactions/],
+  ] as const)('%s speaks of live reactions only where there are some', (_name, Page, words) => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', '')
+    expect(text(Page)).not.toMatch(words)
+    vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', 'on')
+    expect(text(Page)).toMatch(words)
+  })
 })

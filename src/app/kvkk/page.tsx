@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
 import { ContactEmail } from '@/components/legal/contact-email'
+import { liveReactionsOn } from '@/lib/engagement/flags'
 
 export default function KVKKPage() {
   return (
@@ -28,7 +29,7 @@ export default function KVKKPage() {
           <h1 className="text-4xl font-bold tracking-tight text-foreground">
             KVKK Aydınlatma Metni
           </h1>
-          <p className="text-muted-foreground text-sm">Son güncelleme: 24 Aralık 2026</p>
+          <p className="text-muted-foreground text-sm">Son güncelleme: 25 Aralık 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -124,6 +125,49 @@ export default function KVKKPage() {
               takım veya hesabınızın tamamı için kapatabilirsiniz. Platform, bildirimler olmadan da
               aynı şekilde çalışır.
             </p>
+
+            <h3 id="ruh-hali-ve-anketler" className="scroll-mt-8 text-lg font-medium text-foreground">
+              2.6 Ruh Hali, Tepki ve Anket Verileri (İsteğe Bağlı)
+            </h3>
+            <p>
+              Retrospektiflerde kullanılması zorunlu olmayan bazı ek özellikler bulunur. Bunları
+              kullanırsanız aşağıdaki veriler işlenir:
+            </p>
+            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
+              <li>
+                <strong>Ruh hali yanıtı:</strong> Lobide seçtiğiniz ruh hali; hesabınız ve ilgili
+                retrospektifle birlikte tutulur. Retrospektif başladığında yanıtlar sayılır ve tek
+                tek yanıtlar silinir. Başlamazsa yanıtınız 24 saat içinde silinir ve sayılmaz.
+              </li>
+              <li>
+                <strong>Anket yanıtı:</strong> Seçtiğiniz seçenek; hesabınız ve ilgili anketle
+                birlikte tutulur. Anket kapatıldığında yanıtlar sayılır ve tek tek yanıtlar silinir.
+                Açık kalırsa yanıtınız 24 saat içinde silinir ve sayılmaz. Anketin sorusunu ve seçeneklerini moderatör yazar; bunlar
+                retrospektifle birlikte saklanır.
+              </li>
+              <li>
+                <strong>Kart tepkileri:</strong> Hangi karta hangi tepkileri verdiğiniz. Tepkinizi
+                geri alabilmeniz ve her tepkinin bir kez sayılması için hesabınızla birlikte tutulur.
+              </li>
+              <li>
+                <strong>Kart görünümü:</strong> Bir kart için seçtiğiniz görünüm, kartla birlikte
+                tutulur.
+              </li>
+            </ul>
+            <p>
+              Platform, hangi ruh halini, anket seçeneğini veya tepkiyi kimin seçtiğini moderatör
+              dahil diğer kişilere göstermez. Retrospektifteki herkes kaç kişinin yanıt verdiğini
+              görür. Ruh hali ve anket toplamları, yanıt verme süresi sona erdikten sonra ve yalnızca
+              en az üç yanıt varsa gösterilir. Kart tepkileri ilk tepkiden itibaren sayı olarak
+              görünür. Küçük gruplarda toplamlardan kimin ne seçtiği yine de tahmin edilebilir.
+              Kartın görünümü, metniyle birlikte, yazma aşaması bittiğinde diğer kişilere görünür.
+            </p>
+            {liveReactionsOn() && (
+              <p>
+                Ekranda süzülen canlı tepkiler, adınız olmadan, o anda retrospektifi açık olan
+                kişilere iletilir ve saklanmaz.
+              </p>
+            )}
           </section>
 
           {/* 3 */}
@@ -138,6 +182,10 @@ export default function KVKKPage() {
               <li>Platformun sunulması, işletilmesi ve sürdürülmesi</li>
               <li>Kullanıcı kimlik doğrulama ve hesap yönetimi</li>
               <li>Retrospektif oturumlarında gerçek zamanlı işbirliği sağlanması</li>
+              <li>
+                Kullanılması halinde, ruh hali toplamlarının, kart görünümlerinin, tepkilerin ve
+                anket sonuçlarının retrospektifte gösterilmesi
+              </li>
               <li>
                 Şifre sıfırlama, takım davetleri gibi işlemsel e-postaların gönderilmesi
               </li>
@@ -265,6 +313,18 @@ export default function KVKKPage() {
                 kadar muhafaza edilir.
               </li>
               <li>
+                <strong>Ruh hali ve anket yanıtları:</strong> Tek tek yanıtlar, retrospektif lobiden
+                çıktığında veya anket kapatıldığında silinir; retrospektif biterken açık olan anket
+                onunla birlikte kapanır. O zamana kadar bir yanıt en fazla 24 saat tutulur: daha eski
+                yanıtlar saatte bir silinir ve sayılmaz. Geriye yanıt sayısı ve en az üç
+                yanıt varsa toplamlar kalır; bunlar retrospektif var olduğu sürece saklanır.
+              </li>
+              <li>
+                <strong>Kart tepkileri ve görünümleri:</strong> Kart var olduğu sürece saklanır.
+                Tepkinizi retrospektif bitene kadar geri alabilirsiniz. Tepkileriniz hesabınızla
+                birlikte de silinir.
+              </li>
+              <li>
                 <strong>Bildirim abonelikleri:</strong> O tarayıcıda bildirimleri kapattığınızda,
                 çıkış yaptığınızda veya başka bir hesap kullandığınızda, bildirim servisi aboneliğin
                 artık var olmadığını bildirdiğinde ve hesabınızla birlikte silinir. Hesap başına en
@@ -290,8 +350,8 @@ export default function KVKKPage() {
                 veriler, operasyonel ve güvenlik amaçlarıyla 90 güne kadar saklanabilir.
               </li>
               <li>
-                <strong>Yedeklemeler:</strong> Şifrelenmiş veritabanı yedekleri, felaket kurtarma
-                prosedürleri kapsamında silme sonrasında 30 güne kadar veri içerebilir.
+                <strong>Yedeklemeler:</strong> Silme işleminden önce alınmış bir veritabanı yedeği,
+                silinen veriyi içermeye devam edebilir.
               </li>
             </ul>
           </section>

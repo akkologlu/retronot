@@ -4,7 +4,7 @@ import { Suspense } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { transferModerator } from '@/app/actions/retro'
 import LobbyPage from '@/app/retro/[id]/lobby/page'
-import { ParticipantsSidebar } from '@/components/retro/participants-sidebar'
+import { ParticipantsButton, ParticipantsSidebar } from '@/components/retro/participants-sidebar'
 import WritePhase from '@/components/retro/phases/write-phase'
 import { usePresenceStore } from '@/lib/store/presence-store'
 import { useRetroStore } from '@/lib/store/retro-store'
@@ -47,8 +47,8 @@ it('the two "Participants (n)" headings of the lobby show the same number', asyn
 
 it('guard: the mobile button counts who is online', async () => {
   useRetroStore.setState({ retro: retro('write') as never })
-  await show(<ParticipantsSidebar />)
-  expect(screen.getByLabelText('Show participants').textContent).toBe('1')
+  await show(<ParticipantsButton />)
+  expect(screen.getByLabelText('Show participants').textContent).toBe('1Participants')
 })
 
 describe('somebody who has left the team (their profile cannot be read any more)', () => {
@@ -59,9 +59,9 @@ describe('somebody who has left the team (their profile cannot be read any more)
   it.each(['lobby', 'write'])('is not listed or counted while the retro is running: %s', async (phase) => {
     inTeam(phase)
     usePresenceStore.setState({ presence: 'disconnected' })
-    await show(phase === 'lobby' ? <><ParticipantsSidebar /><LobbyPage params={Promise.resolve({ id: 'r1' })} /></> : <><ParticipantsSidebar /><WritePhase /></>)
+    await show(phase === 'lobby' ? <><ParticipantsSidebar /><ParticipantsButton /><LobbyPage params={Promise.resolve({ id: 'r1' })} /></> : <><ParticipantsSidebar /><ParticipantsButton /><WritePhase /></>)
     for (const e of screen.getAllByText(/^Participants \(/)) expect(e.textContent).toMatch(/^Participants \(2\)/)
-    expect(screen.getByLabelText('Show participants').textContent).toBe('2')
+    expect(screen.getByLabelText('Show participants').textContent).toBe('2Participants')
     expect(screen.getAllByText('u2').length).toBeGreaterThan(0)
     expect(screen.queryByText(/u3|Former member|Anonymous/)).toBeNull()
     expect(screen.queryByText('User')).toBeNull()

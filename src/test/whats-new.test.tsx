@@ -1,56 +1,44 @@
-/** The "What's new" window: who gets it, that it comes once, and the question about notifications in it. */
+/** The "What's new" window: who gets it, that it comes once, and that it tells only of what there is. */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WhatsNew } from '@/components/whats-new/whats-new'
 import { WhatsNewDialog } from '@/components/whats-new/whats-new-dialog'
-import { getChoice, setChoice } from '@/lib/push/browser'
 import { setCookieChoice } from '@/lib/cookie-choice'
 import { hasNews, NEWS, SEEN_KEY } from '@/lib/whats-new'
-import { fakePushBrowser, noPushBrowser, PUBLIC_KEY } from './helpers/fake-push'
 
-const h = vi.hoisted(() => ({
-  path: '/dashboard', rpc: vi.fn(), updateUser: vi.fn(), upsert: vi.fn(),
-  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
-  settings: null as null | { enabled: boolean; prompt_dismissed_at: string | null }, teams: [{ team_id: 't1' }],
-}))
-vi.mock('sonner', () => ({ toast: h.toast }))
-vi.mock('next/navigation', () => ({ usePathname: () => h.path }))
-vi.mock('@/lib/supabase/client', () => ({
-  createClient: () => ({
-    rpc: h.rpc,
-    auth: { updateUser: h.updateUser },
-    from: () => {
-      const read = { eq: () => read, maybeSingle: async () => ({ data: h.settings, error: null }), limit: async () => ({ data: h.teams, error: null }) }
-      return { select: () => read, upsert: h.upsert }
-    },
-  }),
-}))
+type Answer = { data: unknown; error: { code: string; message?: string } | null; status: number }
+const h = vi.hoisted(() => ({ rpc: vi.fn(), updateUser: vi.fn() }))
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({ rpc: h.rpc, auth: { updateUser: h.updateUser } }) }))
 
-const TITLE = 'What’s new in RetroNot'
-const news = (publicKey: string | null = PUBLIC_KEY) => <WhatsNew userId="ana" publicKey={publicKey} />
+const TITLE = 'Make your retros more fun!'
 const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
 const opened = () => screen.findByRole('dialog', { name: TITLE })
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-const seen = [[{ data: { [SEEN_KEY]: NEWS.id } }]]
+const titles = (dialog: HTMLElement) => NEWS.features.filter(({ title }) => dialog.textContent!.includes(title)).map(({ scene }) => scene)
+
+/** The database with everything; a test can take some away. */
+const MISSING: Answer = { data: null, error: { code: 'PGRST202' }, status: 404 }
+const offers = (...parts: string[]): Answer => ({ data: parts, error: null, status: 200 })
+const database = (answer: Answer = offers('mood', 'polls', 'reactions', 'themes')) =>
+  h.rpc.mockImplementation(async (name: string) => (name === 'playful_offers' ? answer : MISSING))
 
 beforeEach(() => {
   localStorage.clear()
   vi.clearAllMocks()
-  h.rpc.mockResolvedValue({ error: null })
+  vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', 'on')
   h.updateUser.mockResolvedValue({ error: null })
-  h.upsert.mockResolvedValue({ error: null })
-  Object.assign(h, { path: '/dashboard', settings: null, teams: [{ team_id: 't1' }] })
+  database()
 })
 afterEach(() => {
   vi.useRealTimers()
-  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('who gets the news', () => {
   const before = '2026-01-01T00:00:00Z'
   it.each([
     ['an account from before', { created_at: before }, true],
-    ['one that saw the news before these', { created_at: before, user_metadata: { [SEEN_KEY]: '2026-01' } }, true],
+    ['one that saw the news before these', { created_at: before, user_metadata: { [SEEN_KEY]: '2026-12' } }, true],
     ['one that has seen these', { created_at: before, user_metadata: { [SEEN_KEY]: NEWS.id } }, false],
     ['a new account', { created_at: '2099-01-01T00:00:00Z' }, false],
   ])('%s: %s', (_who, user, expected) => {
@@ -58,100 +46,94 @@ describe('who gets the news', () => {
   })
 })
 
-describe('with the question', () => {
-  it('shows all features, and the browser does not ask by itself', async () => {
-    const browser = fakePushBrowser()
-    render(news())
+describe('what it tells', () => {
+  it('all five, when all are there', async () => {
+    render(<WhatsNew />)
     const dialog = await opened()
     for (const { title, text } of NEWS.features) {
       expect(dialog).toHaveTextContent(title)
       expect(dialog).toHaveTextContent(text)
     }
-    expect(screen.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', '/privacy#notifications')
+    expect(titles(dialog)).toHaveLength(5)
     expect(dialog).toHaveFocus()
-    expect(browser.requestPermission).not.toHaveBeenCalled()
     expect(h.updateUser).not.toHaveBeenCalled()
   })
 
-  it('Enable: the browser asks, notifications are on, the news are seen', async () => {
-    const browser = fakePushBrowser()
-    render(news())
-    await opened()
-    fireEvent.click(screen.getByRole('button', { name: 'Enable notifications' }))
-    await closed()
-    await waitFor(() => expect(h.toast.success).toHaveBeenCalled())
-    expect(browser.requestPermission).toHaveBeenCalledTimes(1)
-    expect(getChoice('ana')).toBe('on')
-    expect(h.updateUser.mock.calls).toEqual(seen)
-    expect(h.upsert).not.toHaveBeenCalled()
+  it('nothing about live reactions where the build has them switched off', async () => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', '')
+    render(<WhatsNew />)
+    expect(titles(await opened())).toEqual(['mood', 'designs', 'reactions', 'polls'])
+  })
+
+  it('  … and none of their pictures, on the whole way round', async () => {
+    vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', '')
+    render(<WhatsNew />)
+    const dialog = await opened()
+    const pictures = new Set<string | null>()
+    const look = () => dialog.querySelectorAll('[data-scene]').forEach((scene) => pictures.add(scene.getAttribute('data-scene')))
+    look()
+    for (const button of screen.getAllByRole('button', { pressed: false })) {
+      fireEvent.click(button)
+      await waitFor(() => { look(); expect(dialog.querySelector('[data-scene]')!.getAttribute('data-scene')).toBe(NEWS.features.find(({ title }) => button.textContent!.startsWith(title))!.scene) })
+    }
+    expect([...pictures]).toEqual(['mood', 'designs', 'reactions', 'polls'])
+  })
+
+  it('says for moods and polls that results need three people', () => {
+    for (const scene of ['mood', 'polls']) expect(NEWS.features.find((f) => f.scene === scene)!.text).toMatch(/Results are shown only when at least three people respond/)
+  })
+
+  it('nothing about a part that the database does not have', async () => {
+    database(offers('mood', 'reactions', 'something new'))
+    render(<WhatsNew />)
+    expect(titles(await opened())).toEqual(['mood', 'live', 'reactions'])
   })
 
   it.each<[string, () => void]>([
-    ['Maybe later', () => fireEvent.click(screen.getByRole('button', { name: 'Maybe later' }))],
+    ['none of it is there', () => { vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', ''); database(offers()) }],
+    ['the database is the one from before', () => { vi.stubEnv('NEXT_PUBLIC_LIVE_REACTIONS', ''); database(MISSING) }],
+    ['the session has expired', () => database({ data: null, error: { code: 'PGRST301' }, status: 401 })],
+    ['there is no connection', () => { database({ data: null, error: { code: '' }, status: 0 }) }],
+  ])('nothing at all when %s, and it stays unseen', async (_why, arrange) => {
+    arrange()
+    render(<WhatsNew />)
+    await settled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(h.updateUser).not.toHaveBeenCalled()
+  })
+})
+
+describe('closing it', () => {
+  it.each<[string, () => void]>([
+    ['Got it', () => fireEvent.click(screen.getByRole('button', { name: 'Got it' }))],
     ['Close', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
     ['Escape', () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })],
-  ])('%s: nobody asks again, here or on another device', async (_how, close) => {
-    const browser = fakePushBrowser()
-    render(news())
+  ])('%s: it does not come again, here or on another device', async (_how, close) => {
+    render(<WhatsNew />)
     await opened()
     close()
     await closed()
-    expect(getChoice('ana')).toBe('off')
-    expect(h.upsert.mock.calls).toEqual([[{ user_id: 'ana', prompt_dismissed_at: expect.any(String) }]])
-    expect(h.updateUser.mock.calls).toEqual(seen)
-    expect(browser.requestPermission).not.toHaveBeenCalled()
+    expect(h.updateUser.mock.calls).toEqual([[{ data: { [SEEN_KEY]: NEWS.id } }]])
   })
 
   it('stays closed when "seen" cannot be saved', async () => {
-    fakePushBrowser()
     h.updateUser.mockRejectedValue(new Error('offline'))
-    render(news())
+    render(<WhatsNew />)
     await opened()
-    fireEvent.click(screen.getByRole('button', { name: 'Maybe later' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     await settled()
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
 
-describe('without the question', () => {
-  it.each<[string, () => void]>([
-    ['dismissed on another device', () => { h.settings = { enabled: true, prompt_dismissed_at: '2026-12-01' } }],
-    ['no team', () => { h.teams = [] }],
-    ['already on in this browser', () => setChoice('ana', 'on')],
-    ['blocked in the browser', () => { fakePushBrowser({ permission: 'denied' }) }],
-    ['a browser without push', noPushBrowser],
-    ['on the settings page', () => { h.path = '/settings' }],
-  ])('%s: only the news, and closing them is no answer', async (_why, arrange) => {
-    fakePushBrowser()
-    arrange()
-    const choice = getChoice('ana')
-    render(news())
-    await opened()
-    expect(screen.queryByRole('button', { name: 'Enable notifications' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
-    await closed()
-    expect(h.updateUser.mock.calls).toEqual(seen)
-    expect(h.upsert).not.toHaveBeenCalled()
-    expect(getChoice('ana')).toBe(choice)
-  })
-
-  it('where notifications are not set up, they are not among the news', async () => {
-    render(news(null))
-    const dialog = await opened()
-    expect(dialog).not.toHaveTextContent('Get notified')
-    expect(dialog).toHaveTextContent('Follow up on action items')
-  })
-})
-
 it('does not wait for the cookie banner', async () => {
   setCookieChoice(null)
-  fakePushBrowser()
-  render(news())
+  render(<WhatsNew />)
   await opened()
 })
 
 describe('the pictures', () => {
-  const dialog = () => <WhatsNewDialog features={NEWS.features} asks enabling={false} onEnable={() => {}} onClose={() => {}} />
+  const dialog = () => <WhatsNewDialog features={NEWS.features} onClose={() => {}} />
   const pressed = () => screen.getAllByRole('button', { pressed: true }).map((button) => button.textContent)
   const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
@@ -159,27 +141,27 @@ describe('the pictures', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     render(dialog())
     const order = [pressed()]
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 7; i++) {
       await pass(3_600)
       order.push(pressed())
     }
-    expect(order.map(([text]) => NEWS.features.findIndex(({ title }) => text!.startsWith(title)))).toEqual([0, 1, 0, 0, 0])
+    expect(order.map(([text]) => NEWS.features.findIndex(({ title }) => text!.startsWith(title)))).toEqual([0, 1, 2, 3, 4, 0, 0, 0])
   })
 
   it('stay with the one that was chosen', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     render(dialog())
-    fireEvent.click(screen.getByRole('button', { name: /Follow up/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Quick polls/ }))
     await pass(10_000)
-    expect(pressed()).toEqual([expect.stringContaining('Follow up')])
+    expect(pressed()).toEqual([expect.stringContaining('Quick polls')])
   })
 
   it('follow the mouse once it moves, not one that rests where the window opens', () => {
     render(dialog())
-    const second = screen.getByRole('button', { name: /Follow up/ })
+    const second = screen.getByRole('button', { name: /Card moods/ })
     fireEvent.pointerEnter(second, { pointerType: 'mouse' })
-    expect(pressed()).toEqual([expect.stringContaining('Get notified')])
+    expect(pressed()).toEqual([expect.stringContaining('Mood check-in')])
     fireEvent(second, Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }))
-    expect(pressed()).toEqual([expect.stringContaining('Follow up')])
+    expect(pressed()).toEqual([expect.stringContaining('Card moods')])
   })
 })

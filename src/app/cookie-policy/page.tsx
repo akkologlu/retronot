@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
+import { liveReactionsOn } from '@/lib/engagement/flags'
 import { ContactEmail } from '@/components/legal/contact-email'
 import { ChangeCookieChoice } from '@/components/layout/cookie-consent'
 
@@ -120,6 +121,12 @@ export default function CookiePolicyPage() {
                     <td className="px-4 py-3">RetroNot</td>
                     <td className="px-4 py-3">Carries text you typed but have not saved over a page reload you asked for (session storage)</td>
                     <td className="px-4 py-3">Session</td>
+                  </tr>
+                  <tr className="border-b border-border">
+                    <td className="px-4 py-3 font-mono text-xs">retronot:playful</td>
+                    <td className="px-4 py-3">RetroNot</td>
+                    <td className="px-4 py-3">Remembers whether this browser shows card moods{liveReactionsOn() && ' and live reactions'}, once you change it (local storage)</td>
+                    <td className="px-4 py-3">Persistent</td>
                   </tr>
                   <tr>
                     <td className="px-4 py-3 font-mono text-xs">retronot-notifications:*</td>
