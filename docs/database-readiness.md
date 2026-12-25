@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 080. It contains no
+This document describes the repository as of migration 081. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `080` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `081` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`080` | Incremental changes applied on top of either of the above. |
+| `030`–`081` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data checks
@@ -43,6 +43,7 @@ Migrations the current application code depends on most directly:
 | `074` | membership decides about access; leaving keeps history; `team_departures` (section 16) | retro layout, invite page, participants |
 | `075` | finished and archived retros are closed; actions, cards and groups change only in their phase; `guard_action_items`, `protect_cards_by_phase`, `guard_groups`, `guard_retros_when_finished` (section 17) | group, discussion and review phase, team page, templates |
 | `076`–`080` | mood check-in, card designs, card reactions, quick polls, and one read for them (section 18) | `lib/engagement/`; the application works without them and hides what is missing |
+| `081` | a team with retros cannot be deleted (section 19) | nothing; it protects history |
 
 The application also depends on names that are easy to miss:
 
@@ -106,8 +107,8 @@ PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `080` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `069`, `071`, `072` (`064` stops there, and so do `070` and `073` to `080`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070` and `073` to `080` |
+| `001` … `028`, then `030` … `081` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `069`, `071`, `072`, `081` (`064` stops there, and so do `070` and `073` to `080`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070` and `073` to `080` |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -308,6 +309,10 @@ Some results need context:
 - `TBL-14` to `TBL-18`, `KEY-06` to `KEY-09`, `FN-45` to `FN-61`, `TRG-19` or `TRG-20` FAIL: one of
   `076` to `080` is not applied, was undone, or was changed (section 18). Retros work; the part that
   belongs to it is hidden;
+- `FK-04` FAIL: `081` is not applied or was undone (section 19). Where the rule "Owners can delete teams"
+  exists, one request of an owner then deletes a team with all its retros;
+- `POL-16` FAIL: that rule was widened, or another rule lets people delete teams or retros (section 19).
+  Without any such rule it says PASS: then nobody deletes teams through the API;
 - `POL-13` FAIL: `073` is missing or changed, or `realtime.messages` has another rule. See
   `realtime-access.md`;
 - `POL-05` FAIL on a database built from `029`: the defect described in
@@ -677,7 +682,7 @@ concurrency, authorization, migrations and the checks, on a local PostgreSQL
 It needs a throwaway server on `127.0.0.1` with a password-less superuser
 `postgres`, and the `pg` package in a folder outside the repository. `setup.mjs`
 **drops and recreates** the databases `review_058`, `review_060`, `review_062`,
-`review_069`, `review_073`, `review_074`, `review_ops`, `review_ops_058`, `review_rollout`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
+`review_069`, `review_073`, `review_074`, `review_075`, `review_080`, `review_ops`, `review_ops_058`, `review_rollout`, `review_team_deletion`, `review_team_rule`, `baseline_058` and `baseline_062` on it. The host is fixed, so the tests cannot
 reach a remote database.
 
 ```bash
@@ -1153,3 +1158,59 @@ First the application, then `rollback_080`, `rollback_079`, `rollback_078`, `rol
 `rollback_076` and `rollback_079` also remove their job; `pg_cron` stays, because `072` uses it.
 **They delete** the polls, the reactions, the designs of the cards, and the totals of the check-ins; cards, votes, groups and
 actions stay. Usually it is enough to undo the application: the old one works with the new database.
+
+## 19. A team with retros stays (`081`)
+
+Before `081`, deleting a team deleted all its retros, with every card, vote, group and action of everybody,
+also while a retro was running (`retros.team_id` was `ON DELETE CASCADE`). No page offers to delete a team, but
+where the rule "Owners can delete teams" exists, one request of the owner to the API was enough. No migration
+creates that rule; a database that was changed by hand can have it.
+
+| Who deletes a team | with a retro, in any phase, finished or archived | without a retro |
+|---|---|---|
+| its owner, where the rule exists | refused | deleted, with its members, invitations, templates and settings, as before |
+| its owner, where it does not | nothing happens, as before | nothing happens, as before |
+| anybody else through the API | nothing happens | nothing happens |
+| an administrator, `service_role` | refused | deleted, as before |
+
+- **The foreign key refuses**, with `ON DELETE RESTRICT` (error `23503`, `retros_team_id_fkey`). So it is
+  the same for everybody, and it holds while a retro is being created: creating one locks its team, so
+  one of the two waits for the other. Either the retro is saved and the team stays, or the team is gone and
+  the retro is refused. A rule that looks for retros could not do this: it does not see a retro that is not saved yet.
+- A retro cannot be moved to another team or to none first (`062`), and no rule lets anybody delete a retro
+  through the API. The readiness check watches both (`POL-16` for the second).
+- **`081` changes nobody's permissions.** Row level security is on, so without a rule for deleting nobody can
+  delete a team through the API. Creating the rule where it is missing would give owners a new right; so `081`
+  leaves it as it is, there or not there, and so does undoing it. `createTeam()` uses the right to remove its new team
+  if adding the owner as a member fails: that works where the rule exists; elsewhere such a team stays, empty, as before.
+- **Accounts.** An account that owns a team, or took part in a retro, could not be deleted before (`teams.owner_id`
+  and others have no `ON DELETE`), and cannot be now. Should that change one day, a team with a retro
+  still stops it. Who owns a team is changed only by an administrator; the rules follow the new owner.
+- Retros without a team are not concerned.
+
+To remove a team with its retros on purpose, an administrator deletes its retros first, in the SQL editor, after a backup.
+
+### Order
+
+1. Run `supabase/checks/984_team_deletion_preflight.sql`. Go on only if `Q-00` says `GO`. Keep the numbers `N-01` to `N-12`.
+   It needs a database with `075`. Of `076` to `080` everything may be there or nothing (`details` says which).
+2. Apply `081` as a whole. It is one transaction: for others there is only before and after, never a moment
+   without a foreign key. It waits less than a second for requests that are being saved. After a lock timeout
+   (`55P03`) nothing was changed: run it again. It also stops, with a text that begins with "Nothing was changed",
+   when something is not as it expects.
+3. Run the preflight again (`IN PLACE`, the same numbers) and the readiness check (`FK-04` and `POL-16` PASS).
+
+The application needs no release; the one from before `081` and the one after it are the same.
+
+| `Q-00` | Meaning |
+|---|---|
+| `GO` | Everything is as the migrations create it, with or without the rule for owners (`details` says which). `081` can run, also again after `rollback_081`. |
+| `WAIT` | Somebody is saving (`Q-05`). Run it again. |
+| `STOP` | A rule, trigger or foreign key is different (`Q-01`) or unknown (`Q-02`), a retro points to no team (`Q-03`), or this role cannot change the tables (`Q-04`). `details` names it. |
+| `IN PLACE` | `081` is there completely. |
+
+### Undoing it
+
+Run `supabase/operations/rollback_081_team_deletion.sql`. It restores exactly what was there before `081`, and so
+**opens the old gap again** where the rule for owners exists. The file says how to take that right away first, for
+the time being, and how to give it back. `081` can be applied again at any time. No data is changed in either direction.
