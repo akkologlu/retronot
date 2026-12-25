@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Logo } from '@/components/layout/logo'
 import { ArrowLeft } from 'lucide-react'
 import { ContactEmail } from '@/components/legal/contact-email'
+import { liveReactionsOn } from '@/lib/engagement/flags'
 
 export default function PrivacyPage() {
   return (
@@ -26,7 +27,7 @@ export default function PrivacyPage() {
       <main id="main-content" className="mx-auto max-w-4xl px-8 py-16">
         <div className="space-y-2 mb-12">
           <h1 className="text-4xl font-bold tracking-tight text-foreground">Privacy Policy</h1>
-          <p className="text-muted-foreground text-sm">Last updated: December 24, 2026</p>
+          <p className="text-muted-foreground text-sm">Last updated: December 25, 2026</p>
         </div>
 
         <div className="prose prose-neutral dark:prose-invert max-w-none space-y-10 text-foreground/90 leading-relaxed">
@@ -137,6 +138,39 @@ export default function PrivacyPage() {
               You can turn notifications off at any time under Settings, for one browser, for one
               team, or for your whole account. RetroNot works the same without them.
             </p>
+
+            <h3 id="moods-and-polls" className="scroll-mt-8 text-lg font-medium text-foreground">2.5 Moods, Reactions, and Polls (Optional)</h3>
+            <p>
+              A retrospective has some extras that nobody has to use. If you use them, we store:
+            </p>
+            <ul className="list-disc pl-6 space-y-2 text-foreground/80">
+              <li>
+                <strong>Mood check-in:</strong> the mood you choose in the lobby, together with your
+                account and the retrospective. When the retrospective starts, we count the answers
+                and delete the single ones. If it does not start, your answer is deleted within 24
+                hours and is not counted.
+              </li>
+              <li>
+                <strong>Poll answers:</strong> the option you choose, together with your account and
+                the poll. When the poll is closed, we count the answers and delete the single ones.
+                If it stays open, your answer is deleted within 24 hours and is not counted. The
+                question and its options are written by the moderator and stay with the
+                retrospective.
+              </li>
+              <li>
+                <strong>Card reactions:</strong> which reactions you put on which card, together with
+                your account, so that you can take them back and each one counts once.
+              </li>
+              <li>
+                <strong>Card moods:</strong> the look you choose for a card, together with the card.
+              </li>
+            </ul>
+            {liveReactionsOn() && (
+              <p>
+                Live reactions, the ones that float over the screen, are passed on to the people who
+                have the retrospective open at that moment, without your name. We do not store them.
+              </p>
+            )}
           </section>
 
           {/* 3 */}
@@ -147,6 +181,10 @@ export default function PrivacyPage() {
               <li>Provide, operate, and maintain the Service</li>
               <li>Authenticate your identity and manage your account</li>
               <li>Enable real-time collaboration in retrospective sessions</li>
+              <li>
+                Show a team its mood totals, card moods, reactions, and poll results in a
+                retrospective, if people use them
+              </li>
               <li>Send transactional emails (e.g., password resets, team invitations)</li>
               <li>
                 Notify you about new retrospectives in your teams, and send the test notifications
@@ -170,6 +208,15 @@ export default function PrivacyPage() {
                 <strong>With Your Team:</strong> Content you create in a team retrospective is
                 visible to other team members and participants of that session. Anonymous card
                 authorship is preserved when configured.
+              </li>
+              <li>
+                <strong>Moods, Reactions, and Polls:</strong> RetroNot does not show the others,
+                including the moderator, who chose which mood, poll option, or reaction. Everybody in
+                the retrospective sees how many people have answered. Mood and poll totals appear
+                once the check-in or the poll has ended, and only with three or more answers. Card
+                reactions are counted from the first one. In a small group, totals can still let
+                people guess who answered what. The look of a card is visible to the others together
+                with its text, when writing ends.
               </li>
               <li>
                 <strong>Service Providers:</strong> We work with trusted third-party providers who
@@ -240,6 +287,19 @@ export default function PrivacyPage() {
                 by a team administrator.
               </li>
               <li>
+                <strong>Mood &amp; Poll Answers:</strong> Your single answer is deleted when the
+                retrospective leaves the lobby, or when the poll is closed; a poll still open at the
+                end of the retrospective is closed with it. Until then an answer is kept for 24 hours
+                at most: we delete older ones once an hour, and they are not counted. What stays is
+                how many people answered and, with three or more answers, the totals. They are kept
+                as long as the retrospective.
+              </li>
+              <li>
+                <strong>Card Reactions &amp; Card Moods:</strong> Kept as long as the card. You can
+                take a reaction back until the retrospective is finished. Your reactions are also
+                deleted with your account.
+              </li>
+              <li>
                 <strong>Notification Subscriptions:</strong> Deleted when you turn notifications off
                 in that browser, sign out in it, or use another account in it, when its push service
                 tells us that it no longer exists, and with your account. We keep at most ten per
@@ -264,8 +324,8 @@ export default function PrivacyPage() {
                 be retained for up to 90 days for operational and security purposes.
               </li>
               <li>
-                <strong>Backups:</strong> Encrypted database backups may retain data for up to 30
-                days beyond deletion as part of disaster recovery procedures.
+                <strong>Backups:</strong> A backup of the database that was made before a deletion
+                can still contain what was deleted.
               </li>
             </ul>
           </section>

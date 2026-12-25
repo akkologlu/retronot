@@ -38,9 +38,9 @@ export default async function DashboardLayout({
         {children}
       </main>
       {publicKey && <NotificationListener userId={user.id} publicKey={publicKey} />}
-      {/* The news ask about notifications too, so there is only one of the two. */}
+      {/* One window at a time: the question about notifications comes on a later visit. */}
       {hasNews(user) ? (
-        <WhatsNew userId={user.id} publicKey={publicKey ?? null} />
+        <WhatsNew />
       ) : (
         publicKey && <NotificationPrompt userId={user.id} publicKey={publicKey} />
       )}

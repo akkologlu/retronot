@@ -8,6 +8,8 @@ import { toast } from 'sonner'
 import { motion } from 'framer-motion'
 import { Minus, Plus, ThumbsUp } from 'lucide-react'
 import { cn } from '../../../lib/utils'
+import { DesignedPanel } from '@/components/retro/engagement/card-design'
+import { CardReactions } from '@/components/retro/engagement/card-reactions'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { deleteVote, saveVote } from '@/lib/votes'
 import { parseRetroConfig } from '@/lib/schemas'
@@ -232,7 +234,7 @@ export default function VotePhase() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 group-has-[[data-poll-beside]]/retro:max-[1700px]:lg:grid-cols-3">
         {groupedCards.map(group => {
           const myCount = getMyVoteCount(group.id, true)
           const totalCount = getVoteCount(group.id, true)
@@ -248,9 +250,10 @@ export default function VotePhase() {
                 <div className="mb-2 text-sm font-semibold text-primary">{group.name}</div>
                 <div className="mb-4 flex-1 space-y-2">
                   {group.cards.map(card => (
-                    <div key={card.id} className="rounded border bg-background p-2 text-sm shadow-sm">
+                    <DesignedPanel key={card.id} card={card} className="rounded border bg-background p-2 text-sm shadow-sm">
                       {card.content}
-                    </div>
+                      <CardReactions cardId={card.id} className="mt-2" />
+                    </DesignedPanel>
                   ))}
                 </div>
                 <div className="flex items-center justify-between gap-2 border-t pt-3">
@@ -277,7 +280,10 @@ export default function VotePhase() {
               )}
             >
               <CardContent className="p-4 pt-8">
-                <div className="mb-4">{card.content}</div>
+                <DesignedPanel card={card} className="mb-4">
+                  {card.content}
+                  <CardReactions cardId={card.id} className="mt-3" />
+                </DesignedPanel>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1">
                     <ThumbsUp className="h-3 w-3 text-primary" />

@@ -11,6 +11,9 @@ import { ChevronLeft, ChevronRight, CheckCircle, Plus, Trash2, Calendar, User, E
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { setDiscussionCard, revealCardAuthor } from '@/app/actions/retro'
+import { DesignedPanel } from '@/components/retro/engagement/card-design'
+import { CardReactions } from '@/components/retro/engagement/card-reactions'
+import { playDesigns } from '@/lib/engagement/reveal'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { motion } from 'framer-motion'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
@@ -77,6 +80,14 @@ export default function DiscussPhase() {
   const activeIndex = discussionItems.findIndex(item => item.id === currentCardId || item.cards.some(c => c.id === currentCardId))
   const safeActiveIndex = activeIndex === -1 ? 0 : activeIndex
   const activeItem = discussionItems[safeActiveIndex]
+
+  // The designs of a topic play once more when it comes up, not when the page opens.
+  const topicShown = useRef<string | null>(null)
+  useEffect(() => {
+    if (!activeItem) return
+    if (topicShown.current && topicShown.current !== activeItem.id) playDesigns(activeItem.cards.map((c) => c.id))
+    topicShown.current = activeItem.id
+  }, [activeItem])
 
   const [userId, setUserId] = useState<string | null>(null)
 
@@ -323,7 +334,10 @@ export default function DiscussPhase() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="p-6">
-                  <p className="text-2xl font-medium leading-relaxed">{card.content}</p>
+                  <DesignedPanel card={card} large>
+                    <p className="text-2xl font-medium leading-relaxed">{card.content}</p>
+                    <CardReactions cardId={card.id} className="mt-4" />
+                  </DesignedPanel>
                 </CardContent>
               </Card>
             )

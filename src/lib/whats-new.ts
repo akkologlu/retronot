@@ -1,24 +1,21 @@
 /**
  * What the "What's new" window tells, once per account. For the next announcement
- * change the id, the date and the features; the scenes are in
+ * change the id, the date, the words and the features; the scenes are in
  * src/components/whats-new/scenes.tsx.
  */
 export const NEWS = {
-  id: '2026-12',
+  id: '2026-12-fun',
   label: 'December update',
+  title: 'Make your retros more fun!',
+  lead: 'Small, optional extras for your next retrospective.',
   /** When it goes live. Accounts made later know nothing else, so nothing is new to them. */
-  since: '2026-12-24T12:24:00Z',
+  since: '2026-12-31T00:00:00Z',
   features: [
-    {
-      scene: 'notify',
-      title: 'Get notified about new retros',
-      text: 'Know when a teammate starts a retrospective, even when RetroNot is closed.',
-    },
-    {
-      scene: 'actions',
-      title: 'Follow up on action items',
-      text: 'Review what’s still open from your last retro before you start writing.',
-    },
+    { scene: 'mood', title: 'Mood check-in', text: 'Answer “How did this sprint feel?” before you start. Results are shown only when at least three people respond.' },
+    { scene: 'designs', title: 'Card moods', text: 'Pick one of eight looks for a card. Everyone sees it when writing ends.' },
+    { scene: 'live', title: 'Live reactions', text: 'Send a little applause across everyone’s screen.' },
+    { scene: 'reactions', title: 'Card reactions', text: 'Ten emoji and twelve tiny animations. Everyone sees the totals.' },
+    { scene: 'polls', title: 'Quick polls', text: 'Ask “Ready to move on?”. Results are shown only when at least three people respond.' },
   ],
 } as const
 

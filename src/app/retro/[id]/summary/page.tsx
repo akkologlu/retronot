@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -8,6 +9,9 @@ import { Download, CheckCircle2, Image as ImageIcon, LayoutDashboard } from 'luc
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 
+import { DesignedPanel } from '@/components/retro/engagement/card-design'
+import { CardReactions } from '@/components/retro/engagement/card-reactions'
+import { TeamPulse } from '@/components/retro/engagement/team-pulse'
 import { TEMPLATE_COLUMNS, COLUMN_COLORS } from '@/lib/constants'
 import { parseRetroConfig } from '@/lib/schemas'
 
@@ -92,7 +96,9 @@ export default function SummaryPage() {
   // Expand the (normally scroll-clipped) columns to their natural full size
   // so the export captures everything, not just what fits on screen.
   const expandForCapture = () => new Promise<void>(resolve => {
-    setIsCapturing(true)
+    // Two frames alone may pass before React has drawn it, and then the file
+    // shows cut columns and which reactions the person who made it chose.
+    flushSync(() => setIsCapturing(true))
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   })
 
@@ -260,9 +266,10 @@ export default function SummaryPage() {
                           {/* Content */}
                           <div className="space-y-2">
                             {item.cards.map(card => (
-                              <p key={card.id} className="text-sm leading-relaxed break-words">
-                                {card.content}
-                              </p>
+                              <DesignedPanel key={card.id} card={card}>
+                                <p className="text-sm leading-relaxed break-words">{card.content}</p>
+                                <CardReactions cardId={card.id} readOnly forSharing={isCapturing} className="mt-2" />
+                              </DesignedPanel>
                             ))}
                           </div>
 
@@ -296,6 +303,7 @@ export default function SummaryPage() {
               </div>
             )
           })}
+          <TeamPulse capturing={isCapturing} />
         </div>
       </div>
     </div>

@@ -115,6 +115,9 @@ function merge(existing: Card | undefined, incoming: FeedCard): Card {
     ...incoming,
     content: (hasContent(incoming) ? incoming.content : existing?.content) ?? "",
   } as Card;
+  // Missing or null: hidden from this source, not "none". The store takes the designs
+  // of others away when the texts close (withoutClosedTexts).
+  if (!incoming.theme && existing?.theme) card.theme = existing.theme;
   if (!existing?.author_id || incoming.author_id) return card;
   return { ...card, author_id: existing.author_id, participant_id: existing.participant_id };
 }

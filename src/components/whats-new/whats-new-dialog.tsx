@@ -1,9 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion'
-import { BellRing, ListChecks, Loader2, Sparkles, X, type LucideIcon } from 'lucide-react'
+import { BarChart3, HeartHandshake, PartyPopper, SmilePlus, Sparkles, StickyNote, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
@@ -11,36 +10,35 @@ import { NEWS, type Feature, type SceneName } from '@/lib/whats-new'
 import { SCENES } from './scenes'
 
 const LOOKS: Record<SceneName, { icon: LucideIcon; tile: string }> = {
-  notify: { icon: BellRing, tile: 'bg-amber-400/15 text-amber-600 dark:text-amber-400' },
-  actions: { icon: ListChecks, tile: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400' },
+  mood: { icon: HeartHandshake, tile: 'bg-rose-500/15 text-rose-600 dark:text-rose-400' },
+  designs: { icon: StickyNote, tile: 'bg-amber-400/15 text-amber-600 dark:text-amber-400' },
+  live: { icon: PartyPopper, tile: 'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400' },
+  reactions: { icon: SmilePlus, tile: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
+  polls: { icon: BarChart3, tile: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400' },
 }
 
 const SCENE_MS = 3_600
 
 interface WhatsNewDialogProps {
   features: readonly Feature[]
-  /** With the question about notifications. */
-  asks: boolean
-  enabling: boolean
-  onEnable: () => void
   onClose: () => void
 }
 
-export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: WhatsNewDialogProps) {
+export function WhatsNewDialog({ features, onClose }: WhatsNewDialogProps) {
   const reducedMotion = useReducedMotion()
   const [shown, setShown] = useState(0)
   // Goes through the scenes once and ends where it began. Choosing one stops it.
   const [touring, setTouring] = useState(true)
 
   useEffect(() => {
-    if (!touring || reducedMotion || enabling) return
+    if (!touring || reducedMotion) return
     const timer = setTimeout(() => {
       const next = (shown + 1) % features.length
       setShown(next)
       if (next === 0) setTouring(false)
     }, SCENE_MS)
     return () => clearTimeout(timer)
-  }, [touring, reducedMotion, enabling, shown, features.length])
+  }, [touring, reducedMotion, shown, features.length])
 
   const show = (index: number) => {
     setTouring(false)
@@ -50,7 +48,7 @@ export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: 
   const Scene = SCENES[features[shown].scene]
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !enabling && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         showCloseButton={false}
         // A click beside it is too easily an accident, and would be an answer.
@@ -87,16 +85,16 @@ export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: 
                 {NEWS.label}
               </span>
               <DialogTitle className="text-2xl font-bold leading-tight tracking-tight md:text-3xl">
-                What’s new in RetroNot
+                {NEWS.title}
               </DialogTitle>
               <DialogDescription className="text-sm text-slate-300">
-                Made to keep your team on track.
+                {NEWS.lead}
               </DialogDescription>
             </div>
           </div>
 
           <div className="flex min-w-0 flex-col">
-            <ul className="space-y-2 p-3 md:my-auto md:px-4 md:pt-12">
+            <ul className="space-y-1 p-3 md:my-auto md:px-4 md:pt-12">
               {features.map((feature, index) => {
                 const { icon: Icon, tile } = LOOKS[feature.scene]
                 const active = index === shown
@@ -109,7 +107,7 @@ export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: 
                       // Not onPointerEnter: that also fires when the window opens under a resting mouse.
                       onPointerMove={(event) => event.pointerType === 'mouse' && !(active && !touring) && show(index)}
                       className={cn(
-                        'flex w-full gap-3 rounded-xl p-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                        'flex w-full gap-3 rounded-xl p-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                         active && 'bg-muted',
                       )}
                     >
@@ -126,40 +124,18 @@ export function WhatsNewDialog({ features, asks, enabling, onEnable, onClose }: 
               })}
             </ul>
 
-            <div className="sticky bottom-0 mt-auto space-y-2.5 border-t bg-background p-4 md:px-6">
-              {asks ? (
-                <>
-                  <div className="flex gap-2 sm:justify-end">
-                    <Button variant="ghost" className="px-3 sm:px-4" onClick={onClose} disabled={enabling}>
-                      Maybe later
-                    </Button>
-                    <Button className="flex-1 px-3 sm:flex-none sm:px-4" onClick={onEnable} disabled={enabling}>
-                      {enabling ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BellRing className="mr-2 hidden h-4 w-4 sm:block" />}
-                      Enable notifications
-                    </Button>
-                  </div>
-                  <p className="text-center text-xs text-muted-foreground sm:text-right">
-                    Change it any time in Settings.{' '}
-                    {/* In a new tab: the question is still here afterwards. */}
-                    <Link href="/privacy#notifications" target="_blank" className="underline underline-offset-4 hover:text-foreground">
-                      Privacy policy
-                    </Link>
-                  </p>
-                </>
-              ) : (
-                <div className="flex sm:justify-end">
-                  <Button className="w-full sm:w-auto" onClick={onClose}>
-                    Got it
-                  </Button>
-                </div>
-              )}
+            <div className="sticky bottom-0 mt-auto border-t bg-background p-4 md:px-6">
+              <div className="flex sm:justify-end">
+                <Button className="w-full sm:w-auto" onClick={onClose}>
+                  Got it
+                </Button>
+              </div>
             </div>
           </div>
 
           <DialogClose
-            disabled={enabling}
             aria-label="Close"
-            className="absolute right-3 top-3 rounded-md p-1.5 text-white/70 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 md:text-muted-foreground md:hover:text-foreground"
+            className="absolute right-3 top-3 rounded-md p-1.5 text-white/70 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-ring md:text-muted-foreground md:hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </DialogClose>

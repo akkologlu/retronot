@@ -2,15 +2,19 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { cardRatelimit } from "@/lib/ratelimit";
-import { CARD_COLUMNS } from "@/lib/board-cards";
+import { CARD_COLUMNS, readThemedCards } from "@/lib/board-cards";
 import { retroMovedOn } from "@/lib/refusal";
 import { CardContentSchema, isValidUUID } from "@/lib/schemas";
+import { isTheme } from "@/lib/engagement/catalog";
 
 const UNIQUE_VIOLATION = "23505";
 
 // Answer for a card id that is already taken by a different card. Generic on
 // purpose: it must not tell the caller anything about the existing row.
 const CARD_CONFLICT_ERROR = "Could not save card";
+
+/** The column is not there: the application runs before migration 077. */
+const NO_SUCH_COLUMN = ["PGRST204", "42703"];
 
 const NOT_ALLOWED = "42501";
 /** How the older guard of the texts refuses (051). */
@@ -20,13 +24,15 @@ const WRITING_OVER_ERROR = "The writing phase ended before your card was saved."
 /**
  * Inserts a card. `cardId`, when given, is the id the client already shows
  * the card under; a retry with the same id succeeds only when the saved row
- * is the same card (author, retro, normalized content and column).
+ * is the same card (author, retro, normalized content and column). A design that
+ * is not known is left out: the card counts, not how it looks.
  */
 export async function createCard(
   retroId: string,
   content: string,
   columnName: string,
   cardId?: string,
+  theme?: string,
 ) {
   if (!isValidUUID(retroId)) return { error: "Invalid retro ID" };
   if (cardId !== undefined && !isValidUUID(cardId))
@@ -49,25 +55,33 @@ export async function createCard(
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   // Always a plain INSERT: an existing row is never overwritten.
-  const { data: inserted, error } = await supabase
-    .from("retro_cards")
-    .insert({
-      ...(id ? { id } : {}),
-      retro_id: retroId,
-      content: parsed.data,
-      column_name: columnName,
-      author_id: user.id,
-    })
-    .select(CARD_COLUMNS)
-    .single();
+  const design = isTheme(theme) && theme !== "classic" ? { theme } : {};
+  const insert = (extra: { theme?: string }) =>
+    supabase
+      .from("retro_cards")
+      .insert({
+        ...(id ? { id } : {}),
+        retro_id: retroId,
+        content: parsed.data,
+        column_name: columnName,
+        author_id: user.id,
+        ...extra,
+      })
+      .select(CARD_COLUMNS)
+      .single();
+  let saved: { theme?: string } = design;
+  let { data: inserted, error } = await insert(design);
+  if (error && design.theme && NO_SUCH_COLUMN.includes(error.code)) {
+    saved = {};
+    ({ data: inserted, error } = await insert(saved));
+  }
 
   if (error) {
     if (id && error.code === UNIQUE_VIOLATION) {
       // A retry of an insert that committed, or an id that belongs to another card.
-      const { data: existing } = await supabase
-        .rpc("board_cards", { p_retro_id: retroId })
-        .eq("id", id)
-        .maybeSingle();
+      const { data: existing } = await readThemedCards((name) =>
+        supabase.rpc(name, { p_retro_id: retroId }).eq("id", id).maybeSingle(),
+      );
       const sameCard =
         !!existing &&
         existing.author_id === user.id &&
@@ -85,7 +99,7 @@ export async function createCard(
     }
     return { error: error.message };
   }
-  return { card: { ...inserted, content: parsed.data, author_id: user.id, participant_id: null } };
+  return { card: { ...inserted!, content: parsed.data, author_id: user.id, participant_id: null, ...saved } };
 }
 
 export async function updateCardContent(cardId: string, content: string) {

@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { use, useState, useEffect } from 'react'
 import { createInviteLink } from '@/app/actions/team'
+import { MoodCheckIn } from '@/components/retro/engagement/mood-check-in'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { Loader2, Play, UserPlus, QrCode, Copy } from 'lucide-react'
@@ -64,7 +65,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
   if (!retro || retro.phase !== 'lobby') return <div className="flex h-screen items-center justify-center"><Loader2 className="animate-spin" /></div>
 
   return (
-    <div className="flex h-full flex-col items-center justify-center space-y-8 p-8">
+    <div className="flex h-full flex-col items-center justify-center-safe gap-6 p-4 sm:gap-8 sm:p-8">
       <motion.div
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -74,8 +75,10 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         <p className="text-muted-foreground mt-2">Waiting for everyone to join...</p>
       </motion.div>
 
+      <MoodCheckIn />
+
       {/* min-h-0 lets the card shrink to the screen, so a long participant list scrolls inside it. */}
-      <Card className="w-full max-w-2xl min-h-0">
+      <Card className="w-full max-w-2xl min-h-56">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle><ParticipantCount /></CardTitle>

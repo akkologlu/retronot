@@ -4,6 +4,7 @@ import { useRetroStore } from '@/lib/store/retro-store'
 import { usePresenceStore } from '@/lib/store/presence-store'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { EngagementDock } from '@/components/retro/engagement/engagement-dock'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { isFormerMember, shownParticipants } from '@/lib/participants'
 import { cn } from '@/lib/utils'
@@ -12,7 +13,7 @@ import { motion } from 'framer-motion'
 import { parseRetroConfig } from '@/lib/schemas'
 import { transferModerator } from '@/app/actions/retro'
 import { createClient } from '@/lib/supabase/client'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Loader2, LogOut, Shield, Sun, Moon, Users, X } from 'lucide-react'
@@ -95,7 +96,7 @@ export function ParticipantsSidebar() {
     router.push('/dashboard')
   }
 
-  const sidebarContent = (
+  const sidebarContent = (dock?: ReactNode) => (
     <>
       <div className="flex h-14 items-center justify-between border-b px-4">
         <span className="font-semibold leading-tight"><ParticipantCount /></span>
@@ -193,6 +194,7 @@ export function ParticipantsSidebar() {
           })}
         </div>
       </ScrollArea>
+      {dock}
       {retro.phase !== 'summary' && (
         <div className="border-t p-2">
           <Button
@@ -261,12 +263,12 @@ export function ParticipantsSidebar() {
         "fixed inset-y-0 left-0 z-50 w-72 min-h-0 flex-col overflow-hidden border-r bg-muted/30 backdrop-blur-sm transition-transform duration-200 md:hidden",
         mobileOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'
       )}>
-        {sidebarContent}
+        {sidebarContent()}
       </div>
 
       {/* Desktop sidebar */}
       <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r bg-muted/30 md:flex">
-        {sidebarContent}
+        {sidebarContent(<EngagementDock place="sidebar" />)}
       </div>
     </>
   )

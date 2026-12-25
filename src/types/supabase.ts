@@ -176,6 +176,8 @@ export interface Database {
           group_id: string | null;
           author_revealed: boolean;
           created_at: string;
+          /** Null while it is hidden, missing on a database without migration 077. */
+          theme?: string | null;
         };
         Insert: {
           id?: string;
@@ -187,6 +189,7 @@ export interface Database {
           group_id?: string | null;
           author_revealed?: boolean;
           created_at?: string;
+          theme?: string;
         };
         Update: {
           id?: string;
@@ -387,6 +390,28 @@ export interface Database {
         Args: { p_retro_id: string };
         Returns: Database["public"]["Tables"]["retro_cards"]["Row"][];
       };
+      /** The same, with the designs (077). */
+      board_cards_themed: {
+        Args: { p_retro_id: string };
+        Returns: Database["public"]["Tables"]["retro_cards"]["Row"][];
+      };
+      playful_offers: { Args: Record<string, never>; Returns: string[] };
+      playful_state: { Args: { p_retro_id: string; p_parts?: string[]; p_card_ids?: string[] }; Returns: Json };
+      set_card_theme: { Args: { p_card_id: string; p_theme: string }; Returns: string };
+      retro_mood: { Args: { p_retro_id: string }; Returns: Json };
+      set_retro_mood: { Args: { p_retro_id: string; p_mood: string | null }; Returns: Json };
+      card_reactions: {
+        Args: { p_retro_id: string; p_card_ids?: string[] };
+        Returns: { card_id: string; counts: Json; mine: string[] }[];
+      };
+      set_card_reaction: { Args: { p_card_id: string; p_reaction: string; p_on: boolean }; Returns: Json };
+      polls_of_retro: { Args: { p_retro_id: string }; Returns: Json };
+      start_poll: {
+        Args: { p_retro_id: string; p_poll_id: string; p_question: string; p_options: string[] };
+        Returns: Json;
+      };
+      close_poll: { Args: { p_poll_id: string }; Returns: Json };
+      answer_poll: { Args: { p_poll_id: string; p_choice: number }; Returns: Json };
       check_retro_access: {
         Args: { p_retro_id: string };
         Returns: {

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/supabase'
+import { readThemedCards } from '@/lib/board-cards'
 
 type Client = SupabaseClient<Database, 'public'>
 
@@ -22,7 +23,7 @@ async function readBoard(supabase: Client, retroId: string) {
       .select('*, retro_participants(*, users(*)), retro_groups(*), retro_votes(*), action_items(*)')
       .eq('id', retroId)
       .maybeSingle(),
-    supabase.rpc('board_cards', { p_retro_id: retroId }),
+    readThemedCards((name) => supabase.rpc(name, { p_retro_id: retroId })),
   ])
   if (!retroResult.data) return null
   const {

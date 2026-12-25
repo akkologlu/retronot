@@ -2,65 +2,40 @@
 
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { usePathname } from 'next/navigation'
-import { shouldAsk, useNotificationQuestion } from '@/hooks/use-notification-question'
+import { offeredParts } from '@/lib/engagement/offered'
 import { createClient } from '@/lib/supabase/client'
-import { NEWS, SEEN_KEY } from '@/lib/whats-new'
+import { NEWS, SEEN_KEY, type Feature } from '@/lib/whats-new'
 import { withTimeout } from '@/lib/with-timeout'
 
 // Most visits have no news, and need none of this.
 const WhatsNewDialog = dynamic(() => import('./whats-new-dialog').then((m) => m.WhatsNewDialog), { ssr: false })
 
-/** Without an answer by then the news come without the question; the small one asks on a later visit. */
+/** Without an answer by then the news wait for another visit. */
 const ASK_MS = 4_000
 
-interface WhatsNewProps {
-  userId: string
-  /** Null where notifications are not set up. */
-  publicKey: string | null
-}
-
 /** Rendered only for accounts that have not seen the news yet: see hasNews(). */
-export function WhatsNew({ userId, publicKey }: WhatsNewProps) {
-  const pathname = usePathname()
-  const [state, setState] = useState<'waiting' | 'news' | 'question' | 'done'>('waiting')
-  const { enabling, enable, later } = useNotificationQuestion(userId)
+export function WhatsNew() {
+  const [features, setFeatures] = useState<readonly Feature[]>([])
 
   useEffect(() => {
-    if (state !== 'waiting') return
     let left = false
-    // Settings has its own switch.
-    const question = publicKey && pathname !== '/settings' ? withTimeout(shouldAsk(userId, publicKey), ASK_MS) : Promise.resolve(false)
-    question
-      .catch(() => false)
-      .then((ask) => {
-        if (!left) setState(ask ? 'question' : 'news')
+    withTimeout(offeredParts(createClient()), ASK_MS)
+      .then((parts) => {
+        if (!left) setFeatures(NEWS.features.filter(({ scene }) => parts.has(scene)))
       })
+      .catch(() => {})
     return () => {
       left = true
     }
-  }, [state, pathname, userId, publicKey])
+  }, [])
 
   const finish = () => {
-    setState('done')
+    setFeatures([])
     // When this fails, the news come once more on the next visit.
     void createClient()
       .auth.updateUser({ data: { [SEEN_KEY]: NEWS.id } })
       .catch(() => {})
   }
 
-  if (state !== 'news' && state !== 'question') return null
-
-  return (
-    <WhatsNewDialog
-      features={NEWS.features.filter((feature) => publicKey || feature.scene !== 'notify')}
-      asks={state === 'question'}
-      enabling={enabling}
-      onEnable={() => void enable(publicKey!, finish)}
-      onClose={() => {
-        if (state === 'question') later()
-        finish()
-      }}
-    />
-  )
+  return features.length ? <WhatsNewDialog features={features} onClose={finish} /> : null
 }
