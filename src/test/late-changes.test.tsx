@@ -26,7 +26,7 @@ vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null 
 // Dragging does not exist in jsdom: the test calls what a drop calls.
 vi.mock('react-dnd', () => ({
   DndProvider: ({ children }: { children: React.ReactNode }) => children,
-  useDrag: () => [{ isDragging: false }, () => {}],
+  useDrag: () => [{ isDragging: false }, () => {}, () => {}],
   useDrop: (spec: () => never, [target]: string[]) => { h.drops.set(target, spec()); return [{ isOver: false }, () => {}] },
 }))
 vi.mock('react-dnd-multi-backend', () => ({ MultiBackend: {}, TouchTransition: {}, MouseTransition: {}, Preview: () => null, usePreview: () => ({ display: false }) }))

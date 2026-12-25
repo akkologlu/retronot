@@ -23,6 +23,7 @@ Each open retro uses one private channel, `retro:<id>` (`src/lib/realtime/retro-
 |---|---|---|
 | changed rows | Postgres Changes | the rules of each table, for every row and listener |
 | typing, announced cards and votes, the card under discussion | Broadcast | `073`, when somebody joins |
+| moods, polls and reactions (event `engagement`) | Broadcast | `073`, when somebody joins |
 | who is online | Presence | `073`, when somebody joins |
 
 `073` adds two rules to `realtime.messages`, one for listening and one for sending. They let in
@@ -39,6 +40,39 @@ name of somebody else: Realtime does not say who sent it. So a message only chan
 moment. Rows decide about cards, votes, the phase and the moderator, and the database decides who
 may change them (`068`). An announced discussion card that no row confirms is looked up after 3.5 s.
 Messages contain no card text and no author; keep it that way.
+
+### The event `engagement`
+
+`src/lib/engagement/sync.ts` checks these messages and `outbox.ts` sends them, several in one
+(`{ messages: [...] }`). They are hints: something changed, read it. None carries a number, or says who:
+
+| `kind` | Content | What a page does with it |
+|---|---|---|
+| `mood` | nothing: somebody checked in | in the lobby: reads the check-in |
+| `answers` | nothing: somebody answered the poll | reads the polls |
+| `polls` | nothing: a poll started or closed | reads the polls, at once |
+| `card` | the id of the card whose reactions changed | reads the reactions of that card |
+| `live` | what one person clicked within 0.3 s, at most three of ten reactions | lets them float over the screen once; nothing is stored |
+
+**Totals come only from the database**: from `playful_state()` (`080`), and from the answer to one's own click.
+Whatever a message claims beyond the table is ignored, so a made-up one changes no total, neither saved nor
+shown. It can make a page read once more, and not as often as it likes: hints are collected for a moment and
+answered with one request for everything that is wanted, 2 to 6 seconds apart depending on how many people
+are there (at least 1 second when a poll starts or closes). A read names the cards it is about; the whole board
+is never read because of a reaction. Reactions that float over the screen are the exception: they are nothing but the message.
+
+**How much is sent.** The limit of the Supabase plan is for the whole project (100 messages a second on Free).
+A broadcast counts once for sending and once for each page it reaches. So a page waits 0.3 seconds and longer
+in a larger group, sends everything together, waits while others send, and leaves out hints that somebody
+else has already given. All pages of a retro together aim at 20 counted messages a second. **That is a rule of
+the page, not of the server**: a changed client can send more. So each page also limits what it shows (12 live
+reactions at a time, 8 waiting) and drops the rest, and everybody can switch them off.
+
+**Live reactions are off** unless the application is built with `NEXT_PUBLIC_LIVE_REACTIONS=on` (exactly `on`;
+changing it needs a new build). Without it there is no button and no setting, arriving ones are ignored, and
+the privacy pages and the "What's new" window do not mention them. The reason: writing and voting alone can
+pass 100 a second when 15 or 20 people do it at once, so there is no room that can be promised to them. The other
+parts keep their data in the database and do not depend on this setting.
 
 ### When access ends
 

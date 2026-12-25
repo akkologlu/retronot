@@ -70,6 +70,31 @@ beforeEach(() => {
   db.deleted = { data: [{ id: CARD_ID }], error: null }
 })
 
+describe('createCard with a design', () => {
+  const NO_COLUMN = { data: null, error: { message: 'no such column', code: 'PGRST204' } }
+  const payloads = () => db.queries.flatMap((q) => q.calls.filter(([m]) => m === 'insert').map(([, a]) => a[0] as Record<string, unknown>))
+
+  it('saves a known design with the card and returns it to its author', async () => {
+    const result = await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, 'on_fire')
+    expect(payloads()).toEqual([expect.objectContaining({ id: CARD_ID, theme: 'on_fire' })])
+    expect(result).toMatchObject({ card: { id: CARD_ID, theme: 'on_fire' } })
+  })
+  it.each(['classic', 'nonsense', 'constructor', '', undefined])('does not send %s', async (theme) => {
+    await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, theme)
+    expect(payloads()[0]).not.toHaveProperty('theme')
+  })
+  it('saves the card without it in a database that has no designs yet', async () => {
+    db.insert = NO_COLUMN
+    await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, 'on_fire')
+    expect(payloads().map((p) => p.theme)).toEqual(['on_fire', undefined])
+  })
+  it('does not try again after another error', async () => {
+    db.insert = { data: null, error: { message: 'check', code: '23514' } }
+    expect(await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, 'on_fire')).toHaveProperty('error')
+    expect(payloads()).toHaveLength(1)
+  })
+})
+
 describe('createCard', () => {
   it('keeps the three-argument form: the database assigns the id', async () => {
     const result = await createCard(RETRO, 'Ship smaller PRs', 'Start')

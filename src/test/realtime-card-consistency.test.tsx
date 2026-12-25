@@ -187,7 +187,7 @@ class FakeSupabase {
   auth = { getUser: vi.fn(async () => ({ data: { user: { id: ME } } })) }
   removeChannel = vi.fn(async () => 'ok')
   rpc = vi.fn((name: string, args?: { p_retro_id: string }, options?: { count?: string; head?: boolean }) =>
-    name === 'board_cards'
+    name.startsWith('board_cards')
       ? new FakeQuery(this, 'retro_cards', asBoardCard(ME, this.db.retros)).select('*', options).eq('retro_id', args!.p_retro_id)
       : Promise.resolve({ data: null, error: null }))
   channel(name: string) {

@@ -320,7 +320,9 @@ test.describe.serial('Retro smoke (3 users)', () => {
       .from('retro_participants')
       .select('id, user_id, joined_at')
       .eq('retro_id', retroA)
-      .order('joined_at')
+    // As the sidebar sorts them: a page knows milliseconds, the database microseconds.
+    // Two people who joined within the same millisecond can stand the other way round there.
+    order!.sort((a, b) => Date.parse(a.joined_at!) - Date.parse(b.joined_at!) || a.id.localeCompare(b.id))
     const transferTo = async (from: Page, to: UserKey) => {
       const row = sidebar(from).locator('.group').nth(order!.findIndex(p => p.user_id === userIds[to]))
       await row.hover()

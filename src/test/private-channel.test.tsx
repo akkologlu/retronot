@@ -42,7 +42,7 @@ beforeEach(() => {
   rows = { retros: [retro()], retro_participants: [participant(ME), participant(OTHER)], board_cards: [card()], retro_groups: [], retro_votes: [], action_items: [] }
   reads = []
   vi.stubGlobal('fetch', async (input: string | URL | Request) => {
-    const table = new URL(input instanceof Request ? input.url : String(input)).pathname.split('/').pop()!
+    const table = new URL(input instanceof Request ? input.url : String(input)).pathname.split('/').pop()!.replace('board_cards_themed', 'board_cards')
     reads.push(table)
     const list = rows[table] ?? []
     return new Response(JSON.stringify(table === 'retros' ? list[0] : list), { status: 200, headers: { 'content-type': 'application/json', 'content-range': `0-${list.length}/${list.length}` } })
