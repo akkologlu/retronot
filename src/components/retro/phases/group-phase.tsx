@@ -12,9 +12,8 @@ import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/supabase'
 import { toast } from 'sonner'
 import { memo, useCallback, useMemo, useState, useRef, useEffect } from 'react'
-import { TEMPLATE_COLUMNS } from '@/lib/constants'
+import { columnNames } from '@/lib/retro-columns'
 import { PhaseControls } from '@/components/retro/phase-controls'
-import { parseRetroConfig } from '@/lib/schemas'
 import { refusalText } from '@/lib/refusal'
 import { useDrawingTime } from '@/lib/engagement/reveal'
 
@@ -172,11 +171,7 @@ export default function GroupPhase() {
 
   const isOwner = userId && retro && (retro.moderator_id ?? retro.created_by) === userId
 
-  const columns = useMemo(() => {
-    if (!retro) return []
-    const config = parseRetroConfig(retro.config)
-    return TEMPLATE_COLUMNS[retro.template_type] || config.customColumns || ['Column 1', 'Column 2', 'Column 3']
-  }, [retro])
+  const columns = useMemo(() => (retro ? columnNames(retro) : []), [retro])
 
   // Atomically dissolve via RPC: DB checks card count under a lock, preventing
   // the race where two clients concurrently drag the last card out of a group.

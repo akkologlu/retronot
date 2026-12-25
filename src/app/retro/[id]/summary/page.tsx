@@ -12,34 +12,23 @@ import { toast } from 'sonner'
 import { DesignedPanel } from '@/components/retro/engagement/card-design'
 import { CardReactions } from '@/components/retro/engagement/card-reactions'
 import { TeamPulse } from '@/components/retro/engagement/team-pulse'
-import { TEMPLATE_COLUMNS, COLUMN_COLORS } from '@/lib/constants'
+import { useEngagementStore } from '@/lib/engagement/store'
+import { intoColumns } from '@/lib/retro-columns'
 import { parseRetroConfig } from '@/lib/schemas'
+import { cn } from '@/lib/utils'
+import { savePdf, savePicture } from '@/lib/summary-files'
+
+/** Longest wait for reactions and their drawings, if somebody saves a file right after opening the page. */
+const READY_MS = 2_000
 
 export default function SummaryPage() {
   const { retro, cards, votes, actionItems, groups } = useRetroStore()
   const router = useRouter()
-  const [isExporting, setIsExporting] = useState(false)
-  const [isSavingImage, setIsSavingImage] = useState(false)
-  const [isCapturing, setIsCapturing] = useState(false)
+  const [saving, setSaving] = useState<'pdf' | 'image' | null>(null)
+  const isSaving = useRef(false) // the state alone lets a second click through until React has drawn it
+  const [capturing, setCapturing] = useState<'pdf' | 'image' | null>(null)
+  const isCapturing = capturing !== null
   const contentRef = useRef<HTMLDivElement>(null)
-
-  // Process data to display in columns
-  const columns = useMemo(() => {
-    if (retro?.config && typeof retro.config === 'object' && 'columns' in retro.config) {
-      return (retro.config as { columns: { id: string; name: string; color: string }[] }).columns
-    }
-    
-    // Fallback to template columns
-    if (retro?.template_type && retro.template_type in TEMPLATE_COLUMNS) {
-      return TEMPLATE_COLUMNS[retro.template_type].map(name => ({
-        id: name,
-        name: name,
-        color: COLUMN_COLORS[name] || '#6B7280' // Default gray
-      }))
-    }
-
-    return []
-  }, [retro])
 
   const carriedItems = actionItems.filter(item => item.carried_over_from)
 
@@ -50,123 +39,76 @@ export default function SummaryPage() {
     return new Map((review?.items ?? []).map(item => [item.id, item.cardContent]))
   }, [retro?.config])
 
-  const processedItems = useMemo(() => {
-    const items: { type: 'single' | 'group', id: string, cards: typeof cards, voteCount: number, column: string }[] = []
-    const processedCardIds = new Set<string>()
+  const columns = useMemo(() => {
+    if (!retro) return []
+    const votesOf = new Map<string, number>()
+    votes.forEach(v => votesOf.set(v.card_id, (votesOf.get(v.card_id) ?? 0) + 1))
 
-    // Process groups first
-    groups.forEach(group => {
-      const groupCards = cards.filter(c => c.group_id === group.id)
-      if (groupCards.length > 0) {
-        const groupVoteCount = groupCards.reduce((acc, card) => {
-          return acc + votes.filter(v => v.card_id === card.id).length
-        }, 0)
-        
-        // Determine column from the first card (assuming all cards in group are in same column)
-        const column = groupCards[0].column_name
+    const inGroup = new Set<string>()
+    const together = groups.map(group => cards.filter(c => c.group_id === group.id)).filter(g => g.length > 0)
+    together.forEach(g => g.forEach(c => inGroup.add(c.id)))
 
-        items.push({
-          type: 'group',
-          id: groupCards[0].id,
-          cards: groupCards,
-          voteCount: groupVoteCount,
-          column
-        })
-        groupCards.forEach(c => processedCardIds.add(c.id))
-      }
-    })
+    const items = [...together, ...cards.filter(c => !inGroup.has(c.id)).map(c => [c])]
+      .map(itemCards => ({
+        id: itemCards[0].id,
+        cards: itemCards,
+        voteCount: itemCards.reduce((sum, c) => sum + (votesOf.get(c.id) ?? 0), 0),
+        column: itemCards[0].column_name, // the cards of a group are all in one
+      }))
+      .sort((a, b) => b.voteCount - a.voteCount)
+    return intoColumns(retro, items)
+  }, [retro, cards, votes, groups])
 
-    // Process remaining single cards
-    cards.forEach(card => {
-      if (!processedCardIds.has(card.id)) {
-        const voteCount = votes.filter(v => v.card_id === card.id).length
-        items.push({
-          type: 'single',
-          id: card.id,
-          cards: [card],
-          voteCount,
-          column: card.column_name
-        })
-      }
-    })
-
-    return items.sort((a, b) => b.voteCount - a.voteCount)
-  }, [cards, votes, groups])
+  // Written for a card that was deleted afterwards.
+  const looseActions = useMemo(() => {
+    const ids = new Set(cards.map(c => c.id))
+    return actionItems.filter(ai => !ai.carried_over_from && !(ai.card_id && ids.has(ai.card_id)))
+  }, [actionItems, cards])
 
   // Expand the (normally scroll-clipped) columns to their natural full size
   // so the export captures everything, not just what fits on screen.
-  const expandForCapture = () => new Promise<void>(resolve => {
+  const expandForCapture = async (what: 'pdf' | 'image') => {
+    const until = Date.now() + READY_MS
+    const waiting = () => {
+      const { reactionsOffered, reactions } = useEngagementStore.getState()
+      return (reactionsOffered && !reactions) || !!contentRef.current?.querySelector('[data-loading]')
+    }
+    const ready = async () => {
+      while (waiting() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    await ready()
     // Two frames alone may pass before React has drawn it, and then the file
     // shows cut columns and which reactions the person who made it chose.
-    flushSync(() => setIsCapturing(true))
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  })
+    flushSync(() => setCapturing(what))
+    await ready() // a file shows reactions that the page keeps behind a button
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  }
 
-  const handleExportPDF = async () => {
-    if (!contentRef.current) return
-    setIsExporting(true)
+  const fileName = (ending: string) => `retro-summary-${new Date().toISOString().split('T')[0]}.${ending}`
+
+  const save = async (what: 'pdf' | 'image') => {
+    if (!contentRef.current || isSaving.current) return
+    isSaving.current = true
+    setSaving(what)
 
     try {
-      const [{ toPng }, { default: jsPDF }] = await Promise.all([
-        import('html-to-image'),
-        import('jspdf'),
-      ])
-
-      await expandForCapture()
-
-      const dataUrl = await toPng(contentRef.current, {
-        cacheBust: true,
-        backgroundColor: '#ffffff',
-        style: {
-          // Ensure the captured element has a white background
-          backgroundColor: '#ffffff',
-        }
-      })
-
-      const pdf = new jsPDF({
-        orientation: 'landscape',
-        unit: 'px',
-        format: [contentRef.current.scrollWidth, contentRef.current.scrollHeight]
-      })
-
-      pdf.addImage(dataUrl, 'PNG', 0, 0, contentRef.current.scrollWidth, contentRef.current.scrollHeight)
-      pdf.save(`retro-summary-${new Date().toISOString().split('T')[0]}.pdf`)
+      await expandForCapture(what)
+      if (what === 'pdf') await savePdf(contentRef.current, retro?.name ?? '', fileName('pdf'), () => setCapturing(null))
+      else await savePicture(contentRef.current, fileName('png'))
     } catch {
-      toast.error('Failed to export PDF')
+      toast.error(what === 'pdf' ? 'Failed to export PDF' : 'Failed to save image')
     } finally {
-      setIsCapturing(false)
-      setIsExporting(false)
+      isSaving.current = false
+      setCapturing(null)
+      setSaving(null)
     }
   }
 
-  const handleSaveImage = async () => {
-    if (!contentRef.current) return
-    setIsSavingImage(true)
-
-    try {
-      const { toPng } = await import('html-to-image')
-
-      await expandForCapture()
-
-      const dataUrl = await toPng(contentRef.current, {
-        cacheBust: true,
-        backgroundColor: '#ffffff',
-        style: {
-          backgroundColor: '#ffffff',
-        }
-      })
-
-      const link = document.createElement('a')
-      link.download = `retro-summary-${new Date().toISOString().split('T')[0]}.png`
-      link.href = dataUrl
-      link.click()
-    } catch {
-      toast.error('Failed to save image')
-    } finally {
-      setIsCapturing(false)
-      setIsSavingImage(false)
-    }
-  }
+  // The names data-file are for the PDF: see summary-files.ts.
+  const columnClass = `w-80 flex flex-col bg-muted/30 rounded-lg p-4 border ${isCapturing ? 'h-auto' : 'h-full'}`
+  const listClass = `flex-1 space-y-4 pr-2 ${isCapturing ? 'h-auto' : 'overflow-x-hidden overflow-y-auto thin-scrollbar'}`
+  const cardClass = capturing === 'pdf' ? 'py-0' : '' // paper is short
+  const actionClass = 'text-xs bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-100 p-2 rounded border border-green-100 dark:border-green-900 break-words'
 
   if (!retro) {
     // ... existing loading
@@ -186,13 +128,13 @@ export default function SummaryPage() {
             <LayoutDashboard className="mr-2 h-4 w-4" />
             Back to Dashboard
           </Button>
-          <Button variant="outline" onClick={handleSaveImage} disabled={isSavingImage}>
-            <ImageIcon className={`mr-2 h-4 w-4 ${isSavingImage ? 'animate-pulse' : ''}`} />
-            {isSavingImage ? 'Saving...' : 'Save as Image'}
+          <Button variant="outline" onClick={() => save('image')} disabled={saving !== null} aria-busy={saving === 'image'}>
+            <ImageIcon className={`mr-2 h-4 w-4 ${saving === 'image' ? 'animate-pulse' : ''}`} />
+            {saving === 'image' ? 'Saving...' : 'Save as Image'}
           </Button>
-          <Button variant="outline" onClick={handleExportPDF} disabled={isExporting}>
-            <Download className={`mr-2 h-4 w-4 ${isExporting ? 'animate-bounce' : ''}`} />
-            {isExporting ? 'Exporting...' : 'Export PDF'}
+          <Button variant="outline" onClick={() => save('pdf')} disabled={saving !== null} aria-busy={saving === 'pdf'}>
+            <Download className={`mr-2 h-4 w-4 ${saving === 'pdf' ? 'animate-bounce' : ''}`} />
+            {saving === 'pdf' ? 'Exporting...' : 'Export PDF'}
           </Button>
         </div>
       </div>
@@ -200,15 +142,15 @@ export default function SummaryPage() {
       <div className="flex-1 overflow-x-auto">
         <div ref={contentRef} className={`flex gap-6 min-w-max w-fit pb-4 p-1 ${isCapturing ? 'h-auto' : 'h-full'}`}> {/* Added p-1 to prevent shadow clipping */}
           {carriedItems.length > 0 && (
-            <div className={`w-80 flex flex-col bg-muted/30 rounded-lg p-4 border ${isCapturing ? 'h-auto' : 'h-full'}`}>
-              <div className="font-semibold mb-4 px-2 py-1 rounded w-fit bg-blue-500/10 text-blue-600 dark:text-blue-400">
+            <div data-file="column" className={columnClass}>
+              <div data-file="heading" className="font-semibold mb-4 px-2 py-1 rounded w-fit bg-blue-500/10 text-blue-600 dark:text-blue-400">
                 Carried over
               </div>
-              <div className={`flex-1 space-y-4 overflow-x-hidden pr-2 ${isCapturing ? 'overflow-visible h-auto' : 'overflow-y-auto thin-scrollbar'}`}>
+              <div data-file="list" className={listClass}>
                 {carriedItems.map(item => {
                   const sourceCard = item.carried_over_from ? carriedSourceCard.get(item.carried_over_from) : null
                   return (
-                    <Card key={item.id} data-testid="carried-summary-item" className="shadow-sm mt-2">
+                    <Card key={item.id} data-testid="carried-summary-item" className={cn('shadow-sm mt-2', cardClass)}>
                       <CardContent className="p-4 space-y-3">
                         {sourceCard && (
                           <p className="text-sm leading-relaxed break-words">{sourceCard}</p>
@@ -218,7 +160,7 @@ export default function SummaryPage() {
                             <CheckCircle2 className="w-3 h-3" />
                             Action Item
                           </div>
-                          <div className="text-xs bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-100 p-2 rounded border border-green-100 dark:border-green-900 break-words">
+                          <div className={actionClass}>
                             {item.content}
                             {item.due_date && <span className="block mt-1 opacity-70">Due {item.due_date}</span>}
                           </div>
@@ -231,25 +173,24 @@ export default function SummaryPage() {
             </div>
           )}
           {columns.map((column) => {
-            const columnItems = processedItems.filter(item => item.column === column.id)
-
             return (
-              <div key={column.id} className={`w-80 flex flex-col bg-muted/30 rounded-lg p-4 border ${isCapturing ? 'h-auto' : 'h-full'}`}>
+              <div key={column.id} data-file="column" className={columnClass}>
                 <div
+                  data-file="heading"
                   className="font-semibold mb-4 px-2 py-1 rounded w-fit"
                   style={{ backgroundColor: `${column.color}20`, color: column.color }}
                 >
                   {column.name}
                 </div>
 
-                <div className={`flex-1 space-y-4 overflow-x-hidden pr-2 ${isCapturing ? 'overflow-visible h-auto' : 'overflow-y-auto thin-scrollbar'}`}>
-                  {columnItems.map((item) => {
+                <div data-file="list" className={listClass}>
+                  {column.items.map((item) => {
                     // Get action items for this item (group or single)
                     const itemCardIds = new Set(item.cards.map(c => c.id))
                     const itemActionItems = actionItems.filter(ai => ai.card_id && itemCardIds.has(ai.card_id))
 
                     return (
-                      <Card key={item.id} className="shadow-sm hover:shadow-md transition-shadow relative overflow-visible mt-2">
+                      <Card key={item.id} className={cn('shadow-sm hover:shadow-md transition-shadow relative overflow-visible mt-2', cardClass)}>
                         <CardContent className="p-4 pt-6 space-y-3">
                           {/* Votes - Top Center Dots */}
                           {item.voteCount > 0 && (
@@ -266,7 +207,7 @@ export default function SummaryPage() {
                           {/* Content */}
                           <div className="space-y-2">
                             {item.cards.map(card => (
-                              <DesignedPanel key={card.id} card={card}>
+                              <DesignedPanel key={card.id} card={card} data-file="part">
                                 <p className="text-sm leading-relaxed break-words">{card.content}</p>
                                 <CardReactions cardId={card.id} readOnly forSharing={isCapturing} className="mt-2" />
                               </DesignedPanel>
@@ -282,7 +223,7 @@ export default function SummaryPage() {
                               </div>
                               <ul className="space-y-1">
                                 {itemActionItems.map(ai => (
-                                  <li key={ai.id} className="text-xs bg-green-50 dark:bg-green-950 text-green-900 dark:text-green-100 p-2 rounded border border-green-100 dark:border-green-900 break-words">
+                                  <li key={ai.id} data-file="part" className={actionClass}>
                                     {ai.content}
                                   </li>
                                 ))}
@@ -294,7 +235,7 @@ export default function SummaryPage() {
                     )
                   })}
                   
-                  {columnItems.length === 0 && (
+                  {column.items.length === 0 && (
                     <div className="text-center text-muted-foreground text-sm italic py-8">
                       No cards
                     </div>
@@ -303,6 +244,16 @@ export default function SummaryPage() {
               </div>
             )
           })}
+          {looseActions.length > 0 && (
+            <div data-file="column" className={columnClass}>
+              <div data-file="heading" className="font-semibold mb-4 px-2 py-1 rounded w-fit bg-green-500/10 text-green-700 dark:text-green-400">
+                Other action items
+              </div>
+              <div data-file="list" className={listClass}>
+                {looseActions.map(ai => <div key={ai.id} className={actionClass}>{ai.content}</div>)}
+              </div>
+            </div>
+          )}
           <TeamPulse capturing={isCapturing} />
         </div>
       </div>
