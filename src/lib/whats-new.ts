@@ -9,7 +9,7 @@ export const NEWS = {
   title: 'Make your retros more fun!',
   lead: 'Small, optional extras for your next retrospective.',
   /** When it goes live. Accounts made later know nothing else, so nothing is new to them. */
-  since: '2026-12-31T00:00:00Z',
+  since: '2026-12-25T17:00:00Z',
   features: [
     { scene: 'mood', title: 'Mood check-in', text: 'Answer “How did this sprint feel?” before you start. Results are shown only when at least three people respond.' },
     { scene: 'designs', title: 'Card moods', text: 'Pick one of eight looks for a card. Everyone sees it when writing ends.' },
