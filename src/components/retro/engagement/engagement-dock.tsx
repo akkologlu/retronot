@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useState, useSyncExternalStore } from 'react'
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { BarChart3, Heart, SlidersHorizontal, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -37,15 +37,20 @@ export const BesideSidebar = () => <div id="beside-sidebar" className="contents"
  * The playful controls of a running retro, in one place: in the sidebar, or in a
  * bar under the board where the sidebar is a drawer. Never on top of the board.
  */
-export function EngagementDock({ place }: { place: 'sidebar' | 'bar' }) {
+export function EngagementDock({ place, lead }: {
+  place: 'sidebar' | 'bar'
+  /** First in the bar, which is there in every phase because of it. */
+  lead?: ReactNode
+}) {
   const wide = useIsWide()
   const phase = useRetroStore((s) => s.retro?.phase)
   const archived = useRetroStore((s) => !!s.retro?.archived_at)
-  if (wide !== (place === 'sidebar') || !phase || phase === 'lobby' || phase === 'summary' || archived) return null
-  return <Dock place={place} />
+  if (wide !== (place === 'sidebar') || !phase) return null
+  if (phase === 'lobby' || phase === 'summary' || archived) return lead ? <div className="flex shrink-0 justify-center border-t bg-background p-1">{lead}</div> : null
+  return <Dock place={place} lead={lead} />
 }
 
-function Dock({ place }: { place: 'sidebar' | 'bar' }) {
+function Dock({ place, lead }: { place: 'sidebar' | 'bar'; lead?: ReactNode }) {
   const retroId = useRetroStore((s) => s.retro!.id)
   const isModerator = useRetroStore((s) => !!s.userId && (s.retro!.moderator_id ?? s.retro!.created_by) === s.userId)
   const polls = useEngagementStore((s) => s.polls)
@@ -98,7 +103,8 @@ function Dock({ place }: { place: 'sidebar' | 'bar' }) {
           <MoodGlance mood={mood} />
         </section>
       )}
-      <div className={cn('flex items-center gap-0.5 p-1', inBar && 'pr-20')} role="group" aria-label="Reactions and polls">
+      <div className={cn('flex items-center gap-0.5 p-1', inBar && 'justify-around')} role="group" aria-label="Reactions and polls">
+        {lead}
         {liveReactionsOn() && <LivePicker />}
         {polls && (poll || isModerator) && (
           <DockButton

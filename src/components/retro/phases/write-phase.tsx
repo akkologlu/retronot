@@ -329,10 +329,10 @@ export default function WritePhase() {
   }
 
   return (
-    <div className="flex h-full flex-col p-6">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="flex h-full flex-col p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
         <div className="flex items-center gap-4">
-          <h2 className="text-2xl font-bold">Write Phase</h2>
+          <h2 className="whitespace-nowrap text-xl font-bold sm:text-2xl">Write Phase</h2>
           {config.phaseTimers?.write && retro.phase_started_at && (
             <PhaseTimer
               durationMinutes={config.phaseTimers.write}

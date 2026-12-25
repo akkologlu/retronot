@@ -6,10 +6,11 @@ import { Card, CardContent } from '@/components/ui/card'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { motion } from 'framer-motion'
-import { Minus, Plus, ThumbsUp } from 'lucide-react'
+import { Minus, Plus } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { DesignedPanel } from '@/components/retro/engagement/card-design'
 import { CardReactions } from '@/components/retro/engagement/card-reactions'
+import { VoteTotal } from '@/components/retro/vote-total'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { deleteVote, saveVote } from '@/lib/votes'
 import { parseRetroConfig } from '@/lib/schemas'
@@ -157,13 +158,14 @@ export default function VotePhase() {
     const canRemove = myCount > 0
 
     return (
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5" role="group" aria-label="Your votes">
+        <span className="mr-0.5 text-xs text-muted-foreground" aria-hidden="true">Yours</span>
         <button
           onClick={() => handleRemoveVote(targetId, isGroup)}
           disabled={!canRemove}
           aria-label="Remove a vote"
           title="Remove a vote"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-30"
+          className="flex h-7 w-7 shrink-0 pointer-coarse:h-10 pointer-coarse:w-10 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-30"
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
@@ -184,7 +186,7 @@ export default function VotePhase() {
           disabled={!canVote}
           aria-label="Add a vote"
           title={canVote ? "Add a vote" : "No votes remaining"}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/30 text-primary transition-colors hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:border-border disabled:text-muted-foreground disabled:opacity-40"
+          className="flex h-7 w-7 shrink-0 pointer-coarse:h-10 pointer-coarse:w-10 items-center justify-center rounded-full border border-primary/30 text-primary transition-colors hover:bg-primary hover:text-primary-foreground disabled:pointer-events-none disabled:border-border disabled:text-muted-foreground disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -195,11 +197,11 @@ export default function VotePhase() {
   const config = parseRetroConfig(retro?.config)
 
   return (
-    <div className="flex h-full flex-col p-6">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="flex h-full flex-col p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
         <div>
           <div className="flex items-center gap-4">
-            <h2 className="text-2xl font-bold">Voting Phase</h2>
+            <h2 className="whitespace-nowrap text-xl font-bold sm:text-2xl">Voting Phase</h2>
             {config.phaseTimers?.vote && retro?.phase_started_at && (
               <PhaseTimer
                 durationMinutes={config.phaseTimers.vote}
@@ -256,11 +258,8 @@ export default function VotePhase() {
                     </DesignedPanel>
                   ))}
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t pt-3">
-                  <div className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1">
-                    <ThumbsUp className="h-3 w-3 text-primary" />
-                    <span className="text-xs font-medium text-primary">{totalCount}</span>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+                  <VoteTotal count={totalCount} />
                   {renderVoteControl(group.id, true)}
                 </div>
               </CardContent>
@@ -284,11 +283,8 @@ export default function VotePhase() {
                   {card.content}
                   <CardReactions cardId={card.id} className="mt-3" />
                 </DesignedPanel>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1">
-                    <ThumbsUp className="h-3 w-3 text-primary" />
-                    <span className="text-xs font-medium text-primary">{totalCount}</span>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+                  <VoteTotal count={totalCount} />
                   {renderVoteControl(card.id)}
                 </div>
               </CardContent>

@@ -14,6 +14,7 @@ import { setDiscussionCard, revealCardAuthor } from '@/app/actions/retro'
 import { DesignedPanel } from '@/components/retro/engagement/card-design'
 import { CardReactions } from '@/components/retro/engagement/card-reactions'
 import { playDesigns } from '@/lib/engagement/reveal'
+import { VoteTotal } from '@/components/retro/vote-total'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { motion } from 'framer-motion'
 import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
@@ -277,17 +278,23 @@ export default function DiscussPhase() {
   const relevantActionItems = actionItems.filter(item => item.card_id && activeCardIds.has(item.card_id))
   const participantOptions = (shownParticipants(retro, participants) as ParticipantWithUser[]).filter(p => p.user_id)
 
+  // On a phone the whole page scrolls and the buttons stay at its bottom; from there on only the cards do.
   return (
-    <div className="flex h-full flex-col items-center p-6 max-w-4xl mx-auto w-full">
-      <div className="flex items-center justify-between w-full mb-8 shrink-0">
-        <div className="flex items-center gap-3">
-          <h2 className="text-3xl font-bold">Discussion Phase</h2>
+    <div className="flex min-h-full flex-col items-center px-4 pt-4 max-w-4xl mx-auto w-full sm:h-full sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 w-full mb-4 sm:mb-8 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-3">
+          <h2 className="whitespace-nowrap text-xl font-bold sm:text-3xl">Discussion Phase</h2>
           <PhaseControls retro={retro} isModerator={!!isModerator} showNext={false} size="sm" />
         </div>
-        <div className="text-muted-foreground">Topic {safeActiveIndex + 1} of {discussionItems.length}</div>
+        <div className="flex w-full items-center gap-3 sm:w-64">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+            <div className="h-full origin-left rounded-full bg-primary transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${(safeActiveIndex + 1) / discussionItems.length})` }} />
+          </div>
+          <div className="whitespace-nowrap text-sm tabular-nums text-muted-foreground sm:text-base">Topic {safeActiveIndex + 1} of {discussionItems.length}</div>
+        </div>
       </div>
 
-      <div className="w-full max-w-2xl flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+      <div className="w-full max-w-2xl sm:min-h-0 sm:overflow-y-auto sm:overflow-x-hidden">
         <motion.div
           key={activeItem.id}
           initial={{ opacity: 0 }}
@@ -327,15 +334,13 @@ export default function DiscussPhase() {
                           Reveal as me
                         </Button>
                       )}
-                      <div className="flex items-center gap-1 bg-primary/10 px-2 py-0.5 rounded-full">
-                        <span className="text-xs font-medium text-primary">{cardVoteCount} votes</span>
-                      </div>
+                      <VoteTotal count={cardVoteCount} />
                     </div>
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="p-6">
+                <CardContent className="p-4 sm:p-6">
                   <DesignedPanel card={card} large>
-                    <p className="text-2xl font-medium leading-relaxed">{card.content}</p>
+                    <p className="text-xl font-medium leading-relaxed sm:text-2xl">{card.content}</p>
                     <CardReactions cardId={card.id} className="mt-4" />
                   </DesignedPanel>
                 </CardContent>
@@ -343,14 +348,14 @@ export default function DiscussPhase() {
             )
           })}
           {activeItem.type === 'group' && (
-            <div className="text-center text-sm text-muted-foreground mt-2">Group Total: {activeItem.voteCount} votes</div>
+            <div className="text-center text-sm text-muted-foreground mt-2">Group Total: {activeItem.voteCount} {activeItem.voteCount === 1 ? 'vote' : 'votes'}</div>
           )}
         </motion.div>
       </div>
 
-      <div className="w-full max-w-2xl mt-8 shrink-0">
-        <h3 className="text-xl font-semibold mb-4">Action Items</h3>
-        <div className="space-y-2 mb-4">
+      <div className="w-full max-w-2xl mt-4 sm:mt-6 shrink-0">
+        <h3 className="text-lg font-semibold mb-2 sm:mb-3 sm:text-xl">Action Items</h3>
+        <div className="space-y-2 mb-3">
           {relevantActionItems.map(item => (
             <div key={item.id} className="flex items-start gap-2 bg-muted/50 p-3 rounded-md">
               <div className="flex-1 min-w-0">
@@ -427,7 +432,7 @@ export default function DiscussPhase() {
       </div>
 
       {isModerator && (
-        <div className="flex items-center gap-4 mt-8 shrink-0">
+        <div className="sticky bottom-0 -mx-4 mt-auto flex items-center justify-center gap-4 self-stretch border-t bg-background px-4 py-3 shrink-0 sm:static sm:mx-0 sm:border-0 sm:p-0 sm:pt-6">
           <Button variant="outline" size="lg" onClick={handlePrevious} disabled={safeActiveIndex === 0 || isUpdating} className="w-32">
             <ChevronLeft className="mr-2 h-4 w-4" />
             Previous
@@ -454,7 +459,7 @@ export default function DiscussPhase() {
       )}
 
       {!isModerator && (
-        <div className="mt-8 text-muted-foreground animate-pulse shrink-0">
+        <div className="mt-auto py-4 text-sm text-muted-foreground animate-pulse shrink-0 sm:pb-0 sm:pt-6 sm:text-base">
           Waiting for moderator to navigate...
         </div>
       )}

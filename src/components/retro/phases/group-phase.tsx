@@ -261,9 +261,9 @@ export default function GroupPhase() {
 
   return (
     <DndProvider backend={MultiBackend} options={HTML5toTouch}>
-      <div className="flex h-full flex-col p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-2xl font-bold">Grouping Phase</h2>
+      <div className="flex h-full flex-col p-4 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="whitespace-nowrap text-xl font-bold sm:text-2xl">Grouping Phase</h2>
           <div className="flex items-center gap-2">
             <div className="text-sm text-muted-foreground hidden sm:block">Drag cards to group · double-click to rename</div>
             {retro && <PhaseControls retro={retro} isModerator={!!isOwner} nextVariant="outline" />}
