@@ -21,8 +21,9 @@
 --     objects. It calls no application function.
 --   * It reads no application rows (users, cards, sessions, tokens, ...).
 --     The only rows it reads are configuration: whether a public avatars
---     bucket exists (storage.buckets) and which migration versions are
---     recorded (supabase_migrations.schema_migrations). Both are read through
+--     bucket exists (storage.buckets), which migration versions are recorded
+--     (supabase_migrations.schema_migrations), and whether the two hourly jobs
+--     of 076 and 079 are there (cron.job). They are read through
 --     query_to_xml() as counts, and only after the catalog shows that the
 --     current role can read the needed columns and that row level security
 --     cannot hide rows from it. Otherwise the check is UNKNOWN.
@@ -31,7 +32,7 @@
 --     runtime. Checks marked "heuristic" compare definition text; the others
 --     compare catalog structure.
 --
--- Expected state: the 029 baseline (or 001-028) followed by 030-075.
+-- Expected state: the 029 baseline (or 001-028) followed by 030-080.
 -- Keep this file in step with new migrations.
 -- ============================================================================
 
@@ -88,7 +89,12 @@ expected_tables (ord, tbl, source) AS (
     (10, 'invite_links',       '001 / 029'),
     (11, 'retro_templates',    '040'),
     (12, 'retro_presence',     '058'),
-    (13, 'team_departures',    '074')
+    (13, 'team_departures',    '074'),
+    (14, 'retro_moods',        '076'),
+    (15, 'retro_mood_results', '076'),
+    (16, 'retro_card_reactions', '078'),
+    (17, 'retro_polls',        '079'),
+    (18, 'retro_poll_answers', '079')
 ),
 
 -- nn: the application relies on NOT NULL. A nullable column is a WARN.
@@ -174,7 +180,31 @@ expected_columns (tbl, col, typ, nn) AS (
     ('team_departures', 'team_id', 'uuid', true),
     ('team_departures', 'user_id', 'uuid', true),
     ('team_departures', 'left_at', 'timestamp with time zone', true),
-    ('team_departures', 'removed_at', 'timestamp with time zone', false)
+    ('team_departures', 'removed_at', 'timestamp with time zone', false),
+    ('retro_cards', 'theme', 'text', true),
+    ('retro_moods', 'retro_id', 'uuid', true),
+    ('retro_moods', 'user_id', 'uuid', true),
+    ('retro_moods', 'mood', 'text', true),
+    ('retro_moods', 'expires_at', 'timestamp with time zone', true),
+    ('retro_mood_results', 'retro_id', 'uuid', true),
+    ('retro_mood_results', 'answered', 'integer', true),
+    ('retro_mood_results', 'counts', 'jsonb', false),
+    ('retro_card_reactions', 'card_id', 'uuid', true),
+    ('retro_card_reactions', 'user_id', 'uuid', true),
+    ('retro_card_reactions', 'reaction', 'text', true),
+    ('retro_card_reactions', 'retro_id', 'uuid', true),
+    ('retro_polls', 'id', 'uuid', true),
+    ('retro_polls', 'retro_id', 'uuid', true),
+    ('retro_polls', 'position', 'integer', true),
+    ('retro_polls', 'question', 'text', true),
+    ('retro_polls', 'options', 'text[]', true),
+    ('retro_polls', 'closed_at', 'timestamp with time zone', false),
+    ('retro_polls', 'answered', 'integer', false),
+    ('retro_polls', 'counts', 'integer[]', false),
+    ('retro_poll_answers', 'poll_id', 'uuid', true),
+    ('retro_poll_answers', 'user_id', 'uuid', true),
+    ('retro_poll_answers', 'choice', 'smallint', true),
+    ('retro_poll_answers', 'expires_at', 'timestamp with time zone', true)
 ),
 
 -- Unique keys the application or the migrations rely on.
@@ -191,6 +221,14 @@ expected_keys (id, tbl, cols, primary_only, on_conflict, name, used_by) AS (
        'Unique (retro_id, user_id) on public.retro_participants', 'upsert onConflict ''retro_id,user_id'' and join_team_via_retro'),
     ('KEY-05', 'team_departures', ARRAY['team_id', 'user_id'], true, true,
        'Primary key of public.team_departures', 'ON CONFLICT in cleanup_retro_participants_on_leave (074)'),
+    ('KEY-06', 'retro_moods', ARRAY['retro_id', 'user_id'], true, true,
+       'Primary key of public.retro_moods: one answer each', 'ON CONFLICT in set_retro_mood (076)'),
+    ('KEY-07', 'retro_mood_results', ARRAY['retro_id'], true, true,
+       'Primary key of public.retro_mood_results', 'ON CONFLICT in close_mood_check_in (076)'),
+    ('KEY-08', 'retro_card_reactions', ARRAY['card_id', 'user_id', 'reaction'], true, true,
+       'Primary key of public.retro_card_reactions: each counts once', 'ON CONFLICT in set_card_reaction (078)'),
+    ('KEY-09', 'retro_poll_answers', ARRAY['poll_id', 'user_id'], true, true,
+       'Primary key of public.retro_poll_answers: one answer each', 'ON CONFLICT in answer_poll (079)'),
     ('KEY-04', 'invite_links', ARRAY['token'], false, false,
        'Unique token on public.invite_links', 'invite lookup by token')
 ),
@@ -227,7 +265,16 @@ expected_fks (id, tbl, col, ref_tbl, ref_col, on_delete, source) AS (
     ('FK-29', 'retro_votes', 'participant_id', 'retro_participants', 'id', 'n', '074 (001 / 029: CASCADE)'),
     ('FK-30', 'retro_cards', 'participant_id', 'retro_participants', 'id', 'n', '074 (001 / 029: CASCADE)'),
     ('FK-31', 'team_departures', 'team_id', 'teams', 'id', 'c', '074'),
-    ('FK-32', 'team_departures', 'user_id', 'users', 'id', 'c', '074')
+    ('FK-32', 'team_departures', 'user_id', 'users', 'id', 'c', '074'),
+    ('FK-33', 'retro_moods', 'retro_id', 'retros', 'id', 'c', '076'),
+    ('FK-34', 'retro_moods', 'user_id', 'users', 'id', 'c', '076'),
+    ('FK-35', 'retro_mood_results', 'retro_id', 'retros', 'id', 'c', '076'),
+    ('FK-36', 'retro_card_reactions', 'card_id', 'retro_cards', 'id', 'c', '078'),
+    ('FK-37', 'retro_card_reactions', 'user_id', 'users', 'id', 'c', '078'),
+    ('FK-38', 'retro_card_reactions', 'retro_id', 'retros', 'id', 'c', '078'),
+    ('FK-39', 'retro_polls', 'retro_id', 'retros', 'id', 'c', '079'),
+    ('FK-40', 'retro_poll_answers', 'poll_id', 'retro_polls', 'id', 'c', '079'),
+    ('FK-41', 'retro_poll_answers', 'user_id', 'users', 'id', 'c', '079')
 ),
 
 -- Functions the application calls through PostgREST (named arguments, so the
@@ -342,7 +389,44 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-43', 'guard_groups', '', '', 'trigger', 'invoker', true,
        ARRAY['current_user', 'r.phase = ''group'' and r.archived_at is null', 'new is distinct from v_allowed'], false, false, '075'),
     ('FN-44', 'guard_retros_when_finished', '', '', 'trigger', 'invoker', true,
-       ARRAY['current_user', 'old.phase = ''summary''', 'v_allowed.archived_at := new.archived_at', 'new is distinct from v_allowed'], false, false, '075')
+       ARRAY['current_user', 'old.phase = ''summary''', 'v_allowed.archived_at := new.archived_at', 'new is distinct from v_allowed'], false, false, '075'),
+    -- 076 to 080. Answers are given about the caller and in total only, and totals from three answers on.
+    ('FN-45', 'retro_mood', 'uuid', 'p_retro_id uuid', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro(r.id, auth.uid())', 'm.user_id = auth.uid()', '''counts'', null', 'auth.uid() and m.expires_at > now()', 'r.id and m.expires_at > now()', 'x.answered >= 3'], true, true, '076'),
+    ('FN-46', 'set_retro_mood', 'uuid, text', 'p_retro_id uuid, p_mood text', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro', 'r.phase = ''lobby'' and r.archived_at is null', 'for share', 'still_takes_part', 'on conflict', 'expires_at = excluded.expires_at', 'm.expires_at <= clock_timestamp()'], true, true, '076'),
+    ('FN-47', 'close_mood_check_in', '', '', 'trigger', 'definer', true,
+       ARRAY['delete from public.retro_moods', 'g.expires_at > clock_timestamp()', 'takes_part_in_retro', 'sum(c.n) >= 3', 'exception when others'], false, false, '076'),
+    ('FN-48', 'set_card_theme', 'uuid, text', 'p_card_id uuid, p_theme text', 'text', 'definer', true,
+       ARRAY['c.author_id = auth.uid()', 'takes_part_in_retro', '''review'', ''write'', ''group''', 'archived_at is null', 'for share', 'still_takes_part'], true, true, '077'),
+    ('FN-49', 'card_reactions', 'uuid, uuid[]', 'p_retro_id uuid, p_card_ids uuid[]', 'TABLE(card_id uuid, counts jsonb, mine text[])', 'definer', true,
+       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', '''group'', ''vote'', ''discuss'', ''summary''', 'filter (where x.own)'], true, true, '078'),
+    ('FN-50', 'set_card_reaction', 'uuid, text, boolean', 'p_card_id uuid, p_reaction text, p_on boolean', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro', '''group'', ''vote'', ''discuss'') and r.archived_at is null', 'for share', 'still_takes_part', 'pg_advisory_xact_lock', 'on conflict do nothing', '> 5', 'filter (where x.own)'], true, true, '078'),
+    ('FN-51', 'polls_of_retro', 'uuid', 'p_retro_id uuid', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', 'p.id and a.expires_at > now()', 'a.user_id = auth.uid() and a.expires_at > now()', 'p.closed_at is not null and p.answered >= 3'], true, true, '079'),
+    ('FN-52', 'start_poll', 'uuid, uuid, text, text[]', 'p_retro_id uuid, p_poll_id uuid, p_question text, p_options text[]', 'jsonb', 'definer', true,
+       ARRAY['hold_moderated_retro', '>= 20', 'unique_violation'], true, true, '079'),
+    ('FN-53', 'close_poll', 'uuid', 'p_poll_id uuid', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro', 'hold_moderated_retro', 'finish_poll'], true, true, '079'),
+    ('FN-54', 'answer_poll', 'uuid, integer', 'p_poll_id uuid, p_choice integer', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro', 'for share', 'p.closed_at is null', 'still_takes_part', 'between 1 and v_options', 'on conflict', 'expires_at = excluded.expires_at', 'a.expires_at <= clock_timestamp()'], true, true, '079'),
+    ('FN-55', 'finish_poll', 'uuid', 'p_poll_id uuid', 'void', 'definer', true,
+       ARRAY['for update', 'a.expires_at > clock_timestamp()', 'takes_part_in_retro', 'v_answered >= 3', 'delete from public.retro_poll_answers'], false, false, '079'),
+    ('FN-56', 'hold_moderated_retro', 'uuid', 'p_retro_id uuid', 'void', 'definer', true,
+       ARRAY['coalesce(r.moderator_id, r.created_by)', 'for share', 'is distinct from auth.uid()', 'still_takes_part', 'archived_at is null'], false, false, '079'),
+    ('FN-57', 'close_polls_with_retro', '', '', 'trigger', 'definer', true,
+       ARRAY['finish_poll', 'new.phase = ''summary''', 'new.archived_at is not null', 'exception when others'], false, false, '079'),
+    ('FN-58', 'poll_options_are_valid', 'text[]', 'p_options text[]', 'boolean', 'invoker', true,
+       ARRAY['between 2 and 6', 'between 1 and 80', 'count(distinct lower(o))'], false, false, '079'),
+    ('FN-59', 'board_cards_themed', 'uuid', 'p_retro_id uuid',
+       'TABLE(id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid, author_id uuid, author_revealed boolean, created_at timestamp with time zone, theme text)', 'definer', true,
+       ARRAY['case when b.content <> '''' then c.theme end', 'from public.board_cards(p_retro_id) b'], true, true, '077'),
+    ('FN-60', 'playful_state', 'uuid, text[], uuid[]', 'p_retro_id uuid, p_parts text[], p_card_ids uuid[]', 'jsonb', 'definer', true,
+       ARRAY['if not public.takes_part_in_retro(p_retro_id, auth.uid()) then', 'public.retro_mood(p_retro_id)', 'public.polls_of_retro(p_retro_id)', 'public.card_reactions(p_retro_id, p_card_ids)'], true, true, '080'),
+    ('FN-61', 'playful_offers', '', '', 'text[]', 'invoker', true, ARRAY['to_regprocedure(x.needs) is not null'], true, true, '080'),
+    ('FN-62', 'delete_expired_moods', '', '', 'bigint', 'definer', true, ARRAY['m.expires_at <= now()', 'skip locked', 'delete from public.retro_moods'], false, false, '076'),
+    ('FN-63', 'delete_expired_poll_answers', '', '', 'bigint', 'definer', true, ARRAY['a.expires_at <= now()', 'skip locked', 'delete from public.retro_poll_answers'], false, false, '079')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -366,7 +450,9 @@ expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, sou
     ('TRG-15', 'public', 'action_items', 'guard_action_items', 'guard_action_items', true, 28, NULL, '075'),
     ('TRG-16', 'public', 'retro_cards', 'protect_cards_by_phase', 'protect_cards_by_phase', true, 28, NULL, '075'),
     ('TRG-17', 'public', 'retro_groups', 'guard_groups', 'guard_groups', true, 28, NULL, '075'),
-    ('TRG-18', 'public', 'retros', 'guard_retros_when_finished', 'guard_retros_when_finished', true, 16, NULL, '075')
+    ('TRG-18', 'public', 'retros', 'guard_retros_when_finished', 'guard_retros_when_finished', true, 16, NULL, '075'),
+    ('TRG-19', 'public', 'retros', 'close_mood_check_in', 'close_mood_check_in', false, 16, 'phase', '076'),
+    ('TRG-20', 'public', 'retros', 'close_polls_with_retro', 'close_polls_with_retro', false, 16, NULL, '079')
 ),
 
 -- Table privileges the application needs as "authenticated" (via PostgREST).
@@ -560,7 +646,8 @@ publication AS (
 -- columns, and row level security cannot hide rows from it.
 config_tables (key, nsp, tbl, cols) AS (
   VALUES ('buckets', 'storage', 'buckets', ARRAY['id', 'public']),
-         ('history', 'supabase_migrations', 'schema_migrations', ARRAY['version'])
+         ('history', 'supabase_migrations', 'schema_migrations', ARRAY['version']),
+         ('jobs', 'cron', 'job', ARRAY['jobname', 'schedule', 'command', 'active'])
 ),
 
 config_access AS (
@@ -599,7 +686,15 @@ dynamic AS (
                 count(DISTINCT substring(version FROM ''^0*(5[6-9]|6[0-2])(_|$)'')) AS recent
            FROM supabase_migrations.schema_migrations',
         false, true, '')
-    END AS history
+    END AS history,
+    (SELECT oid IS NOT NULL FROM config_access WHERE key = 'jobs') AS has_jobs,
+    CASE WHEN (SELECT oid IS NOT NULL AND blocked_reason IS NULL FROM config_access WHERE key = 'jobs') THEN
+      (xpath('/row/n/text()', query_to_xml(
+        'SELECT count(*) AS n FROM cron.job WHERE active AND schedule = ''0 * * * *'' AND (jobname, command) IN (
+           (''delete-expired-moods'', ''SELECT public.delete_expired_moods()''),
+           (''delete-expired-poll-answers'', ''SELECT public.delete_expired_poll_answers()''))',
+        false, true, '')))[1]::text
+    END AS retention_jobs
 ),
 
 -- ---------------------------------------------------------------------------
@@ -910,7 +1005,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
 
   -- retro_presence ----------------------------------------------------------------
   UNION ALL
-  SELECT CASE t.tbl WHEN 'retro_presence' THEN 'PRS-01' ELSE 'PRS-02' END, 'presence', t.tbl || ' is closed to direct access', 'required',
+  SELECT CASE t.tbl WHEN 'retro_presence' THEN 'PRS-01' WHEN 'team_departures' THEN 'PRS-02' ELSE 'PRS-' || t.ord END, 'presence', t.tbl || ' is closed to direct access', 'required',
     CASE WHEN t.oid IS NULL THEN 'FAIL'
          WHEN r.authenticated_oid IS NULL OR r.anon_oid IS NULL THEN 'UNKNOWN'
          WHEN p.auth_privs <> '' OR p.anon_privs <> '' THEN 'WARN'
@@ -938,7 +1033,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
              CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'UPDATE') THEN 'UPDATE' END,
              CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'DELETE') THEN 'DELETE' END) AS anon_privs
   ) p
-  WHERE t.tbl IN ('retro_presence', 'team_departures')
+  WHERE t.tbl IN ('retro_presence', 'team_departures') OR t.tbl IN ('retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers')
 
   -- Row level security --------------------------------------------------------------
   UNION ALL
@@ -1141,13 +1236,40 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   ) x
 
   UNION ALL
-  SELECT 'POL-04', 'policies', 'Every application table except retro_presence and team_departures has policies', 'required',
-    CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures')
+  SELECT 'KEY-10', 'keys', 'One open poll in a retro at most (079)', 'required',
+    CASE WHEN count(*) = 1 THEN 'PASS' ELSE 'FAIL' END,
+    'unique, valid index on public.retro_polls (retro_id) WHERE closed_at IS NULL',
+    CASE WHEN count(*) = 1 THEN 'found' ELSE 'missing or different' END,
+    CASE WHEN count(*) = 1 THEN '' ELSE 'Two requests at the same moment can start two polls. Apply migration 079.' END
+  FROM pg_index i JOIN pub t ON t.oid = i.indrelid AND t.tbl = 'retro_polls'
+  WHERE i.indisunique AND i.indisvalid AND i.indnkeyatts = 1
+    AND pg_get_indexdef(i.indexrelid, 1, true) = 'retro_id' AND pg_get_expr(i.indpred, i.indrelid) = '(closed_at IS NULL)'
+
+  -- pg_cron shows everybody their own jobs only: whoever applied the migrations sees these.
+  UNION ALL
+  SELECT 'KEEP-01', 'retention', 'Old answers to check-ins and polls are deleted every hour (076, 079)', 'required',
+    CASE WHEN d.retention_jobs = '2' THEN 'PASS' WHEN d.has_jobs AND d.retention_jobs IS NULL THEN 'UNKNOWN' ELSE 'FAIL' END,
+    'two active jobs of pg_cron at every full hour, delete-expired-moods and delete-expired-poll-answers',
+    CASE WHEN NOT d.has_jobs THEN 'pg_cron is not there' ELSE coalesce(d.retention_jobs || ' of 2', 'cannot be read by ' || current_user) END,
+    CASE WHEN d.retention_jobs = '2' THEN '' ELSE 'Single answers of forgotten lobbies and polls would stay longer than the privacy policy says. Run this as the role that applies migrations; then apply 076 and 079 again.' END
+  FROM dynamic d
+  UNION ALL
+  SELECT 'KEEP-02', 'retention', 'Every answer ends 22 to 23 hours after it was given (076, 079)', 'required',
+    CASE WHEN count(*) = 2 THEN 'PASS' ELSE 'FAIL' END,
+    'expires_at of retro_moods and retro_poll_answers: the full hour of now, and 23 hours', count(*) || ' of 2',
+    CASE WHEN count(*) = 2 THEN '' ELSE 'Compare the default of expires_at with migrations 076 and 079.' END
+  FROM pg_attrdef x JOIN pub t ON t.oid = x.adrelid AND t.tbl IN ('retro_moods', 'retro_poll_answers')
+  JOIN pg_attribute a ON a.attrelid = x.adrelid AND a.attnum = x.adnum AND a.attname = 'expires_at'
+  WHERE pg_get_expr(x.adbin, x.adrelid) LIKE '%date_trunc(''hour''::text, clock_timestamp(), ''UTC''::text) + ''23:00:00''::interval%'
+
+  UNION ALL
+  SELECT 'POL-04', 'policies', 'Every application table has policies, except those that are closed to direct access', 'required',
+    CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers')
                                  AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)) = 0
          THEN 'PASS' ELSE 'WARN' END,
-    'at least one policy per RLS table (those two have none by design)',
+    'at least one policy per RLS table (retro_presence, team_departures and the tables of 076, 078 and 079 have none by design)',
     coalesce('without policies: ' || string_agg(t.tbl, ', ') FILTER (
-       WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures')
+       WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers')
          AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)), 'all covered'),
     'With RLS enabled and no policy, API roles get no rows from the table.'
   FROM tables t
@@ -1292,12 +1414,12 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'SEC-01', 'privileges', 'Internal functions are not callable through the API', 'required',
     CASE WHEN count(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
-    'no EXECUTE for authenticated and anon on action_review_evidence, required_action_items (059), takes_part_in_retro, still_takes_part, retro_link_admits and invite_admits (074)',
+    'no EXECUTE for authenticated and anon on action_review_evidence, required_action_items (059), takes_part_in_retro, still_takes_part, retro_link_admits, invite_admits (074), finish_poll and hold_moderated_retro (079), and the deletion of old answers (076, 079)',
     coalesce('callable: ' || string_agg(f.name, ', '), 'not callable'),
     CASE WHEN count(*) = 0 THEN ''
-         ELSE 'They answer about every team and person without checking the caller. Compare the grants with migrations 059 and 074.' END
+         ELSE 'They answer about every team and person without checking the caller. Compare the grants with migrations 059, 074 and 079.' END
   FROM functions f
-  WHERE f.name IN ('action_review_evidence', 'required_action_items', 'takes_part_in_retro', 'still_takes_part', 'retro_link_admits', 'invite_admits') AND f.oid IS NOT NULL AND (f.auth_exec OR f.anon_exec)
+  WHERE f.name IN ('action_review_evidence', 'required_action_items', 'takes_part_in_retro', 'still_takes_part', 'retro_link_admits', 'invite_admits', 'finish_poll', 'hold_moderated_retro', 'delete_expired_moods', 'delete_expired_poll_answers') AND f.oid IS NOT NULL AND (f.auth_exec OR f.anon_exec)
 
   UNION ALL
   SELECT 'SEC-02', 'privileges', 'No unknown SECURITY DEFINER function in public', 'required',
@@ -1358,7 +1480,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'PRIV-30', 'privileges', 'Column privileges of the API roles on public.retro_cards (070)', 'required',
     CASE WHEN x.roles < 2 THEN 'UNKNOWN' WHEN x.wrong IS NULL THEN 'PASS' ELSE 'FAIL' END,
-    'anon and authenticated read every column except content, author_id and participant_id, and change content, column_name, group_id and author_revealed only',
+    'anon and authenticated read every column except content, theme, author_id and participant_id, and change content, column_name, group_id and author_revealed only',
     CASE WHEN x.roles < 2 THEN 'roles missing' ELSE coalesce(x.wrong, 'as expected') END,
     CASE WHEN x.wrong IS NULL THEN '' ELSE 'More: people learn who wrote a card, can find out by trying, or get texts from the change feed that were removed before writing ended. Less: the application cannot read or save cards. A new column needs a decision and a grant. Apply migration 070.' END
   FROM (

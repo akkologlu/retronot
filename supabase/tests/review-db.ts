@@ -11,14 +11,17 @@ type Client = { query: (q: string, v?: unknown[]) => Promise<{ rows: Row[] }> }
 type Pool = Client & { connect: () => Promise<Client & { release: () => void }>; end: () => Promise<void> }
 const TABLES = 'action_items, invite_links, retro_presence, retro_votes, retro_cards, retro_groups, retro_participants, retros, team_members, teams, public.users, auth.users'
 /** Functions that return rows. */
-const ROWS = new Set(['board_cards', 'check_retro_access'])
+const ROWS = new Set(['board_cards', 'board_cards_themed', 'check_retro_access', 'card_reactions'])
 const FKS: Record<string, string> = { users: 'assigned_to_user_id', retro_cards: 'card_id' }
 
 export class PgReviewDb extends ReviewDbBase {
   constructor(readonly pool: Pool) { super() }
   sql = async (text: string, values?: unknown[]) => (await this.pool.query(text, values)).rows
   protected async wipe() { await this.sql(`BEGIN; SET LOCAL session_replication_role = replica; ${TABLES.split(', ').map((t) => `DELETE FROM ${t};`).join(' ')}
-    DO $$ BEGIN IF to_regclass('public.team_departures') IS NOT NULL THEN DELETE FROM public.team_departures; END IF; END $$; COMMIT`) }
+    DO $$ DECLARE t text; BEGIN
+      FOREACH t IN ARRAY ARRAY['team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_poll_answers', 'retro_polls'] LOOP
+        IF to_regclass('public.' || t) IS NOT NULL THEN EXECUTE 'DELETE FROM public.' || t; END IF;
+      END LOOP; END $$; COMMIT`) }
   async seed(table: string, rows: Row[]) {
     for (const row of rows) {
       if (table === 'users') {
