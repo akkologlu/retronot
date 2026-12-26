@@ -54,12 +54,8 @@ export default async function InvitePage({
       return redirect(`/invite/${token}${retroId ? `?retroId=${encodeURIComponent(retroId)}` : ''}`)
     }
 
-    // If retroId is present, add to participants and go to retro
+    // Opening the retro is what makes somebody a participant, if it is still going on.
     if (retroId) {
-      await supabase.from('retro_participants').upsert(
-        { retro_id: retroId, user_id: user.id, online: true },
-        { onConflict: 'retro_id,user_id', ignoreDuplicates: true }
-      )
       redirect(`/retro/${retroId}`)
     }
 

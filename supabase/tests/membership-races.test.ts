@@ -321,7 +321,9 @@ describe('after rollback_074', () => {
   beforeAll(() => file('operations/rollback_074_membership.sql'))
   afterAll(async () => {
     await file('migrations/074_membership_decides.sql')
-    await file('migrations/075_closed_retros_stay_closed.sql') // 074 brings back its version of a function 075 replaced
+    // Each brings back its version of what a later one replaced, so the later ones follow.
+    await file('migrations/075_closed_retros_stay_closed.sql')
+    await file('migrations/083_looking_back_leaves_no_trace.sql')
   })
 
   it.each([

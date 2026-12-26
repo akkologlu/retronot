@@ -7,7 +7,7 @@ import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
 import { feedCard, placeholderFor, readThemedCards, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
-import { shownParticipants } from "@/lib/participants";
+import { isClosed, shownParticipants } from "@/lib/participants";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import { privateRetroChannel, readTyping } from "@/lib/realtime/retro-channel";
@@ -863,9 +863,12 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         .abortSignal(signal);
       if (!live()) return;
       progress();
-      // Everybody on this page has a row of their own. Without it the user was
-      // removed or is signed out, and the other lists would come back empty.
-      if (serverParticipants && userId && !serverParticipants.some((p) => p.user_id === userId)) {
+      // Without a row of their own the user was removed or is signed out, and the other
+      // lists would come back empty. Only a closed retro is also open to members of the
+      // team who did not take part; for everybody else its list is empty too.
+      const { retro: shownRetro } = useRetroStore.getState();
+      const onlyLooking = !!shownRetro && isClosed(shownRetro) && !!serverParticipants?.length;
+      if (serverParticipants && userId && !onlyLooking && !serverParticipants.some((p) => p.user_id === userId)) {
         if (Date.now() - accessLostAt >= ACCESS_LOST_MS) {
           accessLostAt = Date.now();
           accessLost.current?.();

@@ -47,6 +47,24 @@ describe('loadRetro', () => {
     expect(rounds).toBe(3)
   })
 
+  it.each([
+    ['finished', { phase: 'summary', archived_at: null }],
+    ['archived', { phase: 'discuss', archived_at: '2026-01-01T00:00:00Z' }],
+  ])('shows a retro that is %s without making anybody a participant, in one round trip', async (_, state) => {
+    db.takesPart = false
+    db.retro = { id: 'r1', ...state }
+    expect(await load()).toMatchObject({ status: 'open', retro: { id: 'r1', ...state }, participants: [] })
+    expect(joins()).toEqual([])
+    expect(rounds).toBe(1)
+  })
+
+  it.each(['lobby', 'review', 'write', 'group', 'vote', 'discuss'])('takes a team member in while the retro is in %s', async (phase) => {
+    db.takesPart = false
+    db.retro = { id: 'r1', phase, archived_at: null }
+    expect(await load()).toMatchObject({ status: 'open', participants: [{ user_id: 'me' }] })
+    expect(joins()).toHaveLength(1)
+  })
+
   it('gives somebody outside the team the name of the team only, and does not add them', async () => {
     db.access = [{ team_name: 'Team', is_team_member: false }]
     expect(await load()).toEqual({ status: 'not-a-member', teamName: 'Team' })
