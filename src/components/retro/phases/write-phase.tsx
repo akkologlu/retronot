@@ -14,7 +14,7 @@ import { Plus, Send, Pencil, Check, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import { z } from 'zod'
-import { TEMPLATE_COLUMNS } from '@/lib/constants'
+import { columnNames } from '@/lib/retro-columns'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { createCard, updateCardContent, deleteCard } from '@/app/actions/card'
@@ -169,7 +169,7 @@ export default function WritePhase() {
   if (!retro) return null
 
   const config = parseRetroConfig(retro.config)
-  const columns = TEMPLATE_COLUMNS[retro.template_type] || config.customColumns || ['Column 1', 'Column 2', 'Column 3']
+  const columns = columnNames(retro)
   const isOwner = !!userId && (retro.moderator_id ?? retro.created_by) === userId
 
   const sendCardSync = (payload: Record<string, unknown>) => {

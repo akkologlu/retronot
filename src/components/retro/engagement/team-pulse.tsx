@@ -14,9 +14,9 @@ export function TeamPulse({ capturing }: { capturing: boolean }) {
   if (!checkedIn && !closed.length) return null
 
   return (
-    <div data-testid="team-pulse" className={cn('w-80 flex flex-col bg-muted/30 rounded-lg p-4 border', capturing ? 'h-auto' : 'h-full')}>
-      <div className="font-semibold mb-4 px-2 py-1 rounded w-fit bg-primary/10 text-primary dark:text-foreground">Team pulse</div>
-      <div className={cn('flex-1 space-y-4 pr-2', capturing ? 'overflow-visible h-auto' : 'overflow-y-auto overflow-x-hidden thin-scrollbar')}>
+    <div data-testid="team-pulse" data-file="column" className={cn('w-80 flex flex-col bg-muted/30 rounded-lg p-4 border', capturing ? 'h-auto' : 'h-full')}>
+      <div data-file="heading" className="font-semibold mb-4 px-2 py-1 rounded w-fit bg-primary/10 text-primary dark:text-foreground">Team pulse</div>
+      <div data-file="list" className={cn('flex-1 space-y-4 pr-2', capturing ? 'overflow-visible h-auto' : 'overflow-y-auto overflow-x-hidden thin-scrollbar')}>
         {checkedIn && (
           <section className="rounded-xl border bg-card p-4 shadow-sm">
             <h2 className="mb-3 text-sm font-semibold">Team Mood</h2>

@@ -53,7 +53,7 @@ function Animated({ id, className, arrivesAt }: { id: AnimatedReactionId; classN
   useEffect(() => () => { clearTimeout(timer.current); timer.current = undefined }, [])
   return (
     <span className={cn('block shrink-0', className)} onPointerEnter={play} data-playing={playing || undefined}>
-      <Suspense fallback={null}><ReactionArt id={id} playing={playing} /></Suspense>
+      <Suspense fallback={<span data-loading hidden />}><ReactionArt id={id} playing={playing} /></Suspense>
     </span>
   )
 }
@@ -118,7 +118,8 @@ export const CardReactions = memo(function CardReactions({ cardId, readOnly, for
     )
   }
 
-  const shown = ids.length > SHOWN + 1 ? ids.slice(0, SHOWN) : ids
+  // Nobody can open the rest in a file.
+  const shown = ids.length > SHOWN + 1 && !forSharing ? ids.slice(0, SHOWN) : ids
   const more = ids.length - shown.length
 
   return (
