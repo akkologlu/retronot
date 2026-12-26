@@ -38,14 +38,15 @@ describe('invite page', () => {
     ['refused', 'r1', { message: 'Invalid or expired invite token' }, '/invite/code-1?retroId=r1'],
     ['refused', undefined, { message: 'Invalid or expired invite token' }, '/invite/code-1'],
     ['accepted', undefined, null, '/dashboard'],
+    ['accepted', 'r1', null, '/retro/r1'],
   ])('joining is %s (retro %s)', async (_, retroId, error, target) => {
     await open(retroId)
     expect(h.rpc).toHaveBeenCalledTimes(1) // looking makes nobody a member
     h.rpc.mockResolvedValue({ data: null, error })
     fireEvent.click(screen.getByRole('button', { name: /Join/ }))
     await waitFor(() => expect(redirect).toHaveBeenCalledWith(target))
-    expect(redirect).toHaveBeenCalledTimes(1)
-    expect(h.from).not.toHaveBeenCalled() // no entry in a retro without the team
+    expect(vi.mocked(redirect).mock.calls[0]).toEqual([target]) // the real one ends the action here
+    expect(h.from).not.toHaveBeenCalled() // opening the retro decides whether somebody takes part
   })
 
   it.each([

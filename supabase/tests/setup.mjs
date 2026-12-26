@@ -41,8 +41,8 @@ const databases = [
   ['review_ops', 'review_069', []], // for tests that pause reviews, also with the application from before 059, which 070 shuts out
   ['review_ops_058', 'review_058', []],
   ['baseline_058', null, until('058', canonical)],
-  // 064 needs rules that the 029 baseline lacks (RN-031), and 070 and 073 to 080 need 064: there they stop and change nothing.
-  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && (f < '073' || f >= '081') && !/^0(64|70)/.test(f))],
+  // 064 needs rules that the 029 baseline lacks (RN-031), and 070, 073 to 080 and 083 need 064: there they stop and change nothing.
+  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && (f < '073' || f >= '081') && !/^0(64|70|83)/.test(f))],
 ]
 
 const admin = await connect('postgres')

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/supabase'
 import { readThemedCards } from '@/lib/board-cards'
+import { isClosed } from '@/lib/participants'
 
 type Client = SupabaseClient<Database, 'public'>
 
@@ -56,9 +57,10 @@ export async function loadRetro(supabase: Client, retroId: string, userId: strin
   if (!access.is_team_member) return { status: 'not-a-member' as const, teamName: access.team_name }
 
   let board = firstRead
-  if (!board?.participants.some((p) => p.user_id === userId)) {
-    // A team member opening the retro for the first time becomes a participant. Some
-    // of the rows are only for participants, so they are read again afterwards.
+  if (!board || (!isClosed(board.retro) && !board.participants.some((p) => p.user_id === userId))) {
+    // A team member opening a retro that is still going on becomes a participant. Some
+    // of the rows are only for participants, so they are read again afterwards. Whoever
+    // opens one that is over only looks at it: who took part stays as it was.
     await supabase
       .from('retro_participants')
       .upsert(

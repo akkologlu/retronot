@@ -32,7 +32,7 @@
 --     runtime. Checks marked "heuristic" compare definition text; the others
 --     compare catalog structure.
 --
--- Expected state: the 029 baseline (or 001-028) followed by 030-081.
+-- Expected state: the 029 baseline (or 001-028) followed by 030-083 (082 is not used).
 -- Keep this file in step with new migrations.
 -- ============================================================================
 
@@ -358,7 +358,7 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-31', 'board_cards', 'uuid', 'p_retro_id uuid',
        'TABLE(id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid, author_id uuid, author_revealed boolean, created_at timestamp with time zone)',
        'definer', true,
-       ARRAY['auth.uid()', 'takes_part_in_retro', 'texts_are_open or c.author_id = r.caller', 'author_revealed or c.author_id = r.caller', 'takes_part or (r.in_team and r.texts_are_open)'], true, true, '074 (replaces 069)'),
+       ARRAY['auth.uid()', 'may_see_retro(x.id) as takes_part', 'texts_are_open or c.author_id = r.caller', 'author_revealed or c.author_id = r.caller', 'takes_part or (r.in_team and r.texts_are_open)'], true, true, '083 (replaces 069 / 074)'),
     -- An entry counts only together with being in the team. Called by the others, not through the API: SEC-01.
     ('FN-32', 'takes_part_in_retro', 'uuid, uuid', 'p_retro_id uuid, p_user_id uuid', 'boolean', 'definer', true,
        ARRAY['retro_participants', 'r.team_id is null', 'team_members'], false, false, '074'),
@@ -392,7 +392,7 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        ARRAY['current_user', 'old.phase = ''summary''', 'v_allowed.archived_at := new.archived_at', 'new is distinct from v_allowed'], false, false, '075'),
     -- 076 to 080. Answers are given about the caller and in total only, and totals from three answers on.
     ('FN-45', 'retro_mood', 'uuid', 'p_retro_id uuid', 'jsonb', 'definer', true,
-       ARRAY['takes_part_in_retro(r.id, auth.uid())', 'm.user_id = auth.uid()', '''counts'', null', 'auth.uid() and m.expires_at > now()', 'r.id and m.expires_at > now()', 'x.answered >= 3'], true, true, '076'),
+       ARRAY['public.may_see_retro(r.id)', 'm.user_id = auth.uid()', '''counts'', null', 'auth.uid() and m.expires_at > now()', 'r.id and m.expires_at > now()', 'x.answered >= 3'], true, true, '083 (replaces 076)'),
     ('FN-46', 'set_retro_mood', 'uuid, text', 'p_retro_id uuid, p_mood text', 'jsonb', 'definer', true,
        ARRAY['takes_part_in_retro', 'r.phase = ''lobby'' and r.archived_at is null', 'for share', 'still_takes_part', 'on conflict', 'expires_at = excluded.expires_at', 'm.expires_at <= clock_timestamp()'], true, true, '076'),
     ('FN-47', 'close_mood_check_in', '', '', 'trigger', 'definer', true,
@@ -400,11 +400,11 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-48', 'set_card_theme', 'uuid, text', 'p_card_id uuid, p_theme text', 'text', 'definer', true,
        ARRAY['c.author_id = auth.uid()', 'takes_part_in_retro', '''review'', ''write'', ''group''', 'archived_at is null', 'for share', 'still_takes_part'], true, true, '077'),
     ('FN-49', 'card_reactions', 'uuid, uuid[]', 'p_retro_id uuid, p_card_ids uuid[]', 'TABLE(card_id uuid, counts jsonb, mine text[])', 'definer', true,
-       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', '''group'', ''vote'', ''discuss'', ''summary''', 'filter (where x.own)'], true, true, '078'),
+       ARRAY['public.may_see_retro(p_retro_id)', '''group'', ''vote'', ''discuss'', ''summary''', 'filter (where x.own)'], true, true, '083 (replaces 078)'),
     ('FN-50', 'set_card_reaction', 'uuid, text, boolean', 'p_card_id uuid, p_reaction text, p_on boolean', 'jsonb', 'definer', true,
        ARRAY['takes_part_in_retro', '''group'', ''vote'', ''discuss'') and r.archived_at is null', 'for share', 'still_takes_part', 'pg_advisory_xact_lock', 'on conflict do nothing', '> 5', 'filter (where x.own)'], true, true, '078'),
     ('FN-51', 'polls_of_retro', 'uuid', 'p_retro_id uuid', 'jsonb', 'definer', true,
-       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', 'p.id and a.expires_at > now()', 'a.user_id = auth.uid() and a.expires_at > now()', 'p.closed_at is not null and p.answered >= 3'], true, true, '079'),
+       ARRAY['public.may_see_retro(p_retro_id)', 'p.id and a.expires_at > now()', 'a.user_id = auth.uid() and a.expires_at > now()', 'p.closed_at is not null and p.answered >= 3'], true, true, '083 (replaces 079)'),
     ('FN-52', 'start_poll', 'uuid, uuid, text, text[]', 'p_retro_id uuid, p_poll_id uuid, p_question text, p_options text[]', 'jsonb', 'definer', true,
        ARRAY['hold_moderated_retro', '>= 20', 'unique_violation'], true, true, '079'),
     ('FN-53', 'close_poll', 'uuid', 'p_poll_id uuid', 'jsonb', 'definer', true,
@@ -423,10 +423,15 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        'TABLE(id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid, author_id uuid, author_revealed boolean, created_at timestamp with time zone, theme text)', 'definer', true,
        ARRAY['case when b.content <> '''' then c.theme end', 'from public.board_cards(p_retro_id) b'], true, true, '077'),
     ('FN-60', 'playful_state', 'uuid, text[], uuid[]', 'p_retro_id uuid, p_parts text[], p_card_ids uuid[]', 'jsonb', 'definer', true,
-       ARRAY['if not public.takes_part_in_retro(p_retro_id, auth.uid()) then', 'public.retro_mood(p_retro_id)', 'public.polls_of_retro(p_retro_id)', 'public.card_reactions(p_retro_id, p_card_ids)'], true, true, '080'),
+       ARRAY['if not public.may_see_retro(p_retro_id) then', 'public.retro_mood(p_retro_id)', 'public.polls_of_retro(p_retro_id)', 'public.card_reactions(p_retro_id, p_card_ids)'], true, true, '083 (replaces 080)'),
     ('FN-61', 'playful_offers', '', '', 'text[]', 'invoker', true, ARRAY['to_regprocedure(x.needs) is not null'], true, true, '080'),
     ('FN-62', 'delete_expired_moods', '', '', 'bigint', 'definer', true, ARRAY['m.expires_at <= now()', 'skip locked', 'delete from public.retro_moods'], false, false, '076'),
-    ('FN-63', 'delete_expired_poll_answers', '', '', 'bigint', 'definer', true, ARRAY['a.expires_at <= now()', 'skip locked', 'delete from public.retro_poll_answers'], false, false, '079')
+    ('FN-63', 'delete_expired_poll_answers', '', '', 'bigint', 'definer', true, ARRAY['a.expires_at <= now()', 'skip locked', 'delete from public.retro_poll_answers'], false, false, '079'),
+    -- Closed retros are only looked at. The guard has to be definer: people cannot lock a retro.
+    ('FN-64', 'guard_new_participant', '', '', 'trigger', 'definer', true,
+       ARRAY['auth.uid() is null', 'r.phase = ''summary'' or r.archived_at is not null', 'team_members', 'for share of r', 'return null'], false, false, '083'),
+    ('FN-65', 'may_see_retro', 'uuid', 'p_retro_id uuid', 'boolean', 'definer', true,
+       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', 'm.user_id = auth.uid() and (r.phase = ''summary'' or r.archived_at is not null)'], false, false, '083')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -452,7 +457,8 @@ expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, sou
     ('TRG-17', 'public', 'retro_groups', 'guard_groups', 'guard_groups', true, 28, NULL, '075'),
     ('TRG-18', 'public', 'retros', 'guard_retros_when_finished', 'guard_retros_when_finished', true, 16, NULL, '075'),
     ('TRG-19', 'public', 'retros', 'close_mood_check_in', 'close_mood_check_in', false, 16, 'phase', '076'),
-    ('TRG-20', 'public', 'retros', 'close_polls_with_retro', 'close_polls_with_retro', false, 16, NULL, '079')
+    ('TRG-20', 'public', 'retros', 'close_polls_with_retro', 'close_polls_with_retro', false, 16, NULL, '079'),
+    ('TRG-21', 'public', 'retro_participants', 'guard_new_participant', 'guard_new_participant', true, 4, NULL, '083')
 ),
 
 -- Table privileges the application needs as "authenticated" (via PostgREST).
@@ -594,6 +600,7 @@ board_access AS (
          f.prosecdef AND 'search_path=""' = ANY (f.proconfig) AND f.prosrc ILIKE '%auth.uid()%'
            AND f.prosrc ILIKE CASE f.proname WHEN 'my_team_retro_ids' THEN '%team_members%'
              WHEN 'my_open_retro_ids' THEN '%retro_participants%r.team_id IS NULL AND r.phase IN (''group'', ''vote'', ''discuss'', ''summary'')%team_members%r.phase IN (''group'', ''vote'', ''discuss'', ''summary'')%'
+             WHEN 'my_retro_ids' THEN '%retro_participants%r.team_id IS NULL%team_members%UNION%tm.user_id = (SELECT auth.uid()) AND (r.phase = ''summary'' OR r.archived_at IS NOT NULL)%'
              ELSE '%retro_participants%r.team_id IS NULL%team_members%' END AS ok
   FROM pg_depend d
   JOIN pg_proc f ON f.oid = d.refobjid
@@ -1121,7 +1128,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN 'PASS' ELSE 'FAIL' END,
     'the 8 policies of migration 064 ask my_retro_ids, my_participant_ids, my_team_retro_ids or, since 070, my_open_retro_ids (SECURITY DEFINER, empty search_path, auth.uid())',
     count(*) FILTER (WHERE b.ok) || ' of 8',
-    CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN '' ELSE 'Without them, reading a board, voting and the change feed get slower with every retro ever held (064), or an old entry opens a retro for somebody who left the team (074). Compare my_retro_ids() with both.' END
+    CASE WHEN count(*) FILTER (WHERE b.ok) = 8 THEN '' ELSE 'Without them, reading a board, voting and the change feed get slower with every retro ever held (064), an old entry opens a retro for somebody who left the team (074), or members who did not take part see a closed retro without its groups and votes (083). Compare my_retro_ids() with all three.' END
   FROM (VALUES
     ('retro_groups', 'Participants can view groups', 'my_retro_ids'), ('retro_votes', 'Participants can view votes', 'my_retro_ids'),
     ('retro_cards', 'Participants can view cards', 'my_retro_ids'), ('retro_cards', 'Team members can view cards', 'my_open_retro_ids'),
@@ -1430,12 +1437,12 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'SEC-01', 'privileges', 'Internal functions are not callable through the API', 'required',
     CASE WHEN count(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
-    'no EXECUTE for authenticated and anon on action_review_evidence, required_action_items (059), takes_part_in_retro, still_takes_part, retro_link_admits, invite_admits (074), finish_poll and hold_moderated_retro (079), and the deletion of old answers (076, 079)',
+    'no EXECUTE for authenticated and anon on action_review_evidence, required_action_items (059), takes_part_in_retro, still_takes_part, retro_link_admits, invite_admits (074), finish_poll and hold_moderated_retro (079), may_see_retro (083), and the deletion of old answers (076, 079)',
     coalesce('callable: ' || string_agg(f.name, ', '), 'not callable'),
     CASE WHEN count(*) = 0 THEN ''
          ELSE 'They answer about every team and person without checking the caller. Compare the grants with migrations 059, 074 and 079.' END
   FROM functions f
-  WHERE f.name IN ('action_review_evidence', 'required_action_items', 'takes_part_in_retro', 'still_takes_part', 'retro_link_admits', 'invite_admits', 'finish_poll', 'hold_moderated_retro', 'delete_expired_moods', 'delete_expired_poll_answers') AND f.oid IS NOT NULL AND (f.auth_exec OR f.anon_exec)
+  WHERE f.name IN ('action_review_evidence', 'required_action_items', 'takes_part_in_retro', 'still_takes_part', 'retro_link_admits', 'invite_admits', 'finish_poll', 'hold_moderated_retro', 'may_see_retro', 'delete_expired_moods', 'delete_expired_poll_answers') AND f.oid IS NOT NULL AND (f.auth_exec OR f.anon_exec)
 
   UNION ALL
   SELECT 'SEC-02', 'privileges', 'No unknown SECURITY DEFINER function in public', 'required',

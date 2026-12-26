@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed', '076_mood_check_in', '077_card_themes', '078_card_reactions', '079_quick_polls', '080_playful_state', '081_teams_with_retros_stay'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed', '076_mood_check_in', '077_card_themes', '078_card_reactions', '079_quick_polls', '080_playful_state', '081_teams_with_retros_stay', '083_looking_back_leaves_no_trace'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     await c.query('RESET search_path') // 081 sets it for its transaction
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
@@ -248,18 +248,22 @@ describe('readiness check 995', () => {
   REST.push(...FUN)
   const M081 = ['FK-04 FAIL']
   REST.push(...M081)
+  // 083, with what it replaces from 074 to 080.
+  const NEW083 = ['FN-64 FAIL', 'FN-65 FAIL', 'TRG-21 FAIL'], M083 = [...NEW083, 'FN-31 FAIL', 'FN-45 FAIL', 'FN-49 FAIL', 'FN-51 FAIL', 'FN-60 FAIL', 'POL-07 FAIL']
+  REST.push(...NEW083)
+  const once = (...codes: string[]) => [...new Set(codes)].sort()
   const M058 = read('migrations/058_moderator_presence.sql')
   const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
   const CODES = 'POL-09 FAIL' // 067; the 029 history never had the open rule
   const M059_MISSING = ['CAR-03 FAIL', 'COL-09 FAIL', 'EXE-17 FAIL', 'EXE-22 FAIL', 'FK-16 FAIL', 'FN-17 FAIL', 'FN-20 FAIL', 'FN-21 FAIL', 'FN-22 FAIL', 'FN-24 FAIL', 'FN-25 FAIL']
   // TRG-07 (001-028 history) and POL-05 (029 history) predate 059.
-  // 064 cannot be applied to the 029 history (RN-031), nor can 070 and 073 to 080, which need it.
+  // 064 cannot be applied to the 029 history (RN-031), nor can 070 and 073 to 080 and 083, which need it.
   it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
-    expect(await problems('review_080')).toEqual([...M081, 'TRG-07 WARN'].sort())
-    expect(await problems('review_075')).toEqual([...FUN, ...M081, 'TRG-07 WARN'].sort())
-    expect(await problems('review_074')).toEqual([...FUN, ...M075, ...M081, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'].sort())
-    expect(await problems('baseline_062')).toEqual([...M074, ...M075, ...FUN, 'FN-17 FAIL', 'POL-05 FAIL'].sort())
+    expect(await problems('review_080')).toEqual(once(...M081, ...M083, 'TRG-07 WARN'))
+    expect(await problems('review_075')).toEqual(once(...FUN, ...M081, ...M083, 'TRG-07 WARN'))
+    expect(await problems('review_074')).toEqual(once(...FUN, ...M075, ...M081, ...M083, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'))
+    expect(await problems('baseline_062')).toEqual([...M074, ...M075, ...FUN, ...NEW083, 'FN-17 FAIL', 'POL-05 FAIL'].sort())
   })
   it('names what is missing at each earlier stage', async () => {
     expect(await problems('review_060')).toEqual([...REST, CODES, 'FN-17 FAIL', 'POL-06 FAIL', 'TRG-07 WARN'].sort())
@@ -354,7 +358,7 @@ describe('readiness check 995', () => {
     ['the design of a card can be read from the table', 'GRANT SELECT (theme) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
     ['the design of a card can be guessed', 'GRANT UPDATE (theme) ON retro_cards TO authenticated', 'PRIV-30 FAIL'],
     ['the board gives the designs of others to everybody', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('board_cards_themed(uuid)'::regprocedure), 'b.content <> ''''', 'true'); END $x$`, 'FN-59 FAIL'],
-    ['strangers get the state of a retro', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('playful_state(uuid,text[],uuid[])'::regprocedure), 'IF NOT public.takes_part_in_retro(p_retro_id, auth.uid())', 'IF false'); END $x$`, 'FN-60 FAIL'],
+    ['strangers get the state of a retro', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('playful_state(uuid,text[],uuid[])'::regprocedure), 'IF NOT public.may_see_retro(p_retro_id)', 'IF false'); END $x$`, 'FN-60 FAIL'],
     ['two polls can be open', 'DROP INDEX retro_polls_one_open', 'KEY-10 FAIL'],
     ['clients can close any poll', 'GRANT EXECUTE ON FUNCTION finish_poll(uuid) TO authenticated', 'SEC-01 FAIL'],
     ['old answers are not deleted any more', `SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'delete-expired-moods'`, 'KEEP-01 FAIL'],
@@ -369,6 +373,10 @@ describe('readiness check 995', () => {
     ['anybody can delete an empty team', 'CREATE POLICY "Owners can delete teams" ON teams FOR DELETE USING (true)', 'POL-16 FAIL'],
     ['another rule deletes teams', 'CREATE POLICY more ON teams FOR ALL USING (true)', 'POL-16 FAIL'],
     ['a rule lets people delete retros', 'CREATE POLICY more ON retros FOR DELETE USING (created_by = auth.uid())', 'POL-16 FAIL'],
+    // 083
+    ['looking at a closed retro leaves an entry', 'DROP TRIGGER guard_new_participant ON retro_participants', 'TRG-21 FAIL'],
+    ['running retros open without an entry', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('my_retro_ids()'::regprocedure), ' AND (r.phase = ''summary'' OR r.archived_at IS NOT NULL)', ''); END $x$`, 'POL-07 FAIL'],
+    ['their results open without an entry', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('may_see_retro(uuid)'::regprocedure), ' AND (r.phase = ''summary'' OR r.archived_at IS NOT NULL)', ''); END $x$`, 'FN-65 FAIL'],
     ['visitors can react', 'GRANT EXECUTE ON FUNCTION set_card_reaction(uuid, text, boolean) TO anon', 'EXE-50 WARN'],
   ])('notices when %s', (_what, change, ...problem) => inTransaction(async (c) => {
     await c.query(change)

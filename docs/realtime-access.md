@@ -28,8 +28,9 @@ Each open retro uses one private channel, `retro:<id>` (`src/lib/realtime/retro-
 
 `073` adds two rules to `realtime.messages`, one for listening and one for sending. They let in
 whoever has a row in `retro_participants` for that retro and, since `074`, is in its team today.
-Not enough: the address, being in the team, having been a participant. Visitors without a login never get in. Opening a retro creates the
-row before the page connects, so people who come later or through a link need nothing else.
+Not enough: the address, being in the team, having been a participant. Visitors without a login never get in. Opening a running
+retro creates the row before the page connects, so people who come later or through a link need nothing else. A finished or
+archived retro takes nobody in any more; since `083` the members of its team are let in without a row.
 
 **There is no way around it in the application.** If the private channel is refused, the page goes
 on with the poll and says Reconnecting…. Do not add a public channel as a fallback: it would be

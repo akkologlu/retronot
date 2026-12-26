@@ -10,6 +10,8 @@ type N = keyof typeof NAMES
 const ALL = [76, 77, 78, 79, 80] as N[]
 const up = (n: N) => read(`migrations/0${n}_${NAMES[n]}`)
 const down = (n: N) => read(`operations/rollback_0${n}_${NAMES[n]}`)
+/** It replaces who may read in 074, 076, 078, 079 and 080, so it has to follow whenever one of them was run again. */
+const M083 = read('migrations/083_looking_back_leaves_no_trace')
 const PREFLIGHT = read('checks/985_engagement_preflight')
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const CARD = id(601)
@@ -51,9 +53,11 @@ it('changes no row that is there, and every old card is plain', () => inTransact
   expect(await rows(c)).toEqual(was)
   expect((await c.query('SELECT DISTINCT theme FROM retro_cards')).rows).toEqual([{ theme: 'classic' }])
 }))
-it('applying twice is the same as once', () => inTransaction(after, async (c) => {
+it('applying twice is the same as once, with 083 after it', () => inTransaction(after, async (c) => {
   const was = await schema(c)
   for (const n of ALL) await c.query(up(n))
+  expect(await schema(c)).not.toBe(was)
+  await c.query(M083)
   expect(await schema(c)).toBe(was)
 }))
 it.each([['the last first', [80, 79, 78, 77, 76]], ['the first first', ALL]] as [string, N[]][])('undoing all, %s, leaves the schema of 075 and every other row', (_what, order) => inTransaction(before, async (c) => {
@@ -77,6 +81,7 @@ it.each(ALL)('0%i can be undone and applied again without the others noticing, a
   await c.query(`UPDATE retro_cards SET theme = 'on_fire'`)
   await c.query(down(n))
   await c.query(up(n))
+  await c.query(M083)
   expect(await schema(c)).toBe(was)
   const left = (await c.query(`SELECT (SELECT count(*)::int FROM retro_moods) AS "76", (SELECT count(*)::int FROM retro_cards WHERE theme = 'on_fire') AS "77", (SELECT count(*)::int FROM retro_card_reactions) AS "78", (SELECT count(*)::int FROM retro_polls) AS "79", (SELECT count(*)::int FROM pg_proc WHERE proname = 'no_data_of_its_own') AS "80"`)).rows[0]
   // The data of this one is gone, as its rollback says; that of the others is there.
@@ -98,19 +103,21 @@ describe('together with 074 and 075', () => {
     await c.query(OURS)
     await c.query(M074)
     await c.query(M075)
+    await c.query(M083)
     expect(await schema(c)).toBe(was)
     expect((await c.query(`SELECT theme FROM board_cards_themed('${CUR}')`)).rows).toEqual([{ theme: 'on_fire' }])
   }))
-  it('074 alone brings back its part of what 075 replaced, ours or not: 075 has to follow', () => inTransaction(after, async (c) => {
+  it('074 alone brings back its part of what 075 and 083 replaced, ours or not: both have to follow', () => inTransaction(after, async (c) => {
     const was = await schema(c)
     await c.query(M074)
     expect(await schema(c)).not.toBe(was)
     await c.query(M075)
+    await c.query(M083)
     expect(await schema(c)).toBe(was)
   }))
   it.each(ALL)('0%i is undone after they were applied again, and applied again itself', (n) => inTransaction(after, async (c) => {
     const was = await schema(c)
-    await c.query(M074); await c.query(M075); await c.query(down(n)); await c.query(M074); await c.query(M075); await c.query(up(n))
+    await c.query(M074); await c.query(M075); await c.query(down(n)); await c.query(M074); await c.query(M075); await c.query(up(n)); await c.query(M083)
     expect(await schema(c)).toBe(was)
   }))
   it('undoing 075 and 074 below ours leaves ours working or closed, never open', () => inTransaction(after, async (c) => {
