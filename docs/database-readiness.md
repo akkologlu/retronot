@@ -3,18 +3,18 @@
 How the RetroNot database schema is built, how to check that an existing
 database matches what the application expects, and how to change it safely.
 
-This document describes the repository as of migration 081. It contains no
+This document describes the repository as of migration 083. It contains no
 project identifiers or credentials; take those from the Supabase dashboard.
 
 ## 1. Migration structure
 
-All schema changes live in `supabase/migrations/`, numbered `001` to `081` (`063` and `064`: see `realtime-access.md`).
+All schema changes live in `supabase/migrations/`, numbered `001` to `083`, without `082` (`063` and `064`: see `realtime-access.md`).
 
 | Range | Content |
 |---|---|
 | `001`–`028` | The original, incremental history: schema, RLS fixes, realtime setup. |
 | `029_baseline.sql` | A squash of `001`–`028` into one file, for fresh databases. |
-| `030`–`081` | Incremental changes applied on top of either of the above. |
+| `030`–`083` | Incremental changes applied on top of either of the above. |
 
 `supabase/checks/` holds ad-hoc SQL snippets, the readiness check
 `995_verify_production_readiness.sql` and the data checks
@@ -44,6 +44,7 @@ Migrations the current application code depends on most directly:
 | `075` | finished and archived retros are closed; actions, cards and groups change only in their phase; `guard_action_items`, `protect_cards_by_phase`, `guard_groups`, `guard_retros_when_finished` (section 17) | group, discussion and review phase, team page, templates |
 | `076`–`080` | mood check-in, card designs, card reactions, quick polls, and one read for them (section 18) | `lib/engagement/`; the application works without them and hides what is missing |
 | `081` | a team with retros cannot be deleted (section 19) | nothing; it protects history |
+| `083` | opening a finished or archived retro leaves no entry, and the whole team sees it (section 20); trigger `guard_new_participant`, `may_see_retro` | retro layout, summary, invite page |
 
 The application also depends on names that are easy to miss:
 
@@ -102,13 +103,13 @@ migrations, and do not restructure the baseline.
 
 ## 3. Installing a fresh database
 
-There are two sequences. Both apply without errors, except `064`, `070` and `073` to `080` on the second, checked on
+There are two sequences. Both apply without errors, except `064`, `070`, `073` to `080` and `083` on the second, checked on
 PostgreSQL 17.12, but only one gives a working application today:
 
 | Sequence | Signed-in users can read their retros | Required findings of the readiness check |
 |---|---|---|
-| `001` … `028`, then `030` … `081` (skip `029`) | yes | `TRG-07` WARN (section 2) |
-| `029`, then `030` … `063`, `065` … `069`, `071`, `072`, `081` (`064` stops there, and so do `070` and `073` to `080`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070` and `073` to `080` |
+| `001` … `028`, then `030` … `083` (skip `029`) | yes | `TRG-07` WARN (section 2) |
+| `029`, then `030` … `063`, `065` … `069`, `071`, `072`, `081` (`064` stops there, and so do `070`, `073` to `080` and `083`, which need it) | **no** | `POL-05` FAIL, and everything that belongs to `064`, `070`, `073` to `080` and `083` |
 
 **Known defect, RN-031, high priority.** `029` creates the policy
 "Participants can view other participants" on `retro_participants`, whose
@@ -309,6 +310,10 @@ Some results need context:
 - `TBL-14` to `TBL-18`, `KEY-06` to `KEY-09`, `FN-45` to `FN-61`, `TRG-19` or `TRG-20` FAIL: one of
   `076` to `080` is not applied, was undone, or was changed (section 18). Retros work; the part that
   belongs to it is hidden;
+- `FN-64`, `FN-65`, `TRG-21` or `POL-07` FAIL, or `FN-31`, `FN-45`, `FN-49`, `FN-51` or `FN-60` alone: `083`
+  is not applied or was undone, or one of `074` to `080` was run again after it (section 20). Apply `083`
+  (again). Until then, opening a closed retro adds the reader to its participants with the application from
+  before it; with the one after it, people who did not take part see no groups, votes or results there;
 - `FK-04` FAIL: `081` is not applied or was undone (section 19). Where the rule "Owners can delete teams"
   exists, one request of an owner then deletes a team with all its retros;
 - `POL-16` FAIL: that rule was widened, or another rule lets people delete teams or retros (section 19).
@@ -1214,3 +1219,38 @@ The application needs no release; the one from before `081` and the one after it
 Run `supabase/operations/rollback_081_team_deletion.sql`. It restores exactly what was there before `081`, and so
 **opens the old gap again** where the rule for owners exists. The file says how to take that right away first, for
 the time being, and how to give it back. `081` can be applied again at any time. No data is changed in either direction.
+
+## 20. Looking back leaves no trace (`083`)
+
+The page made every member of the team a participant of any retro they opened for the first time, also of one
+that ended long ago. So the list of who took part, and the number of participants on the health page, grew by
+looking. It could not do otherwise: groups, votes and the results of moods, polls and reactions were only given
+to people with an entry.
+
+"Closed" means the same as in section 17: the phase is `summary`, or the retro is archived.
+
+| Who | Running retro | Closed retro |
+|---|---|---|
+| Took part | as before | as before |
+| In the team, did not take part | becomes a participant by opening it, as before | sees it as participants do; no entry, no vote, no change. Completing an action of a finished retro stays possible for the whole team (section 17) |
+| Comes with an invitation | joins the team and takes part | joins the team, does not take part |
+| Not in the team, or left it | nothing | nothing |
+
+- The database decides, not only the page: `guard_new_participant` leaves out a new entry of a closed retro,
+  whichever way the request comes, without an error. Requests from before the release therefore go on.
+- Whoever joins at the moment a retro ends, and the change that ends it, wait for each other.
+- Nobody sees more than before. Until now, opening the retro was enough to see all of it.
+- The SQL editor and a restored backup are not affected: they are no requests of a person.
+- **Entries that came from looking stay.** Nothing tells them from people who took part without writing or voting.
+
+Order: **first the migration, then the application.** The application from before `083` works with it. The new
+one without it shows members who did not take part a closed retro without groups, votes and results.
+
+1. Backup, then the readiness check (section 5).
+2. Apply `083` as a whole. It is one transaction. It waits up to 5 seconds for entries that are being saved; if
+   that is not enough it stops, changes nothing, and can be run again.
+3. The readiness check again: `FN-31`, `FN-45`, `FN-49`, `FN-51`, `FN-60`, `FN-64`, `FN-65`, `TRG-21` and `POL-07` pass.
+4. Release the application.
+
+To undo it: the application first, then `supabase/operations/rollback_083_looking_back.sql`. After one of `074`,
+`076`, `078`, `079` or `080` was run again, run `083` again as well.

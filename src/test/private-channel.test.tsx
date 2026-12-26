@@ -140,6 +140,35 @@ describe('no longer a participant', () => {
     hook.unmount()
   })
 
+  it.each([['finished', { phase: 'summary' }], ['archived', { archived_at: '2026-01-02T00:00:00Z' }]])('who only looks at a retro that is %s stays, and sees changes', async (_what, state) => {
+    const lost = vi.fn()
+    rows = { ...rows, retros: [retro(state)], retro_participants: [participant(OTHER)] }
+    useRetroStore.setState({ retro: retro(state) as never, participants: [participant(OTHER)] as never })
+    const hook = await join(lost)
+    rows.action_items = [{ id: 'a1', retro_id: RETRO, content: 'do', completed: true, created_at: '2026-01-01T00:00:00Z' }]
+    await wait(65_000)
+    expect(store().actionItems).toMatchObject([{ id: 'a1' }])
+    expect(lost).not.toHaveBeenCalled()
+    // Removed from the team: nothing of the retro is there any more, and the page asks again.
+    rows = { retros: [], retro_participants: [], board_cards: [], retro_groups: [], retro_votes: [], action_items: [] }
+    await wait(65_000)
+    expect(lost).toHaveBeenCalled()
+    expect(store().participants).toHaveLength(1)
+    hook.unmount()
+  })
+
+  it('is asked in when the retro they look at comes back from the archive', async () => {
+    const lost = vi.fn(), state = { archived_at: '2026-01-02T00:00:00Z' }
+    rows = { ...rows, retros: [retro(state)], retro_participants: [participant(OTHER)] }
+    useRetroStore.setState({ retro: retro(state) as never, participants: [participant(OTHER)] as never })
+    const hook = await join(lost)
+    expect(lost).not.toHaveBeenCalled()
+    rows.retros = [retro()]
+    await wait(65_000)
+    expect(lost).toHaveBeenCalled() // the page loads again, and loadRetro() makes them a participant
+    hook.unmount()
+  })
+
   it('somebody else leaving changes the list only', async () => {
     const lost = vi.fn()
     const hook = await join(lost)
