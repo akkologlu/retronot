@@ -19,7 +19,7 @@ export class PgReviewDb extends ReviewDbBase {
   sql = async (text: string, values?: unknown[]) => (await this.pool.query(text, values)).rows
   protected async wipe() { await this.sql(`BEGIN; SET LOCAL session_replication_role = replica; ${TABLES.split(', ').map((t) => `DELETE FROM ${t};`).join(' ')}
     DO $$ DECLARE t text; BEGIN
-      FOREACH t IN ARRAY ARRAY['team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_poll_answers', 'retro_polls'] LOOP
+      FOREACH t IN ARRAY ARRAY['team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_poll_answers', 'retro_polls', 'team_notification_mutes'] LOOP
         IF to_regclass('public.' || t) IS NOT NULL THEN EXECUTE 'DELETE FROM public.' || t; END IF;
       END LOOP; END $$; COMMIT`) }
   async seed(table: string, rows: Row[]) {

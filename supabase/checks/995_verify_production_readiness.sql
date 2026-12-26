@@ -32,7 +32,7 @@
 --     runtime. Checks marked "heuristic" compare definition text; the others
 --     compare catalog structure.
 --
--- Expected state: the 029 baseline (or 001-028) followed by 030-080.
+-- Expected state: the 029 baseline (or 001-028) followed by 030-081.
 -- Keep this file in step with new migrations.
 -- ============================================================================
 
@@ -235,13 +235,13 @@ expected_keys (id, tbl, cols, primary_only, on_conflict, name, used_by) AS (
 
 -- Matched by columns, not by constraint name: names differ between the
 -- incremental history (001-028) and the 029 baseline.
--- on_delete: c = CASCADE, n = SET NULL, NULL = not checked.
+-- on_delete: c = CASCADE, n = SET NULL, r = RESTRICT, NULL = not checked.
 expected_fks (id, tbl, col, ref_tbl, ref_col, on_delete, source) AS (
   VALUES
     ('FK-01', 'teams', 'owner_id', 'users', 'id', NULL, '001 / 029'),
     ('FK-02', 'team_members', 'team_id', 'teams', 'id', 'c', '001 / 029'),
     ('FK-03', 'team_members', 'user_id', 'users', 'id', 'c', '001 / 029'),
-    ('FK-04', 'retros', 'team_id', 'teams', 'id', 'c', '001 / 029'),
+    ('FK-04', 'retros', 'team_id', 'teams', 'id', 'r', '081 (001 / 029: CASCADE)'), -- a team with retros stays
     ('FK-05', 'retros', 'created_by', 'users', 'id', NULL, '001 / 029'),
     ('FK-06', 'retros', 'moderator_id', 'users', 'id', 'n', '039'),
     ('FK-07', 'retros', 'current_discussion_card_id', 'retro_cards', 'id', 'n', '025 / 029 / 051'),
@@ -807,15 +807,19 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
     CASE WHEN f.matches = 0 THEN 'FAIL'
          -- Deleting a card must not delete what was decided about its actions.
          WHEN f.id IN ('FK-16', 'FK-29', 'FK-30') AND f.delete_actions IS DISTINCT FROM 'n' THEN 'FAIL'
+         -- Deleting a team must not delete its retros. NO ACTION refuses it as well.
+         WHEN f.id = 'FK-04' AND (f.delete_actions IS NULL OR f.delete_actions NOT IN ('r', 'a')) THEN 'FAIL'
          WHEN f.on_delete IS NOT NULL AND f.delete_actions IS DISTINCT FROM f.on_delete THEN 'WARN'
          WHEN f.matches > 1 THEN 'WARN'
          ELSE 'PASS' END,
-    'foreign key' || CASE f.on_delete WHEN 'c' THEN ' ON DELETE CASCADE' WHEN 'n' THEN ' ON DELETE SET NULL' ELSE '' END
+    'foreign key' || CASE f.on_delete WHEN 'c' THEN ' ON DELETE CASCADE' WHEN 'n' THEN ' ON DELETE SET NULL' WHEN 'r' THEN ' ON DELETE RESTRICT' ELSE '' END
       || ' (migration ' || f.source || ')',
     CASE WHEN f.matches = 0 THEN 'missing'
          ELSE f.matches || ' matching constraint(s); on delete: ' || f.delete_names END,
     CASE WHEN f.matches = 0 THEN 'Created by migration ' || f.source || '. See docs/database-readiness.md, section 7.'
          WHEN f.matches > 1 THEN 'Duplicate foreign keys on the same column. Review before removing one.'
+         WHEN f.id = 'FK-04' AND f.delete_actions = 'c'
+         THEN 'Deleting a team deletes all its retros, with every card, vote and action. Apply migration 081.'
          WHEN f.on_delete IS NOT NULL AND f.delete_actions IS DISTINCT FROM f.on_delete
          THEN 'Delete behaviour differs from the migrations. Review.'
          ELSE '' END
@@ -1198,6 +1202,18 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
           ('Template creator can delete', 'd', '((created_by = auth.uid()) AND is_team_member(team_id))')
         ) AS e (polname, cmd, rule) ON e.polname = p.polname
         WHERE p.tbl = 'retro_templates' AND p.polpermissive AND p.polcmd <> 'r') x
+
+  UNION ALL
+  SELECT 'POL-16', 'policies', 'Nobody but the owner deletes a team, and nobody deletes a retro', 'required',
+    CASE WHEN count(*) <= 1 AND coalesce(bool_and(x.good), true) THEN 'PASS' ELSE 'FAIL' END,
+    'no permissive DELETE policy on teams but "Owners can delete teams", for the owner (may be there or not; no migration creates it), and none on retros',
+    coalesce(string_agg('"' || x.polname || '" on ' || x.tbl, ', ' ORDER BY x.tbl, x.polname), 'none'),
+    CASE WHEN count(*) <= 1 AND coalesce(bool_and(x.good), true) THEN ''
+         ELSE 'Permissive policies are combined with OR. A wider one lets others delete a team without retros; one on retros lets people delete history, and then the team. Review it.' END
+  FROM (SELECT p.tbl, p.polname, p.tbl = 'teams' AND p.polname = 'Owners can delete teams' AND q.polcmd = 'd'
+            AND coalesce(pg_get_expr(q.polqual, q.polrelid) = '(owner_id = auth.uid())', false) AS good
+        FROM policies p JOIN pg_policy q ON q.oid = p.oid
+        WHERE p.tbl IN ('teams', 'retros') AND p.polpermissive AND p.polcmd IN ('d', '*')) x
 
   UNION ALL
   SELECT 'POL-11', 'policies', 'While people write, a card is read by its author only (070)', 'required',

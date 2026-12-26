@@ -124,10 +124,12 @@ describe('what stays of a finished retro', () => {
     expect(await isMember()).toBe(true)
   })
 
-  it('deleting a retro or a whole team still takes everything along', async () => {
+  it('deleting a retro still takes everything along; a team can only be deleted without retros (081)', async () => {
     await leave()
     await db.remove('retros', PREV)
     for (const t of ['retro_cards', 'retro_votes', 'retro_groups']) expect(await db.rows(t), t).toEqual([])
+    await expect(db.remove('teams', TEAM)).rejects.toThrow(/retros_team_id_fkey/)
+    for (const r of (await db.rows('retros')).filter((r) => r.team_id === TEAM)) await db.remove('retros', r.id as string)
     await db.remove('teams', TEAM)
     expect(await db.rows('team_departures')).toEqual([])
     expect((await db.rows('retro_participants')).length + (await db.rows('team_members')).length).toBe(1) // the owner of the other team
