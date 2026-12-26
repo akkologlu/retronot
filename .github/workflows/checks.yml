@@ -1,0 +1,103 @@
+name: Checks
+# Everything a pull request has to pass before it may be merged, because a merge goes to production.
+#
+# It runs code nobody has reviewed yet, also from forks. So there are no secrets in here and nothing that writes:
+# invented settings, a throwaway database on the runner, and a token that can only read this public repository.
+# Never use here: pull_request_target, secrets, a cache or an artifact shared with another workflow.
+# src/test/pull-request-checks.test.ts watches over that.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true # a newer commit makes the older run useless
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+jobs:
+  code:
+    name: Types and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, package-manager-cache: false }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+        if: success() || failure() # both results in one run
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, package-manager-cache: false }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:run
+
+  build:
+    name: Build and first pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env: # invented: nothing answers at this address
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54899
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: synthetic-anon-key
+      NEXT_PUBLIC_BASE_URL: http://127.0.0.1:3927
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, package-manager-cache: false }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: node scripts/check-first-pages.mjs
+
+  database:
+    name: Database tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17 # the major version of Supabase
+        env: { POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8 }
+        ports: ['127.0.0.1:55432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      PG_PORT: 55432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, package-manager-cache: false }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: The driver, and the application from before 059 (docs/database-readiness.md, section 11)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pg" --ignore-scripts --no-audit --no-fund --save-exact pg@8.22.0
+          git fetch --quiet --depth=1 origin "$OLD_APP"
+          mkdir old-app && git archive "$OLD_APP" src | tar x -C old-app
+          echo "PG_DIR=$RUNNER_TEMP/pg" >> "$GITHUB_ENV"
+          echo "OLD_APP_DIR=$PWD/old-app" >> "$GITHUB_ENV"
+        env:
+          OLD_APP: 742275ab09ef43dc3d17727e8915f64bb1566595
+      - run: node supabase/tests/setup.mjs
+      - run: npm run test:db
+
+  # The only name the branch protection has to know. A job that was skipped or stopped counts as failed.
+  all:
+    name: All checks
+    if: always()
+    needs: [code, unit, build, database]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULTS" = "success success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
