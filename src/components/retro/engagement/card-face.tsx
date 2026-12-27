@@ -46,7 +46,7 @@ export function CardFace({ card, large, pop }: { card: { id: string; content: st
     <>
       {kindOf(card.kind) === 'unpopular' && <span className="@container mb-1.5 flex"><UnpopularBadge /></span>}
       {/* Stands at the first line; the text makes room for it. */}
-      {sticker === 'none' ? <span className="wrap-anywhere">{text}</span> : <span className="has-sticker wrap-anywhere"><Sticker id={sticker} large={large} pop={pop} />{text}</span>}
+      {sticker === 'none' ? text : <span className="has-sticker"><Sticker id={sticker} large={large} pop={pop} />{text}</span>}
     </>
   )
 }

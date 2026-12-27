@@ -60,7 +60,7 @@ const DraggableCard = memo(function DraggableCard({ card, onDropOnCard }: { card
     <div ref={(node) => { drop(preview(node)) }} data-card={card.id} style={{ opacity: isDragging ? 0.5 : 1 }}>
       <DesignedCard card={card} className={`mb-2 gap-0 bg-card pb-3 pt-0 shadow-sm hover:shadow-md transition-all ${isOver ? 'ring-2 ring-primary ring-offset-2' : ''}`}>
         {/* Held by its text. The reactions are for clicking. */}
-        <CardContent ref={(node) => { drag(node) }} className="cursor-move px-3 pb-3 pt-9"><CardFace card={card} /></CardContent>
+        <CardContent ref={(node) => { drag(node) }} className="cursor-move px-3 pb-3 pt-9 wrap-anywhere"><CardFace card={card} /></CardContent>
         <ReactionsInTurn cardId={card.id} className="px-3" />
       </DesignedCard>
     </div>

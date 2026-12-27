@@ -448,7 +448,7 @@ export default function WritePhase() {
                             ) : (
                               <>
                                 <div
-                                  className={isMyCard ? 'cursor-pointer' : 'blur-sm select-none'}
+                                  className={isMyCard ? 'cursor-pointer wrap-anywhere' : 'blur-sm select-none'}
                                   onDoubleClick={() => {
                                     if (canChange) openEdit(card)
                                   }}
@@ -599,7 +599,7 @@ const LookPreview = memo(function LookPreview({ id, content, look }: { id: strin
   // The mood is on the box itself, or on the card around it.
   if (sameLook({ ...look, theme: 'classic' }, PLAIN)) return null
   return (
-    <div className="rounded-md border border-dashed bg-card px-3 py-2 text-sm" data-testid="look-preview">
+    <div className="rounded-md border border-dashed bg-card px-3 py-2 text-sm wrap-anywhere" data-testid="look-preview">
       <p className="mb-1.5 text-xs text-muted-foreground">Preview</p>
       <CardFace pop card={{ id: `${id}-preview`, content: content.trim() || 'Your text', ...look }} />
     </div>

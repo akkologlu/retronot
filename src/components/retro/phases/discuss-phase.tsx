@@ -327,7 +327,7 @@ export default function DiscussPhase() {
                 </CardHeader>
                 <CardContent className="p-4 sm:p-6">
                   <DesignedPanel card={card} large>
-                    <div className="text-xl font-medium leading-relaxed sm:text-2xl"><CardFace card={card} large /></div>
+                    <div className="text-xl font-medium leading-relaxed wrap-anywhere sm:text-2xl"><CardFace card={card} large /></div>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       {typeof card.same_here === 'number' && <SameHere cardId={card.id} total={card.same_here} mine={!!card.same_mine} />}
                       <CardReactions cardId={card.id} />

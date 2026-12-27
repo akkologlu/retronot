@@ -267,7 +267,7 @@ const VoteCard = memo(function VoteCard({ topic, mine, canVote, total, onVote, o
         <div className="mb-2 text-sm font-semibold text-primary">{topic.group.name}</div>
         <div className="mb-4 flex-1 space-y-2">
           {topic.cards.map(card => (
-            <DesignedPanel key={card.id} card={card} className="rounded border bg-background p-2 text-sm shadow-sm">
+            <DesignedPanel key={card.id} card={card} className="rounded border bg-background p-2 text-sm shadow-sm wrap-anywhere">
               <CardFace card={card} />
               <CardReactions cardId={card.id} className="mt-2" />
             </DesignedPanel>
@@ -281,7 +281,7 @@ const VoteCard = memo(function VoteCard({ topic, mine, canVote, total, onVote, o
   return (
     <Card data-topic={topic.id} className={cn('relative transition-shadow', mine > 0 && 'ring-2 ring-primary/40 border-primary/40')}>
       <CardContent className="p-4 pt-8">
-        <DesignedPanel card={card} className="mb-4">
+        <DesignedPanel card={card} className="mb-4 wrap-anywhere">
           <CardFace card={card} />
           <CardReactions cardId={card.id} className="mt-3" />
         </DesignedPanel>

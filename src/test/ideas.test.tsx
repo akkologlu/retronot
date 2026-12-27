@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WritePhase from '@/components/retro/phases/write-phase'
-import { motionState } from '@/lib/engagement/motion'
+import { endRest, motionState } from '@/lib/engagement/motion'
 import { BUBBLES, createDeck, PROMPTS } from '@/lib/engagement/prompts'
 import { STICKERS } from '@/lib/engagement/catalog'
 import { emptyEngagement, useEngagementStore } from '@/lib/engagement/store'
@@ -39,7 +39,7 @@ beforeEach(() => {
   sessionStorage.clear()
   h.create.mockReset().mockReturnValue(new Promise(() => {}))
 })
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); useRetroStore.getState().reset() })
+afterEach(() => { cleanup(); endRest(); vi.clearAllMocks(); vi.unstubAllGlobals(); useRetroStore.getState().reset() })
 
 describe('the deck', () => {
   it('has at least sixty different questions, among them those of the bubbles', () => {
