@@ -243,7 +243,7 @@ describe('the author for one discussion', () => {
 
 it('playful_state() names what is there', async () => {
   const { offers } = (await call(MEMBER, 'playful_state', { p_retro_id: CUR })).data as { offers: string[] }
-  expect(offers).toEqual(['blind_votes', 'looks', 'mood', 'own_name', 'polls', 'reactions', 'same_here', 'themes', 'volunteer'])
+  expect(offers).toEqual(['blind_votes', 'build', 'looks', 'mood', 'own_name', 'polls', 'reactions', 'recap', 'same_here', 'themes', 'volunteer', 'words'])
 })
 it('what the application before this reads has not changed', async () => {
   const columns = async (name: string) => Object.keys((await board(MEMBER, name))[0]).sort()

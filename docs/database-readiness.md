@@ -1300,3 +1300,46 @@ After running `077` or `080` again, run `086` again: it narrows a right that `07
 stay. `rollback_087` makes the votes readable for everybody again while a retro votes. **`rollback_086` deletes** the
 looks, everything said with "Same here" and the names shown at that moment; it says at its beginning how to save them first.
 Cards, votes, groups and actions stay.
+
+
+## 22. The lobby's stories and the rocket (`089`, `090`)
+
+| Migration | What people see | What is kept |
+|---|---|---|
+| `089` | while a retro is written, a rocket that is built by the number of **people** who wrote a card | `retro_builds`: how many people took part when writing began, and the step reached (0 to 4) |
+| `090` | in the lobby: one word for the sprint out of twelve, and up to three things from the team's last retro | `retro_words`: one row per person until the retro starts, 24 hours at most; the totals in `retros.words`. Nothing for the last retro: it is read when somebody asks |
+
+**Who learns what.**
+
+- The rocket: nobody can read `retro_builds`. `playful_state()` gives the step to people who take part, only while the retro is
+  written, only if at least five people took part when it began, and never a step before three people wrote. Several cards of one
+  person count once. A step never goes back. It says neither who wrote nor how many.
+- One word: `retro_words` cannot be read by anybody through the API; `my_word()` gives people their own. The totals can be read
+  by everybody who can read the retro. The page therefore says "not who chose what" and does not promise anonymity: in a small
+  room a total that grows while somebody clicks can be guessed. The first choice counts, also from two windows. When the retro
+  leaves the lobby the single choices are deleted and only the totals stay.
+- `retros.words` is written by a trigger that counts again whatever a request says; a moderator cannot set it.
+- The last retro: `team_recap()` chooses the last finished retro of the team that is not archived, and says nothing unless
+  the person may read exactly that one (`may_see_retro()`). Topics need votes and at most two of them may share the first place.
+  Texts are cut at 120 characters. No names.
+
+Neither trigger can stop a card or a phase move: they answer an error with a warning.
+
+### Order
+
+1. Release the application first: it hides both until the database offers them.
+2. Run `supabase/checks/974_lobby_and_build_preflight.sql`. Do not go on with a `STOP`.
+3. Apply `089`, then `090`. Each is one transaction and waits at most 5 seconds; after a lock timeout nothing was changed.
+4. Run the preflight again and the readiness check. Stop on a required `FAIL`.
+
+`090` contains `playful_offers()` and `playful_state()` as a whole. **After running `080`, `083` or `086` again, run `090` again**;
+the readiness check says so (`FN-101` and following). `090` needs `083` and `086`; `089` needs neither, but nothing shows its
+step before `090`.
+
+`delete-expired-words` runs with `pg_cron` like the clean-up of `080`. Without `pg_cron` choices are still not given out after their
+time and are deleted when the retro starts; run `SELECT delete_expired_words();` by hand for retros that never start.
+
+### Undoing it
+
+`rollback_090`, then `rollback_089`, in `supabase/operations/`. The application may stay. They delete the words, their totals and
+the steps of the rockets. Retros, cards and actions stay.

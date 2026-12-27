@@ -70,7 +70,7 @@ async function overlapping<T>(user: string, first: string, second: () => Promise
 describe('refused: changing a retro', () => {
   const COLUMNS = {
     name: 'other', template_type: 'other', phase_started_at: '2020-01-01T00:00:00+00:00', current_discussion_card_id: CARD,
-    config: { ...decided, voteLimit: 99 }, moderator_id: MEMBER, created_by: MEMBER, created_at: '2020-01-01T00:00:00+00:00', phase: 'group', id: PREV.replace('20', '99'),
+    config: { ...decided, voteLimit: 99 }, moderator_id: MEMBER, created_by: MEMBER, created_at: '2020-01-01T00:00:00+00:00', phase: 'group', words: { rev: 1, counts: { fun: 9 } }, id: PREV.replace('20', '99'),
   }
   it('knows every column, so a new one has to be thought about', async () => {
     expect(Object.keys(await row()).sort()).toEqual([...Object.keys(COLUMNS), 'archived_at', 'team_id'].sort())

@@ -14,7 +14,7 @@ const GONE = id(99)
 
 const dbs: Record<string, PgReviewDb> = {}
 beforeAll(async () => {
-  for (const name of ['review_058', 'review_060', 'review_062', 'review_074', 'review_075', 'review_080', 'review_083', 'baseline_058', 'baseline_062']) dbs[name] = await createReviewDb(name)
+  for (const name of ['review_058', 'review_060', 'review_062', 'review_074', 'review_075', 'review_080', 'review_083', 'review_088', 'baseline_058', 'baseline_062']) dbs[name] = await createReviewDb(name)
 })
 afterAll(async () => { for (const db of Object.values(dbs)) await db.pool.end() })
 
@@ -206,7 +206,7 @@ describe('existing data', () => {
     await c.query('SAVEPOINT s')
     await expect(c.query(operation('resume'))).rejects.toThrow(/Not resumed/)
     await c.query('ROLLBACK TO s')
-    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed', '076_mood_check_in', '077_card_themes', '078_card_reactions', '079_quick_polls', '080_playful_state', '081_teams_with_retros_stay', '083_looking_back_leaves_no_trace', '086_card_moments', '087_votes_stay_secret', '088_volunteers'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
+    for (const m of [M059, M060, M061, ...['062_guard_action_item_review', '063_group_changes_reach_everyone', '064_constant_cost_board_access', '065_no_joining_without_invitation', '066_invite_team_name', '067_invite_codes_stay_private', '068_retro_changes_follow_the_rules', '069_cards_belong_to_their_author', '070_cards_stay_private', '071_cards_on_their_way', '073_private_retro_channels', '074_membership_decides', '075_closed_retros_stay_closed', '076_mood_check_in', '077_card_themes', '078_card_reactions', '079_quick_polls', '080_playful_state', '081_teams_with_retros_stay', '083_looking_back_leaves_no_trace', '086_card_moments', '087_votes_stay_secret', '088_volunteers', '089_build_together', '090_lobby_stories'].map((f) => read(`migrations/${f}.sql`).replace(/^(BEGIN|COMMIT);$/gm, ''))]) await c.query(m)
     await c.query('RESET search_path') // 081 sets it for its transaction
     expect(await problemsIn(c)).toEqual(['CAR-04 WARN', 'TRG-07 WARN'])
     await c.query('SAVEPOINT s')
@@ -255,6 +255,10 @@ describe('readiness check 995', () => {
   const NEW086 = [...['TBL', 'COL', 'RLS', 'PRS'].map((k) => `${k}-31 FAIL`), 'KEY-21 FAIL', ...range('FK', 51, 54), ...range('FN', 91, 100), ...['91', '92', '93', '94', '95', '100'].map((n) => `EXE-${n} FAIL`),
     'TRG-31 FAIL', 'TRG-32 FAIL', 'POL-31 FAIL', 'COL-06 FAIL'], M086 = NEW086
   REST.push(...NEW086)
+  // 089 and 090, which need 074 and 083.
+  const M089 = [...['TBL', 'COL', 'RLS', 'PRS'].flatMap((k) => range(k, 32, 33)), 'COL-04 FAIL', 'KEY-22 FAIL', 'KEY-23 FAIL', ...range('FK', 55, 57), ...range('FN', 101, 112),
+    ...['104', '107', '108', '109', '111'].map((n) => `EXE-${n} FAIL`), 'TRG-33 FAIL', 'TRG-34 FAIL', 'TRG-35 FAIL', 'KEEP-01 FAIL', 'KEEP-02 FAIL']
+  REST.push(...M089)
   const once = (...codes: string[]) => [...new Set(codes)].sort()
   const M058 = read('migrations/058_moderator_presence.sql')
   const UNDONE_TRANSFER = M058.slice(M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator'), M058.indexOf('$$;', M058.indexOf('CREATE OR REPLACE FUNCTION public.transfer_moderator')) + 3)
@@ -264,11 +268,12 @@ describe('readiness check 995', () => {
   // 064 cannot be applied to the 029 history (RN-031), nor can 070 and 073 to 080 and 083, which need it.
   it('after the last migration only the known differences of each history remain', async () => {
     expect(await problems('review_062')).toEqual(['TRG-07 WARN'])
-    expect(await problems('review_083')).toEqual(once(...M086, 'TRG-07 WARN'))
-    expect(await problems('review_080')).toEqual(once(...M081, ...M083, ...M086, 'TRG-07 WARN'))
-    expect(await problems('review_075')).toEqual(once(...FUN, ...M081, ...M083, ...M086, 'TRG-07 WARN'))
-    expect(await problems('review_074')).toEqual(once(...FUN, ...M075, ...M081, ...M083, ...M086, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'))
-    expect(await problems('baseline_062')).toEqual(once(...M074, ...M075, ...FUN, ...NEW083, ...NEW086, 'FN-17 FAIL', 'POL-05 FAIL'))
+    expect(await problems('review_088')).toEqual(once(...M089, 'TRG-07 WARN'))
+    expect(await problems('review_083')).toEqual(once(...M086, ...M089, 'TRG-07 WARN'))
+    expect(await problems('review_080')).toEqual(once(...M081, ...M083, ...M086, ...M089, 'TRG-07 WARN'))
+    expect(await problems('review_075')).toEqual(once(...FUN, ...M081, ...M083, ...M086, ...M089, 'TRG-07 WARN'))
+    expect(await problems('review_074')).toEqual(once(...FUN, ...M075, ...M081, ...M083, ...M086, ...M089, 'FN-09 FAIL', 'FN-17 FAIL', 'TRG-07 WARN'))
+    expect(await problems('baseline_062')).toEqual(once(...M074, ...M075, ...FUN, ...NEW083, ...NEW086, ...M089, 'FN-17 FAIL', 'POL-05 FAIL'))
   })
   it('names what is missing at each earlier stage', async () => {
     expect(await problems('review_060')).toEqual(once(...REST, CODES, 'FN-17 FAIL', 'POL-06 FAIL', 'TRG-07 WARN'))
@@ -396,6 +401,15 @@ describe('readiness check 995', () => {
     ['votes are open while people vote', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('my_counted_retro_ids()'::regprocedure), '''discuss'', ''summary''', '''vote'', ''discuss'', ''summary'''); END $x$`, 'FN-97 FAIL'],
     ['clients can ask which topic leads', 'GRANT EXECUTE ON FUNCTION first_topic(uuid) TO authenticated', 'SEC-01 FAIL'],
     ['an action can be taken from somebody', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('volunteer_for_action(uuid)'::regprocedure), 'a.assigned_to_user_id IS NULL AND', ''); END $x$`, 'FN-100 FAIL'],
+    // 089 and 090
+    ['the rocket says that one person wrote everything', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('build_reached(uuid,integer)'::regprocedure), 'x.people < 3', 'x.people < 1'); END $x$`, 'FN-101 FAIL'],
+    ['it flies in a room of two', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('build_stage(uuid)'::regprocedure), 'b.cohort >= 5 AND', ''); END $x$`, 'FN-104 FAIL'],
+    ['how many people write can be read', 'GRANT SELECT ON retro_builds TO authenticated', 'PRS-32 WARN'],
+    ['who chose which word can be read', 'GRANT SELECT ON retro_words TO authenticated', 'PRS-33 WARN'],
+    ['a word can be changed', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('choose_word(uuid,text)'::regprocedure), 'WHERE s.expires_at <= clock_timestamp()', ''); END $x$`, 'FN-108 FAIL'],
+    ['people write the numbers themselves', 'DROP TRIGGER write_words ON retros', 'TRG-35 FAIL'],
+    ['the last retro is told to people who may not open it', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('team_recap(uuid)'::regprocedure), 'WHERE public.may_see_retro(l.id)', ''); END $x$`, 'FN-111 FAIL'],
+    ['words of forgotten lobbies stay', `SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'delete-expired-words'`, 'KEEP-01 FAIL'],
   ])('notices when %s', (_what, change, ...problem) => inTransaction(async (c) => {
     await c.query(change)
     expect(await problemsIn(c)).toEqual([...problem, 'TRG-07 WARN'].sort())

@@ -75,7 +75,8 @@ describe('who reads which votes', () => {
   it('no function gives out totals before the end', async () => {
     const names = (await db.sql(`SELECT p.proname AS n FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ILIKE '%retro_votes%'
       AND (has_function_privilege('authenticated', p.oid, 'EXECUTE') OR has_function_privilege('anon', p.oid, 'EXECUTE')) AND p.prorettype <> 'trigger'::regtype`)).map((r) => r.n)
-    expect(names).toEqual([])
+    // team_recap() (090) names the leading topic of the last finished retro, whose votes are open; see lobby-stories.test.ts.
+    expect(names).toEqual(['team_recap'])
   })
 })
 
