@@ -14,7 +14,7 @@ import { StylePicker } from '@/components/retro/engagement/style-picker'
 import { cn } from '@/lib/utils'
 import { chooseTheme } from '@/lib/engagement/actions'
 import { lookOf, PLAIN, sameLook, themeOf, type Look } from '@/lib/engagement/catalog'
-import { endRest, restMotion } from '@/lib/engagement/motion'
+import { endRest, restMotion, showNow } from '@/lib/engagement/motion'
 import { BUBBLES, drawPrompt } from '@/lib/engagement/prompts'
 import { useOffered } from '@/lib/engagement/store'
 import { Plus, Send, Pencil, Check, X } from 'lucide-react'
@@ -596,10 +596,15 @@ const Still = memo(
 
 /** How the text will look, apart from the box it is typed in, which stays still. */
 const LookPreview = memo(function LookPreview({ id, content, look }: { id: string; content: string; look: Look }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const text = box.current?.querySelector<HTMLElement>('[data-effect]')
+    if (text) showNow(text)
+  }, [look.effect])
   // The mood is on the box itself, or on the card around it.
   if (sameLook({ ...look, theme: 'classic' }, PLAIN)) return null
   return (
-    <div className="rounded-md border border-dashed bg-card px-3 py-2 text-sm wrap-anywhere" data-testid="look-preview">
+    <div ref={box} className="rounded-md border border-dashed bg-card px-3 py-2 text-sm wrap-anywhere" data-testid="look-preview">
       <p className="mb-1.5 text-xs text-muted-foreground">Preview</p>
       <CardFace pop card={{ id: `${id}-preview`, content: content.trim() || 'Your text', ...look }} />
     </div>

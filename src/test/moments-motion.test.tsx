@@ -3,7 +3,7 @@ import { Profiler } from 'react'
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CardFace } from '@/components/retro/engagement/card-face'
-import { AT_ONCE, holdMotion, MAX_PERIOD_MS, MIN_PERIOD_MS, motionState, restMotion, endRest, QUIET_AFTER_MS, watchEffect, waveParts } from '@/lib/engagement/motion'
+import { AT_ONCE, holdMotion, MAX_PERIOD_MS, MIN_PERIOD_MS, motionState, restMotion, endRest, QUIET_AFTER_MS, showNow, watchEffect, waveParts } from '@/lib/engagement/motion'
 import { setPlayfulPref } from '@/lib/engagement/prefs'
 import { cancelFlights, FLIGHT_MS, flyToken } from '@/lib/engagement/tokens'
 import { createFusion, letGo, reachFor } from '@/lib/engagement/fusion'
@@ -113,6 +113,19 @@ describe('the effect of a text', () => {
     await pass(QUIET_AFTER_MS + 7_100)
     expect(played.length).toBeGreaterThan(0)
     stop()
+  })
+  it('plays at once for whoever chooses it, and then as often as always', async () => {
+    const text = node(), stop = watchEffect(text, 'card-1', 'pulse')
+    showNow(text)
+    expect(played.map((p) => p.at)).toEqual([performance.now()])
+    seen.forEach((see) => see(true)) // the browser says a moment later that it is in sight
+    await pass(20_000)
+    expect(played.length).toBeGreaterThanOrEqual(3)
+    played.slice(1).forEach((p, i) => expect(p.at - played[i].at).toBeGreaterThanOrEqual(MIN_PERIOD_MS))
+    played = []; less = true; showNow(text)
+    expect(played).toEqual([])
+    stop(); less = false; showNow(text)
+    expect(played).toEqual([])
   })
   it('never plays with less motion; the text is the same', async () => {
     less = true

@@ -127,8 +127,8 @@ function listen() {
       const entry = entries.get(target as HTMLElement);
       if (!entry || entry.visible === isIntersecting) return;
       entry.visible = isIntersecting;
-      if (isIntersecting) entry.due = first(entry);
-      else stop(entry);
+      if (!isIntersecting) stop(entry);
+      else if (entry.due < performance.now() || !entry.playing.length) entry.due = first(entry);
     });
     plan();
   });
@@ -162,6 +162,16 @@ export function watchEffect(node: HTMLElement, id: string, effect: EffectId | "f
     stopListening?.();
     stopListening = null;
   };
+}
+
+/** Somebody has just chosen the effect of this text: they see it now, and then as often as always. */
+export function showNow(node: HTMLElement) {
+  const entry = entries.get(node);
+  if (!entry || lessMotion()) return;
+  stop(entry);
+  entry.playing = gesture(node, entry.effect);
+  entry.due = performance.now() + entry.period;
+  plan();
 }
 
 /** Nothing moves until the returned function is called. */
