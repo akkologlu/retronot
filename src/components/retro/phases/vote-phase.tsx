@@ -223,10 +223,10 @@ const VoteCard = memo(function VoteCard({ topic, mine, canVote, total, onVote, o
 }) {
   const closed = total !== undefined
   const footer = (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+    <div className="@container flex flex-wrap items-center justify-between gap-2 border-t pt-3">
       <VoteTotal counting={total} />
       <div className={cn('flex items-center gap-1.5', closed && 'pointer-events-none')} role="group" aria-label="Your votes" inert={closed}>
-        <span className="mr-0.5 text-xs text-muted-foreground" aria-hidden="true">Yours</span>
+        <span className="mr-0.5 hidden text-xs text-muted-foreground @[9rem]:inline" aria-hidden="true">Yours</span>
         <button
           onClick={() => onTakeBack(topic)}
           disabled={!mine}

@@ -400,7 +400,7 @@ export default function DiscussPhase() {
                 id="assignee-select"
                 value={assigneeId}
                 onChange={(e) => setAssigneeId(e.target.value)}
-                className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
               >
                 <option value="">Assign to (optional)</option>
                 {participantOptions.map(p => (
@@ -415,7 +415,7 @@ export default function DiscussPhase() {
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
                 aria-label="Due date"
               />
             </div>

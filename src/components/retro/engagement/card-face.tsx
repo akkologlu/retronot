@@ -28,8 +28,9 @@ export function Sticker({ id, large, pop }: { id: StickerId; large?: boolean; po
 }
 
 export const UnpopularBadge = ({ className }: { className?: string }) => (
-  <span className={cn('inline-flex items-center gap-1 rounded-full border border-red-700/25 bg-background px-2 py-0.5 text-xs font-medium text-foreground', className)}>
-    <Chili className="size-3.5 shrink-0" />
+  <span className={cn('inline-flex items-center gap-1 rounded-full border border-red-700/25 bg-background px-1.5 py-0.5 text-[11px] font-medium leading-tight @[7rem]:px-2 @[7rem]:text-xs text-foreground', className)}>
+    {/* In a very narrow column the words matter more. */}
+    <Chili className="hidden size-3.5 shrink-0 @[7rem]:block" />
     Unpopular opinion
   </span>
 )
@@ -43,9 +44,9 @@ export function CardFace({ card, large, pop }: { card: { id: string; content: st
   const text = <ExpressiveText id={card.id} effect={effectOf(card.effect)} text={card.content} />
   return (
     <>
-      {kindOf(card.kind) === 'unpopular' && <span className="mb-1.5 flex"><UnpopularBadge /></span>}
+      {kindOf(card.kind) === 'unpopular' && <span className="@container mb-1.5 flex"><UnpopularBadge /></span>}
       {/* Stands at the first line; the text makes room for it. */}
-      {sticker === 'none' ? text : <span className="has-sticker"><Sticker id={sticker} large={large} pop={pop} />{text}</span>}
+      {sticker === 'none' ? <span className="wrap-anywhere">{text}</span> : <span className="has-sticker wrap-anywhere"><Sticker id={sticker} large={large} pop={pop} />{text}</span>}
     </>
   )
 }
