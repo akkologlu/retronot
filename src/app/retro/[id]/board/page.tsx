@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRetroStore } from '@/lib/store/retro-store'
 import ReviewPhase from '@/components/retro/phases/review-phase'
 import WritePhase from '@/components/retro/phases/write-phase'
@@ -10,17 +10,18 @@ import DiscussPhase from '@/components/retro/phases/discuss-phase'
 import { PhaseTransitionOverlay } from '@/components/retro/phase-transition-overlay'
 import { Loader2 } from 'lucide-react'
 import { revealBoard } from '@/lib/engagement/reveal'
+import { sawVotingEnd } from '@/lib/engagement/vote-reveal'
 import { PHASE_ORDER, type Phase as RetroPhase } from '@/lib/phases'
 import { AnimatePresence, motion } from 'framer-motion'
 
 type Phase = 'review' | 'write' | 'group' | 'vote' | 'discuss' | 'summary'
 
-function PhaseComponent({ phase }: { phase: string }) {
+function PhaseComponent({ phase, onRevealed }: { phase: string; onRevealed?: () => void }) {
   switch (phase) {
     case 'review': return <ReviewPhase />
     case 'write': return <WritePhase />
     case 'group': return <GroupPhase />
-    case 'vote': return <VotePhase />
+    case 'vote': return <VotePhase onRevealed={onRevealed} />
     case 'discuss': return <DiscussPhase />
     // On the way to the page of this phase (RetroInitializer).
     case 'lobby':
@@ -33,6 +34,15 @@ export default function RetroBoardPage() {
   const { retro } = useRetroStore()
   const prevPhaseRef = useRef<string | null>(null)
   const [overlay, setOverlay] = useState<{ phase: Phase; direction: 'forward' | 'back' } | null>(null)
+  // Voting has just ended, while this page was open: the board stays for a moment and shows
+  // the totals. The retro is in the discussion already. Once per end of voting, and only
+  // for who saw it; decided in the same render, so that no other screen comes in between.
+  const [visit, setVisit] = useState({ phase: retro?.phase, start: retro?.phase_started_at })
+  const [revealing, setRevealing] = useState(false)
+  if (visit.phase !== retro?.phase || visit.start !== retro?.phase_started_at) {
+    setVisit({ phase: retro?.phase, start: retro?.phase_started_at })
+    setRevealing(visit.phase === 'vote' && retro?.phase === 'discuss' && sawVotingEnd(retro.phase_started_at))
+  }
   // Writing has just ended, while this page was open: the designs of the cards come up
   // once, when they can be seen.
   const toReveal = useRef(false)
@@ -46,6 +56,8 @@ export default function RetroBoardPage() {
       if (current === 'review' || current === 'write') {
         setOverlay({ phase: current as Phase, direction: 'forward' }) // eslint-disable-line react-hooks/set-state-in-effect
       }
+    } else if (prevPhaseRef.current === 'vote' && current === 'discuss') {
+      setOverlay(null) // the results are the way from one to the other
     } else if (prevPhaseRef.current !== current) {
       const movedBack =
         PHASE_ORDER.indexOf(current) < PHASE_ORDER.indexOf(prevPhaseRef.current as RetroPhase)
@@ -61,13 +73,17 @@ export default function RetroBoardPage() {
     toReveal.current = false
   }
 
+  const endReveal = useCallback(() => setRevealing(false), [])
+
   if (!retro) return <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin" /></div>
+
+  const shown = revealing ? 'vote' : retro.phase
 
   return (
     <>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          key={retro.phase}
+          key={shown}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -75,7 +91,7 @@ export default function RetroBoardPage() {
           className="h-full"
           layoutRoot
         >
-          <PhaseComponent phase={retro.phase} />
+          <PhaseComponent phase={shown} onRevealed={revealing ? endReveal : undefined} />
         </motion.div>
       </AnimatePresence>
 

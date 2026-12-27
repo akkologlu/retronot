@@ -345,3 +345,57 @@
   .live-float { animation: live-still 1.6s linear both; }
   @keyframes live-still { 0%, 100% { opacity: 0; } 15%, 75% { opacity: 1; } }
 }
+
+/* ---- text effects and stickers ------------------------------------------- */
+.text-effect { display: block; position: relative; transform-origin: 0 60%; }
+.text-effect[data-effect="wobble"] { transform-origin: 50% 50%; }
+/* What an emphasis looks like while it stands still. */
+.text-effect[data-effect="emphasis"] { font-weight: 600; }
+.card-sticker {
+  float: left;
+  width: 34px;
+  height: 34px;
+  margin: -5px 8px 2px -5px;
+  rotate: -8deg;
+}
+.card-sticker-large { width: 52px; height: 52px; margin: -8px 14px 2px -6px; }
+.sticker-pop { animation: sticker-pop .22s cubic-bezier(.3,1.5,.5,1); }
+@keyframes sticker-pop { from { opacity: 0; transform: scale(.5) rotate(14deg); } }
+/* A sticker is taller than a line of text: what follows stands under both. */
+.has-sticker { display: flow-root; padding: 5px 0 0 5px; margin: -5px 0 0 -5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sticker-pop { animation: none; }
+}
+
+/* ---- vote tokens --------------------------------------------------------- */
+.vote-token {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--background);
+  background: radial-gradient(circle at 50% 50%, transparent 42%, rgb(255 255 255 / .45) 44% 52%, transparent 54%), var(--primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .25);
+  transition: opacity .16s, transform .16s;
+}
+.vote-token-spent { opacity: .18; transform: scale(.8); box-shadow: none; }
+.vote-token-flying { position: fixed; left: -10px; top: -10px; z-index: 60; pointer-events: none; transition: none; }
+@media (prefers-reduced-motion: reduce) { .vote-token { transition: none; } }
+
+/* ---- a card on its way into a group ---------------------------------------- */
+.fusion-ghost { position: fixed; z-index: 50; margin: 0; pointer-events: none; }
+
+/* ---- same here, names ------------------------------------------------------ */
+.same-here-on { animation: same-here .26s ease-out; }
+@keyframes same-here { 40% { transform: rotate(-14deg) scale(1.18); } 75% { transform: rotate(8deg); } }
+[data-appears] .author-shape { animation: author-shape .45s ease-in both; }
+[data-appears] .author-face { animation: author-face .45s ease-out both; }
+[data-appears] .author-name { animation: author-name .45s ease-out both; }
+@keyframes author-shape { 0%, 35% { opacity: .55; } 100% { opacity: 0; } }
+@keyframes author-face { 0%, 35% { opacity: 0; } }
+@keyframes author-name { 0%, 30% { opacity: 0; transform: translateX(-4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .same-here-on, [data-appears] :is(.author-shape, .author-face, .author-name) { animation: none; }
+  [data-appears] .author-shape { opacity: 0; }
+}

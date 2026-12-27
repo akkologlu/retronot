@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 
 import { DesignedPanel } from '@/components/retro/engagement/card-design'
+import { ActionOwner } from '@/components/retro/engagement/volunteer-button'
 import { CardReactions } from '@/components/retro/engagement/card-reactions'
 import { TeamPulse } from '@/components/retro/engagement/team-pulse'
 import { useEngagementStore } from '@/lib/engagement/store'
@@ -163,6 +164,7 @@ export default function SummaryPage() {
                           <div className={actionClass}>
                             {item.content}
                             {item.due_date && <span className="block mt-1 opacity-70">Due {item.due_date}</span>}
+                            {!isCapturing && <ActionOwner item={item} />}
                           </div>
                         </div>
                       </CardContent>
@@ -225,6 +227,7 @@ export default function SummaryPage() {
                                 {itemActionItems.map(ai => (
                                   <li key={ai.id} data-file="part" className={actionClass}>
                                     {ai.content}
+                                    {!isCapturing && <ActionOwner item={ai} />}
                                   </li>
                                 ))}
                               </ul>
@@ -250,7 +253,7 @@ export default function SummaryPage() {
                 Other action items
               </div>
               <div data-file="list" className={listClass}>
-                {looseActions.map(ai => <div key={ai.id} className={actionClass}>{ai.content}</div>)}
+                {looseActions.map(ai => <div key={ai.id} className={actionClass}>{ai.content}{!isCapturing && <ActionOwner item={ai} />}</div>)}
               </div>
             </div>
           )}

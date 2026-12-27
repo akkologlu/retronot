@@ -179,7 +179,8 @@ export function ParticipantsSidebar() {
                   <span className="truncate text-xs text-muted-foreground">
                     {!known ? 'Status unknown' : participant.online ? 'Online' : 'Offline'}
                   </span>
-                  {retro.phase === 'vote' && (
+                  {/* Only one's own: how many votes the others have left is not told while voting is secret. */}
+                  {retro.phase === 'vote' && participant.user_id === currentUserId && (
                     <div className="mt-1 flex gap-0.5">
                       {Array.from({ length: parseRetroConfig(retro.config).voteLimit }).map((_, i) => {
                         const votesUsed = votes.filter(v => v.participant_id === participant.id).length

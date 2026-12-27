@@ -88,7 +88,7 @@ function setup({
   strict?: boolean
 }) {
   useRetroStore.getState().reset()
-  useRetroStore.setState({ retro: retro(current), cards, votes, groups })
+  useRetroStore.setState({ retro: retro(current), cards, votes, groups, votesComplete: true })
   mocks.getUser.mockResolvedValue({ data: { user: { id: userId } } })
   return render(strict ? <StrictMode><DiscussPhase /></StrictMode> : <DiscussPhase />)
 }

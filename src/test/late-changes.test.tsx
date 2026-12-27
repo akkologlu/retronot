@@ -16,7 +16,7 @@ type Answer = { data: unknown; error: { message: string; hint?: string } | null 
 const ME = '00000000-0000-4000-8000-0000000000aa'
 const LATE = { data: null, error: { message: 'Cards can only be moved while grouping', hint: 'phase' } }
 const h = vi.hoisted(() => ({
-  toastError: vi.fn(), rpc: vi.fn(async () => ({ error: null })), drops: new Map<string, { drop: (item: { id: string; groupId?: string }) => void }>(),
+  toastError: vi.fn(), rpc: vi.fn(async () => ({ error: null })), drops: new Map<string, { drop: (item: { id: string; groupId?: string }, monitor: unknown) => void }>(),
   answer: (() => ({ data: null, error: null })) as (table: string, op: string, id?: string) => unknown,
 }))
 
@@ -26,6 +26,7 @@ vi.mock('@/components/retro/phase-controls', () => ({ PhaseControls: () => null 
 // Dragging does not exist in jsdom: the test calls what a drop calls.
 vi.mock('react-dnd', () => ({
   DndProvider: ({ children }: { children: React.ReactNode }) => children,
+  useDragLayer: () => false,
   useDrag: () => [{ isDragging: false }, () => {}, () => {}],
   useDrop: (spec: () => never, [target]: string[]) => { h.drops.set(target, spec()); return [{ isOver: false }, () => {}] },
 }))
@@ -59,7 +60,7 @@ async function merge(answer: (table: string, op: string, id?: string) => Answer)
   h.answer = answer
   open('group', { cards: [card('a', 'old'), card('b')], groups: [{ id: 'old', retro_id: 'r', name: 'Old', created_at: '' }] })
   await act(async () => { render(<GroupPhase />) })
-  await act(async () => { h.drops.get('b')!.drop({ id: 'a', groupId: 'old' }) })
+  await act(async () => { h.drops.get('b')!.drop({ id: 'a', groupId: 'old' }, { getSourceClientOffset: () => null, didDrop: () => false }) })
 }
 const made = { id: 'new', retro_id: 'r', name: 'Group', created_at: '' }
 const saved = { data: null, error: null }

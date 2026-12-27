@@ -132,7 +132,7 @@ function Dock({ place, lead }: { place: 'sidebar' | 'bar'; lead?: ReactNode }) {
 }
 
 function DisplaySettings() {
-  const { plainCards, liveReactions } = usePlayfulPrefs()
+  const { plainCards, liveReactions, still } = usePlayfulPrefs()
   return (
     <Popover>
       <PopoverTrigger asChild><DockButton label="Display" icon={<SlidersHorizontal className="size-4" />} /></PopoverTrigger>
@@ -140,6 +140,10 @@ function DisplaySettings() {
         <div className="flex items-center justify-between gap-3">
           <Label htmlFor="show-designs">Card moods</Label>
           <Switch id="show-designs" checked={!plainCards} onCheckedChange={(on) => setPlayfulPref({ plainCards: !on })} />
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="show-motion">Moving text</Label>
+          <Switch id="show-motion" checked={!still} onCheckedChange={(on) => setPlayfulPref({ still: !on })} />
         </div>
         {liveReactionsOn() && (
           <div className="flex items-center justify-between gap-3">

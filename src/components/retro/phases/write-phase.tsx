@@ -7,9 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
 import { DesignArt, designClass, DesignedCard, DesignPicker, useChosenTheme } from '@/components/retro/engagement/card-design'
+import { CardFace } from '@/components/retro/engagement/card-face'
+import { StylePicker } from '@/components/retro/engagement/style-picker'
 import { cn } from '@/lib/utils'
 import { chooseTheme } from '@/lib/engagement/actions'
-import { themeOf, type ThemeId } from '@/lib/engagement/catalog'
+import { lookOf, PLAIN, sameLook, themeOf, type Look } from '@/lib/engagement/catalog'
+import { endRest, restMotion } from '@/lib/engagement/motion'
+import { useOffered } from '@/lib/engagement/store'
 import { Plus, Send, Pencil, Check, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
@@ -36,9 +40,11 @@ const NOT_SAVED = "Your card wasn't saved. Check your connection and try again."
 const NOT_SENT = "Your card wasn't sent, because the page is still loading. Try again in a moment."
 const SAVE_UNCONFIRMED = "Couldn't confirm your card was saved. It will disappear if it wasn't."
 
+const KeptLook = z.object({ theme: z.string().nullish(), effect: z.string().nullish(), sticker: z.string().nullish(), kind: z.string().nullish() })
 const KeptText = z.object({
-  boxes: z.array(z.object({ column: z.string(), content: z.string(), id: z.string().optional(), theme: z.string().optional() })),
-  edits: z.array(z.object({ id: z.string(), content: z.string() })),
+  // `theme`: what a page from before the other looks has kept.
+  boxes: z.array(z.object({ column: z.string(), content: z.string(), id: z.string().optional(), theme: z.string().optional(), look: KeptLook.optional() })),
+  edits: z.array(z.object({ id: z.string(), content: z.string(), look: KeptLook.optional() })),
 })
 type KeptText = z.infer<typeof KeptText>
 
@@ -78,11 +84,13 @@ export default function WritePhase() {
   const { retro, userId, cards, drafts, realtimeChannel, cardSync } = useRetroStore()
   const [newCardContent, setNewCardContent] = useState('')
   // Every new card starts as a plain one.
-  const [newTheme, setNewTheme] = useState<ThemeId>('classic')
+  const [newLook, setNewLook] = useState<Look>(PLAIN)
   const newText = useRef<HTMLTextAreaElement>(null)
   const [activeColumn, setActiveColumn] = useState<string | null>(null)
   const [editingCardId, setEditingCardId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
+  const [editLook, setEditLook] = useState<Look>(PLAIN)
+  const looksOffered = useOffered('looks')
   // Texts brought back by a reload, offered one after another.
   const [waitingBoxes, setWaitingBoxes] = useState<KeptText['boxes']>([])
   const [waitingEdits, setWaitingEdits] = useState<KeptText['edits']>([])
@@ -90,7 +98,9 @@ export default function WritePhase() {
 
   const openEdit = (next?: KeptText['edits'][number]) => {
     setEditingCardId(next?.id ?? null)
-    if (next) setEditContent(next.content)
+    if (!next) return
+    setEditContent(next.content)
+    setEditLook(lookOf(next.look ?? cards.find((c) => c.id === next.id)))
   }
   const closeEdit = () => {
     const [next, ...rest] = waitingEdits
@@ -99,7 +109,7 @@ export default function WritePhase() {
   }
   const openBox = (next?: KeptText['boxes'][number]) => {
     setActiveColumn(next?.column ?? null)
-    setNewTheme(themeOf(next?.theme))
+    setNewLook(lookOf(next?.look ?? { theme: next?.theme }))
     if (next) setNewCardContent(next.content)
   }
   const closeBox = () => {
@@ -113,13 +123,13 @@ export default function WritePhase() {
   const currentText = () => {
     const unsaved = cards
       .filter((c) => userId && c.author_id === userId && c.content && (cardSync.pending[c.id]?.creating || cardSync.placeholders[c.id]))
-      .map((c) => ({ column: c.column_name, content: c.content, id: c.id, theme: themeOf(c.theme) }))
-    const box = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent, theme: newTheme }] : []
+      .map((c) => ({ column: c.column_name, content: c.content, id: c.id, look: lookOf(c) }))
+    const box = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent, look: newLook }] : []
     const boxes = [...box, ...waitingBoxes, ...unsaved]
-    const edit = editingCardId ? [{ id: editingCardId, content: editContent }] : []
+    const edit = editingCardId ? [{ id: editingCardId, content: editContent, look: editLook }] : []
     const unsavedEdits = cards
       .filter((c) => c.id !== editingCardId && (cardSync.pending[c.id]?.visibleRev ?? 0) > (cardSync.pending[c.id]?.confirmedRev ?? 0))
-      .map((c) => ({ id: c.id, content: c.content }))
+      .map((c) => ({ id: c.id, content: c.content, look: lookOf(c) }))
     const edits = [...edit, ...waitingEdits, ...unsavedEdits]
     return boxes.length || edits.length ? { boxes, edits } : null
   }
@@ -128,7 +138,7 @@ export default function WritePhase() {
     const boxes = kept.boxes.filter((b) => !cards.some((c) => c.id === b.id))
     if (!(activeColumn && newCardContent) && boxes.length) openBox(boxes.shift())
     setWaitingBoxes(boxes)
-    const edits = kept.edits.filter((e) => cards.some((c) => c.id === e.id && c.content !== e.content))
+    const edits = kept.edits.filter((e) => cards.some((c) => c.id === e.id && (c.content !== e.content || (e.look && !sameLook(lookOf(e.look), lookOf(c))))))
     if (!editingCardId && edits.length) openEdit(edits.shift())
     setWaitingEdits(edits)
   }
@@ -142,16 +152,16 @@ export default function WritePhase() {
     latest.current = {
       offer: () => {
         if (!userId || !retro) return
-        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, userId).map(({ column, content, theme }) => ({ column, content, theme }))
+        const boxes = useRetroStore.getState().takeUnsavedTexts(retro.id, userId).map(({ column, content, look }) => ({ column, content, look }))
         if (!boxes.length) return
         if (!(activeColumn && newCardContent)) openBox(boxes.shift())
         setWaitingBoxes([...waitingBoxes, ...boxes])
       },
       leave: () => {
         if (!userId || !retro) return
-        const open = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent, theme: newTheme }] : []
+        const open = activeColumn && newCardContent ? [{ column: activeColumn, content: newCardContent, look: newLook }] : []
         useRetroStore.getState().keepUnsavedTexts(
-          [...open, ...waitingBoxes].map(({ column, content, theme }) => ({ retroId: retro.id, userId, column, content, theme })),
+          [...open, ...waitingBoxes].map(({ column, content, look }) => ({ retroId: retro.id, userId, column, content, look: lookOf(look) })),
         )
       },
     }
@@ -196,7 +206,7 @@ export default function WritePhase() {
       group_id: null,
       author_revealed: false,
       created_at: new Date().toISOString(),
-      theme: newTheme,
+      ...newLook,
     }
 
     const token = useRetroStore.getState().beginCardCreate(optimisticCard)
@@ -213,7 +223,7 @@ export default function WritePhase() {
     } finally {
       const { live, saved } = useRetroStore.getState().settleCardCreate(token, save.outcome, save.saved)
       if (live && !saved && save.outcome === 'failed') {
-        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId, column, content: parsed.data, theme: newTheme }])
+        useRetroStore.getState().keepUnsavedTexts([{ retroId: retro.id, userId, column, content: parsed.data, look: newLook }])
         if (save.writingOver || useRetroStore.getState().retro?.phase !== 'write') offerCopy(save.message ?? NOT_SAVED, parsed.data)
         else toast.error(save.message ?? NOT_SAVED)
         // Notify others to remove the card
@@ -236,10 +246,12 @@ export default function WritePhase() {
   // - A row or a deletion seen meanwhile (realtime or the poll) settles it
   //   without a lookup; a stale result can then no longer restore the card.
   const saveNewCard = async (card: CardRow, epoch: number): Promise<CreateResult> => {
+    const { theme, ...style } = lookOf(card)
+    // Said only where it is not what every card is.
+    const look: [string?, Omit<Look, 'theme'>?] =
+      sameLook(lookOf(card), PLAIN) ? [] : sameLook(lookOf(card), { ...PLAIN, theme }) ? [theme] : [theme, style]
     try {
-      const result = await withWriteTimeout(
-        createCard(card.retro_id!, card.content, card.column_name, card.id, ...(card.theme && card.theme !== 'classic' ? [card.theme] : [])),
-      )
+      const result = await withWriteTimeout(createCard(card.retro_id!, card.content, card.column_name, card.id, ...look))
       if (result.card) return { outcome: 'ok', saved: result.card }
       return { outcome: 'failed', message: result.error ?? 'Failed to add card', writingOver: result.writingOver }
     } catch {
@@ -267,7 +279,8 @@ export default function WritePhase() {
     const parsed = CardContentSchema.safeParse(editContent)
     if (!parsed.success) { toast.error(parsed.error.issues[0].message); return }
 
-    const token = useRetroStore.getState().beginCardEdit(cardId, parsed.data)
+    const look = looksOffered ? editLook : undefined
+    const token = useRetroStore.getState().beginCardEdit(cardId, parsed.data, look)
     if (!token) return
     closeEdit()
 
@@ -279,18 +292,20 @@ export default function WritePhase() {
       run: async () => {
         let outcome: MutationOutcome = 'ambiguous'
         let message = NETWORK_ERROR
+        let saved: Look | undefined
         try {
-          const result = await withWriteTimeout(updateCardContent(cardId, parsed.data))
+          const result = await withWriteTimeout(updateCardContent(cardId, parsed.data, ...(look ? [look] : [])))
           if (result.error) {
             outcome = 'failed'
             message = result.error
           } else {
             outcome = 'ok'
+            if (result.saved) saved = lookOf(result.saved)
           }
         } catch {
           // Ambiguous: rolled back here; the next snapshot shows what was saved.
         } finally {
-          const { live, rolledBack } = useRetroStore.getState().settleCardEdit(token, outcome)
+          const { live, rolledBack } = useRetroStore.getState().settleCardEdit(token, outcome, saved)
           // A failure hidden by a newer edit on screen is not worth a message.
           if (live && rolledBack) toast.error(message)
         }
@@ -385,7 +400,7 @@ export default function WritePhase() {
                               <div className="space-y-2">
                                 <Textarea
                                   value={editContent}
-                                  onChange={(e) => setEditContent(e.target.value.slice(0, CARD_MAX))}
+                                  onChange={(e) => { setEditContent(e.target.value.slice(0, CARD_MAX)); restMotion() }}
                                   className="min-h-[60px] text-sm"
                                   autoFocus
                                   onKeyDown={(e) => {
@@ -393,13 +408,15 @@ export default function WritePhase() {
                                     if (e.key === 'Escape') closeEdit()
                                   }}
                                 />
-                                <div className="flex items-center justify-between">
+                                {looksOffered && <LookPreview id={card.id} content={editContent} look={editLook} />}
+                                <div className="flex flex-wrap items-center justify-between gap-x-2">
                                   <span className="text-xs text-muted-foreground">{editContent.length} / {CARD_MAX}</span>
-                                  <div className="flex gap-1">
-                                    <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => handleEditCard(card.id)}>
+                                  <div className="flex items-center gap-1">
+                                    {looksOffered && <StylePicker compact value={editLook} onChange={setEditLook} />}
+                                    <Button size="sm" variant="ghost" className="h-6 w-6 p-0 pointer-coarse:size-9" aria-label="Save changes" onClick={() => handleEditCard(card.id)}>
                                       <Check className="h-3 w-3" />
                                     </Button>
-                                    <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => closeEdit()}>
+                                    <Button size="sm" variant="ghost" className="h-6 w-6 p-0 pointer-coarse:size-9" aria-label="Cancel changes" onClick={() => closeEdit()}>
                                       <X className="h-3 w-3" />
                                     </Button>
                                   </div>
@@ -410,20 +427,17 @@ export default function WritePhase() {
                                 <div
                                   className={isMyCard ? 'cursor-pointer' : 'blur-sm select-none'}
                                   onDoubleClick={() => {
-                                    if (canChange) {
-                                      setEditingCardId(card.id)
-                                      setEditContent(card.content)
-                                    }
+                                    if (canChange) openEdit(card)
                                   }}
                                 >
-                                  {isMyCard ? card.content : 'Hidden Content'}
+                                  {isMyCard ? <CardFace card={card} /> : 'Hidden Content'}
                                 </div>
                                 {canChange && (
                                   <div className={cn('absolute top-1 right-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100 transition-opacity flex gap-1', themeOf(card.theme) !== 'classic' && 'rounded-md border bg-background')}>
-                                    <OwnDesign card={card} />
+                                    {!looksOffered && <OwnDesign card={card} />}
                                     <button
                                       className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted"
-                                      onClick={() => { setEditingCardId(card.id); setEditContent(card.content) }}
+                                      onClick={() => openEdit(card)}
                                       aria-label="Edit card"
                                     >
                                       <Pencil className="h-3 w-3" />
@@ -470,8 +484,8 @@ export default function WritePhase() {
             <div className="mt-4">
               {activeColumn === column ? (
                 <div className="space-y-2">
-                  <div className={cn('rounded-md', designClass(newTheme), newTheme !== 'classic' && 'border')}>
-                  <DesignArt theme={newTheme} />
+                  <div className={cn('rounded-md', designClass(newLook.theme), newLook.theme !== 'classic' && 'border')}>
+                  <DesignArt theme={newLook.theme} />
                   <Textarea
                     ref={newText}
                     placeholder="Type your thought..."
@@ -480,19 +494,23 @@ export default function WritePhase() {
                       const content = e.target.value.slice(0, CARD_MAX)
                       setNewCardContent(content)
                       typing.typed(column, content.length)
+                      restMotion()
                     }}
-                    onBlur={() => typing.stop()}
-                    className={cn('min-h-[80px]', newTheme !== 'classic' && 'border-transparent bg-transparent pb-9 text-inherit shadow-none placeholder:text-inherit placeholder:opacity-70 dark:bg-transparent')}
+                    onBlur={() => { typing.stop(); endRest() }}
+                    className={cn('min-h-[80px]', newLook.theme !== 'classic' && 'border-transparent bg-transparent pb-9 text-inherit shadow-none placeholder:text-inherit placeholder:opacity-70 dark:bg-transparent')}
                     autoFocus
                     onKeyDown={(e) => onEnter(e, () => handleAddCard(column))}
                   />
                   </div>
+                  {looksOffered && <LookPreview id="new" content={newCardContent} look={newLook} />}
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <span className={`text-xs ${newCardContent.length >= CARD_MAX ? 'text-destructive' : 'text-muted-foreground'}`}>
                       {newCardContent.length} / {CARD_MAX}
                     </span>
                     <div className="flex gap-2">
-                      <DesignPicker value={newTheme} onChange={setNewTheme} onClose={() => newText.current?.focus()} />
+                      {looksOffered
+                        ? <StylePicker value={newLook} onChange={setNewLook} onClose={() => newText.current?.focus()} />
+                        : <DesignPicker value={newLook.theme} onChange={(theme) => setNewLook({ ...PLAIN, theme })} onClose={() => newText.current?.focus()} />}
                       <Button size="sm" onClick={() => handleAddCard(column)} disabled={newCardContent.length === 0 || newCardContent.length > CARD_MAX}>
                         <Send className="mr-2 h-3 w-3" /> Add
                       </Button>
@@ -531,6 +549,18 @@ const Still = memo(
   function Still({ children }: { when: boolean; children: ReactNode }) { return <>{children}</> },
   (_, next) => next.when,
 )
+
+/** How the text will look, apart from the box it is typed in, which stays still. */
+const LookPreview = memo(function LookPreview({ id, content, look }: { id: string; content: string; look: Look }) {
+  // The mood is on the box itself, or on the card around it.
+  if (sameLook({ ...look, theme: 'classic' }, PLAIN)) return null
+  return (
+    <div className="rounded-md border border-dashed bg-card px-3 py-2 text-sm" data-testid="look-preview">
+      <p className="mb-1.5 text-xs text-muted-foreground">Preview</p>
+      <CardFace pop card={{ id: `${id}-preview`, content: content.trim() || 'Your text', ...look }} />
+    </div>
+  )
+})
 
 /** Another look for a card that is saved already. */
 function OwnDesign({ card }: { card: CardRow }) {
