@@ -1336,8 +1336,8 @@ Neither trigger can stop a card or a phase move: they answer an error with a war
 the readiness check says so (`FN-60`, `FN-61`). `090` needs `074`, `080` and `083` and works without `086` to `088`. `089` needs
 only `074`, but nothing shows its step before `090`.
 
-`delete-expired-words` runs with `pg_cron` like the clean-up of `080`. Without `pg_cron` choices are still not given out after their
-time and are deleted when the retro starts; run `SELECT delete_expired_words();` by hand for retros that never start.
+`delete-expired-words` runs every hour with `pg_cron`, for retros that never start. Without `pg_cron`, `090` refuses and changes
+nothing. A choice whose time has passed is not given out or counted any more, even before the job has deleted it.
 
 ### Undoing it
 
