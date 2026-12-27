@@ -248,6 +248,7 @@ export function createEngagementSync(supabase: Client, retroId: string) {
 
   const offer = (parts: string[]) => {
     offers = parts;
+    if (parts.join() !== get().offers?.join()) set({ offers: parts });
     if (!parts.includes("reactions") && get().reactionsOffered) set({ reactionsOffered: false });
   };
 

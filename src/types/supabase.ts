@@ -178,6 +178,17 @@ export interface Database {
           created_at: string;
           /** Null while it is hidden, missing on a database without migration 077. */
           theme?: string | null;
+          /** The same for these, with migration 086. */
+          effect?: string | null;
+          sticker?: string | null;
+          kind?: string | null;
+          /** How many said "Same here", and the number that orders the totals. */
+          same_here?: number;
+          same_rev?: number;
+          /** Whether the viewer did: only board_cards_styled() says so. */
+          same_mine?: boolean;
+          /** An author who shows their name in this discussion. */
+          shown_author?: string | null;
         };
         Insert: {
           id?: string;
@@ -190,6 +201,9 @@ export interface Database {
           author_revealed?: boolean;
           created_at?: string;
           theme?: string;
+          effect?: string;
+          sticker?: string;
+          kind?: string;
         };
         Update: {
           id?: string;
@@ -398,6 +412,14 @@ export interface Database {
       playful_offers: { Args: Record<string, never>; Returns: string[] };
       playful_state: { Args: { p_retro_id: string; p_parts?: string[]; p_card_ids?: string[] }; Returns: Json };
       set_card_theme: { Args: { p_card_id: string; p_theme: string }; Returns: string };
+      save_card: {
+        Args: { p_card_id: string; p_content?: string; p_theme?: string; p_effect?: string; p_sticker?: string; p_kind?: string };
+        Returns: Json;
+      };
+      set_same_here: { Args: { p_card_id: string; p_on: boolean }; Returns: Json };
+      publish_same_here: { Args: { p_retro_id: string }; Returns: number };
+      reveal_myself: { Args: { p_card_id: string; p_visit: string }; Returns: string };
+      volunteer_for_action: { Args: { p_item_id: string }; Returns: Json };
       retro_mood: { Args: { p_retro_id: string }; Returns: Json };
       set_retro_mood: { Args: { p_retro_id: string; p_mood: string | null }; Returns: Json };
       card_reactions: {

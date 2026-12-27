@@ -12,7 +12,16 @@
 // the next tick. A snapshot never overrides anything that changed after it was
 // requested, and an older snapshot never replaces a newer one.
 
-import type { CardRow as Card, FeedCard } from "@/lib/board-cards";
+import { LOOKS, type CardRow as Card, type FeedCard } from "@/lib/board-cards";
+
+/** How a card looks. What is missing is not known, or stays as it is. */
+export type CardLook = Partial<Pick<Card, (typeof LOOKS)[number]>>;
+type Face = CardLook & Pick<Card, "content">;
+const faceOf = (card: Card): Face => {
+  const face: Face = { content: card.content };
+  LOOKS.forEach((k) => { if (card[k] !== undefined) face[k] = card[k]; });
+  return face;
+};
 
 /** How long a card seen only in a broadcast survives snapshots that lack it. */
 export const BROADCAST_GRACE_MS = 15_000;
@@ -39,7 +48,8 @@ export interface CardMutationToken {
   cardId: string;
   kind: CardMutationKind;
   rev: number;
-  content?: string;
+  /** What the card says and how it looks with this edit. */
+  face?: Face;
 }
 
 export interface SnapshotHandle {
@@ -58,8 +68,8 @@ interface PendingCard {
   rev: number;
   /** Revision whose content is on screen. */
   visibleRev: number;
-  /** Last content the server accepted, and its revision; the rollback target. */
-  confirmedContent: string;
+  /** What the server accepted last, and its revision; the rollback target. */
+  confirmed: Face;
   confirmedRev: number;
 }
 
@@ -115,9 +125,12 @@ function merge(existing: Card | undefined, incoming: FeedCard): Card {
     ...incoming,
     content: (hasContent(incoming) ? incoming.content : existing?.content) ?? "",
   } as Card;
-  // Missing or null: hidden from this source, not "none". The store takes the designs
+  // Missing or null: hidden from this source, not "none". The store takes the looks
   // of others away when the texts close (withoutClosedTexts).
-  if (!incoming.theme && existing?.theme) card.theme = existing.theme;
+  LOOKS.forEach((k) => { if (!incoming[k] && existing?.[k]) card[k] = existing[k]; });
+  // A read numbers all totals anew. The same total is no change: nobody has to render it.
+  if (existing?.same_rev !== undefined && card.same_here === existing.same_here && card.same_mine === existing.same_mine)
+    card.same_rev = existing.same_rev;
   if (!existing?.author_id || incoming.author_id) return card;
   return { ...card, author_id: existing.author_id, participant_id: existing.participant_id };
 }
@@ -201,10 +214,14 @@ export function applyServerRow(state: CardState, row: FeedCard): CardState {
   if (!row?.id || otherRetro(sync, row) || sync.deleted[row.id]) return state;
   const seq = sync.clock + 1;
   const existing = state.cards.find((c) => c.id === row.id);
-  let card = merge(existing, row);
+  // Its total of "Same here" is older than the one that is known.
+  const old = (row.same_rev ?? 0) < (existing?.same_rev ?? 0);
+  let card = merge(existing, old ? { ...row, same_here: existing!.same_here, same_rev: existing!.same_rev } : row);
+  // Kept here even if the total is the same: what is older than this row stays older.
+  if (!old && row.same_rev !== undefined) card.same_rev = row.same_rev;
   const pending = sync.pending[row.id];
   // An echo of an earlier save must not replace text that is still being saved.
-  if (existing && pending && pending.inFlight > 0) card = { ...card, content: existing.content };
+  if (existing && pending && pending.inFlight > 0) card = { ...card, ...faceOf(existing) };
   return {
     cards: upsert(state.cards, card),
     cardSync: {
@@ -464,7 +481,7 @@ export function beginCreate(state: CardState, card: Card): { state: CardState; t
     deleting: false,
     rev: 0,
     visibleRev: 0,
-    confirmedContent: card.content,
+    confirmed: faceOf(card),
     confirmedRev: 0,
   };
   return {
@@ -522,9 +539,11 @@ export function beginEdit(
   state: CardState,
   id: string,
   content: string,
+  look?: CardLook,
 ): { state: CardState; token: CardMutationToken } | null {
   const card = state.cards.find((c) => c.id === id);
   if (!card || state.cardSync.deleted[id]) return null;
+  const face = { ...faceOf(card), ...look, content };
   const sync = touch(state.cardSync, id);
   const prev = sync.pending[id];
   const rev = (prev?.rev ?? 0) + 1;
@@ -535,52 +554,55 @@ export function beginEdit(
     deleting: prev?.deleting ?? false,
     rev,
     visibleRev: rev,
-    confirmedContent: prev?.confirmedContent ?? card.content,
+    confirmed: prev?.confirmed ?? faceOf(card),
     confirmedRev: prev?.confirmedRev ?? 0,
   };
   return {
     state: {
-      cards: upsert(state.cards, { ...card, content }),
+      cards: upsert(state.cards, { ...card, ...face }),
       cardSync: { ...sync, pending: { ...sync.pending, [id]: pending } },
     },
-    token: { epoch: sync.epoch, cardId: id, kind: "edit", rev, content },
+    token: { epoch: sync.epoch, cardId: id, kind: "edit", rev, face },
   };
 }
 
 /**
  * Settles an edit by revision. A save shows its text unless a newer edit is
  * on screen; a failure rolls back to the last accepted text only when its own
- * edit is the one on screen, so it never undoes a newer edit.
+ * edit is the one on screen, so it never undoes a newer edit. `saved`: the look as the
+ * database has it now, which takes no change of it once writing is over.
  */
 export function settleEdit(
   state: CardState,
   token: CardMutationToken,
   outcome: MutationOutcome,
+  saved?: CardLook,
 ): { state: CardState; live: boolean; rolledBack: boolean } {
   if (!live(state, token)) return { state, live: false, rolledBack: false };
   const id = token.cardId;
   const pending = { ...state.cardSync.pending[id] };
-  let shown: string | null = null;
+  let shown: Face | null = null;
   if (outcome === "superseded") {
     // Never sent: nothing to confirm or roll back.
   } else if (outcome === "ok") {
+    const face = token.face && { ...token.face, ...saved };
     if (token.rev > pending.confirmedRev) {
       pending.confirmedRev = token.rev;
-      pending.confirmedContent = token.content ?? pending.confirmedContent;
+      pending.confirmed = face ?? pending.confirmed;
     }
     if (pending.visibleRev < token.rev) {
       pending.visibleRev = token.rev;
-      shown = token.content ?? null;
-    }
+      shown = face ?? null;
+    } else if (pending.visibleRev === token.rev && saved) shown = face ?? null;
   } else if (pending.visibleRev === token.rev) {
     pending.visibleRev = pending.confirmedRev;
-    shown = pending.confirmedContent;
+    shown = pending.confirmed;
   }
   const rolledBack = outcome !== "ok" && shown !== null;
   const cards =
     shown === null
       ? state.cards
-      : state.cards.map((c) => (c.id === id ? { ...c, content: shown as string } : c));
+      : state.cards.map((c) => (c.id === id ? { ...c, ...shown } : c));
   return {
     state: { cards, cardSync: finish(state.cardSync, id, pending) },
     live: true,
@@ -603,7 +625,7 @@ export function beginDelete(
     deleting: true,
     rev: prev?.rev ?? 0,
     visibleRev: prev?.visibleRev ?? 0,
-    confirmedContent: prev?.confirmedContent ?? card.content,
+    confirmed: prev?.confirmed ?? faceOf(card),
     confirmedRev: prev?.confirmedRev ?? 0,
   };
   return {

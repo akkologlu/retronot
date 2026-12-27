@@ -24,11 +24,13 @@ interface EngagementState {
   light: boolean;
   /** False once the database says that it has no reactions on cards. */
   reactionsOffered: boolean;
+  /** The parts this database has; null while it has not been asked. */
+  offers: readonly string[] | null;
   /** This page saw the check-in end: Team Mood is shown once, until it is put away. */
   moodNews: boolean;
 }
 
-export const emptyEngagement: EngagementState = { mood: null, polls: null, reactions: null, wishes: {}, reveal: [], light: false, reactionsOffered: true, moodNews: false };
+export const emptyEngagement: EngagementState = { mood: null, polls: null, reactions: null, wishes: {}, reveal: [], light: false, reactionsOffered: true, offers: null, moodNews: false };
 
 export const useEngagementStore = create<EngagementState>(() => emptyEngagement);
 
@@ -62,6 +64,10 @@ export function withWishes(cardId: string, saved: CardReactions, wishes: Record<
   return { rev: saved.rev, counts, mine: [...mine] };
 }
 
+/** Until the database has answered: yes. Whatever it does not know is then left out, or refused. */
+export const useOffered = (part: "looks" | "own_name" | "volunteer") =>
+  useEngagementStore((s) => !s.offers || s.offers.includes(part));
+export const useWish = <T>(key: string) => useEngagementStore((s) => s.wishes[key] as T | undefined);
 export const useMoodChoice = () =>
   useEngagementStore((s) => ("mood" in s.wishes ? (s.wishes.mood as MoodId | null) : (s.mood?.mine ?? null)));
 export const useThemeWish = (cardId: string | undefined) =>

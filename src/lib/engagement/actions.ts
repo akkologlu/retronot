@@ -20,6 +20,7 @@ import { NO_REACTIONS, setWish, useEngagementStore, withWishes } from "./store";
 import { applyCardReactions, applyMood, applyPolls, listeners, sentNow, tellOthers } from "./sync";
 
 type Client = SupabaseClient<Database>;
+type ActionItem = Database["public"]["Tables"]["action_items"]["Row"];
 
 const NOT_SAVED = "Couldn't save your choice. Check your connection and try again.";
 const lanes = createLatestWins();
@@ -139,6 +140,84 @@ export function chooseTheme(supabase: Client, cardId: string, theme: ThemeId) {
       setWish(key, undefined);
       if (!saved) toast.error(refusal(outcome));
     },
+  );
+}
+
+type Total = { card_id: string; total: number; mine: boolean; rev: number };
+const isTotal = (x: unknown): x is Total => {
+  const { card_id, total, mine, rev } = (x ?? {}) as Record<string, unknown>;
+  return typeof card_id === "string" && typeof total === "number" && typeof mine === "boolean" && typeof rev === "number";
+};
+
+/** "Same here!": says how it should be. The total comes with the answer; the others get it with the card. */
+export function saySame(cardId: string, on: boolean) {
+  const retroId = useRetroStore.getState().retro?.id;
+  if (!retroId) return;
+  const key = `same:${cardId}`;
+  setWish(key, on);
+  lanes.send(
+    key,
+    async () => {
+      const response = await fetch(`/api/retro/${retroId}/same`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ card_id: cardId, on }),
+      });
+      const answer = await response.json().catch(() => null);
+      const { status } = response;
+      return response.ok ? { data: answer, error: null, status } : { data: null, error: answer ?? { message: "" }, status };
+    },
+    (outcome, newer) => {
+      if (!stillHere(retroId)) return;
+      const saved = "data" in outcome && isTotal(outcome.data) ? outcome.data : null;
+      const { cards, applyServerCard } = useRetroStore.getState();
+      const card = cards.find((c) => c.id === cardId);
+      // An answer that is older than the total on screen changes only one's own part.
+      if (saved && card)
+        applyServerCard({ ...card, same_mine: saved.mine, same_here: saved.total, same_rev: saved.rev });
+      if (newer) return;
+      setWish(key, undefined);
+      if (!saved && card) toast.error(refusal(outcome));
+    },
+  );
+}
+
+/** One's own name on a card that is being discussed, until the discussion ends. Resolves to what went wrong. */
+export function revealMyself(supabase: Client, cardId: string, visit: string) {
+  const retroId = useRetroStore.getState().retro?.id;
+  return new Promise<string | null>((resolve) =>
+    lanes.send(
+      `name:${cardId}`,
+      () => supabase.rpc("reveal_myself", { p_card_id: cardId, p_visit: visit }),
+      (outcome) => {
+        const author = "data" in outcome && typeof outcome.data === "string" ? outcome.data : null;
+        const { cards, applyServerCard } = useRetroStore.getState();
+        const card = stillHere(retroId) ? cards.find((c) => c.id === cardId) : undefined;
+        if (author && card) applyServerCard({ ...card, shown_author: author });
+        resolve(author ? null : refusal(outcome));
+      },
+    ),
+  );
+}
+
+export type Volunteered = { status: "yours" } | { status: "taken"; name: string | null } | { status: "closed" } | { status: "failed"; problem: string };
+
+/** Takes an action that nobody has. Of two at the same moment the database lets one win. */
+export function volunteer(supabase: Client, itemId: string) {
+  const retroId = useRetroStore.getState().retro?.id;
+  return new Promise<Volunteered>((resolve) =>
+    lanes.send(
+      `take:${itemId}`,
+      () => supabase.rpc("volunteer_for_action", { p_item_id: itemId }),
+      (outcome) => {
+        if (!("data" in outcome)) return resolve({ status: "failed", problem: refusal(outcome) });
+        const { status, name, item } = (outcome.data ?? {}) as { status?: string; name?: string | null; item?: ActionItem };
+        const { actionItems, updateActionItem } = useRetroStore.getState();
+        if (stillHere(retroId) && item?.id === itemId && actionItems.some((i) => i.id === itemId)) updateActionItem(item);
+        if (status === "yours" || status === "closed") resolve({ status });
+        else resolve({ status: "taken", name: name ?? null });
+      },
+    ),
   );
 }
 

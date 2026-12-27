@@ -5,7 +5,7 @@
  * deletions that matched no row. All data is synthetic.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCard, deleteCard } from '@/app/actions/card'
+import { createCard, deleteCard, updateCardContent } from '@/app/actions/card'
 
 const RETRO = '00000000-0000-4000-8000-0000000000aa'
 const OTHER_RETRO = '00000000-0000-4000-8000-0000000000bb'
@@ -47,7 +47,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: db.user } }) },
     from: (table: string) => builder(table),
-    rpc: (name: string) => builder(name),
+    rpc: (name: string, args: unknown) => { const q = builder(name); db.queries.at(-1)!.calls.push(['rpc', [args]]); return q },
   }),
 }))
 vi.mock('@/lib/ratelimit', () => ({ cardRatelimit: { limit: (...args: unknown[]) => db.limit(...args) } }))
@@ -211,5 +211,35 @@ describe('deleteCard', () => {
   it('rejects an invalid id', async () => {
     expect(await deleteCard('nope')).toEqual({ error: 'Invalid card ID' })
     expect(db.queries).toEqual([])
+  })
+})
+
+describe('how a card looks', () => {
+  const LOOK = { effect: 'wave', sticker: 'coffee', kind: 'unpopular' } as const
+  const tries = () => db.queries.flatMap((q) => q.calls.filter(([m]) => m === 'insert').map(([, [r]]) => r as Record<string, unknown>))
+  beforeEach(() => { db.queries.length = 0; db.user = { id: ME }; db.limit.mockResolvedValue({ success: true }); db.insert = { data: row(), error: null }; db.existing = { data: null, error: null } })
+
+  it('is saved with the card, in the same request', async () => {
+    await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, 'on_fire', LOOK)
+    expect(db.queries).toHaveLength(1)
+    expect(tries()[0]).toMatchObject({ theme: 'on_fire', ...LOOK, content: 'Ship smaller PRs' })
+  })
+  it('a card without any sends the same as always', async () => {
+    await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, 'classic', { effect: 'none', sticker: 'none', kind: 'normal' })
+    expect(Object.keys(tries()[0]).sort()).toEqual(['author_id', 'column_name', 'content', 'id', 'retro_id'])
+  })
+  it('what this database does not know never costs the card', async () => {
+    db.insert = { data: null, error: { message: 'no such column', code: 'PGRST204' } }
+    await createCard(RETRO, 'Ship smaller PRs', 'Start', CARD_ID, 'on_fire', LOOK)
+    expect(tries().map((t) => ['theme', 'effect', 'sticker', 'kind'].filter((k) => k in t))).toEqual([['theme', 'effect', 'sticker', 'kind'], ['theme'], []])
+  })
+  it('is changed with the text, in one request', async () => {
+    db.existing = { data: { theme: 'classic', ...LOOK }, error: null }
+    expect(await updateCardContent(CARD_ID, 'New text', { theme: 'classic', ...LOOK })).toMatchObject({ success: true, saved: LOOK })
+    expect(db.queries.map((q) => [q.table, q.calls[0]])).toEqual([['save_card', ['rpc', [{ p_card_id: CARD_ID, p_content: 'New text', p_theme: 'classic', p_effect: 'wave', p_sticker: 'coffee', p_kind: 'unpopular' }]]]])
+  })
+  it('somebody else\'s card is not found, whatever is asked', async () => {
+    db.existing = { data: null, error: { message: 'x', code: '42501' } }
+    expect(await updateCardContent(CARD_ID, 'New text', LOOK)).toEqual({ error: 'Card not found' })
   })
 })
