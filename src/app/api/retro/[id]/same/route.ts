@@ -1,11 +1,11 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isValidUUID } from "@/lib/schemas";
+import { nextMoment } from "@/lib/engagement/together";
 
 // "Same here!" on a card. The answer has the total for the one who tapped. The others see
 // it a moment later, all taps of that moment together: the total becomes part of the card
 // only then (publish_same_here), so that a room full of taps is one change and not twenty.
-const TOGETHER_MS = 600;
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const origin = request.headers.get("origin");
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ message, hint, code }, { status: code ? 403 : 502 });
   }
   after(async () => {
-    await new Promise((done) => setTimeout(done, TOGETHER_MS));
+    await nextMoment();
     const { error: unpublished } = await supabase.rpc("publish_same_here", { p_retro_id: id });
     if (unpublished) console.error("publish_same_here", unpublished.code);
   });

@@ -3,6 +3,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { POST } from '@/app/api/retro/[id]/same/route'
+import { TOGETHER_MS, untilNextMoment } from '@/lib/engagement/together'
 
 const h = vi.hoisted(() => ({ rpc: vi.fn(), later: [] as (() => Promise<void>)[] }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: h.rpc }) }))
@@ -30,9 +31,14 @@ it('answers with the total at once and tells the others afterwards', async () =>
   expect([response.status, await response.json()]).toEqual([200, saved])
   expect(h.rpc.mock.calls).toEqual([['set_same_here', { p_card_id: CARD, p_on: true }]])
   const done = h.later[0]()
-  await vi.advanceTimersByTimeAsync(700); await done
+  await vi.advanceTimersByTimeAsync(TOGETHER_MS); await done
   expect(h.rpc.mock.calls.slice(1)).toEqual([['publish_same_here', { p_retro_id: RETRO }]])
   vi.useRealTimers()
+})
+it('whoever taps in the same moment waits for the same instant, and never longer than one moment', () => {
+  const at = 1_767_225_600_000
+  expect(new Set([0, 1, 300, 749].map((ms) => at + ms + untilNextMoment(at + ms))).size).toBe(1)
+  for (let ms = 0; ms < 3_000; ms += 13) expect(untilNextMoment(at + ms)).toBeLessThanOrEqual(TOGETHER_MS)
 })
 it('a refusal says why, and nobody is told anything', async () => {
   h.rpc.mockResolvedValue({ data: null, error: { message: 'Only while a card is discussed', hint: 'late', code: 'P0001', details: 'internal' } })
