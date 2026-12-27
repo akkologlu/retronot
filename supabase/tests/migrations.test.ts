@@ -256,7 +256,7 @@ describe('readiness check 995', () => {
     'TRG-31 FAIL', 'TRG-32 FAIL', 'POL-31 FAIL', 'COL-06 FAIL'], M086 = NEW086
   REST.push(...NEW086)
   // 089 and 090, which need 074 and 083.
-  const M089 = [...['TBL', 'COL', 'RLS', 'PRS'].flatMap((k) => range(k, 32, 33)), 'COL-04 FAIL', 'KEY-22 FAIL', 'KEY-23 FAIL', ...range('FK', 55, 57), ...range('FN', 101, 112),
+  const M089 = [...['TBL', 'COL', 'RLS', 'PRS'].flatMap((k) => range(k, 32, 33)), 'COL-04 FAIL', 'FN-60 FAIL', 'FN-61 FAIL', 'KEY-22 FAIL', 'KEY-23 FAIL', ...range('FK', 55, 57), ...range('FN', 101, 112),
     ...['104', '107', '108', '109', '111'].map((n) => `EXE-${n} FAIL`), 'TRG-33 FAIL', 'TRG-34 FAIL', 'TRG-35 FAIL', 'KEEP-01 FAIL', 'KEEP-02 FAIL']
   REST.push(...M089)
   const once = (...codes: string[]) => [...new Set(codes)].sort()

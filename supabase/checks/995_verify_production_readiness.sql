@@ -456,8 +456,8 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
        'TABLE(id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid, author_id uuid, author_revealed boolean, created_at timestamp with time zone, theme text)', 'definer', true,
        ARRAY['case when b.content <> '''' then c.theme end', 'from public.board_cards(p_retro_id) b'], true, true, '077'),
     ('FN-60', 'playful_state', 'uuid, text[], uuid[]', 'p_retro_id uuid, p_parts text[], p_card_ids uuid[]', 'jsonb', 'definer', true,
-       ARRAY['if not public.may_see_retro(p_retro_id) then', 'public.retro_mood(p_retro_id)', 'public.polls_of_retro(p_retro_id)', 'public.card_reactions(p_retro_id, p_card_ids)'], true, true, '083 (replaces 080)'),
-    ('FN-61', 'playful_offers', '', '', 'text[]', 'invoker', true, ARRAY['to_regprocedure(x.needs) is not null'], true, true, '080'),
+       ARRAY['if not public.may_see_retro(p_retro_id) then', 'public.retro_mood(p_retro_id)', 'public.polls_of_retro(p_retro_id)', 'public.card_reactions(p_retro_id, p_card_ids)', 'public.team_recap(p_retro_id)'], true, true, '090 (replaces 080 and 083)'),
+    ('FN-61', 'playful_offers', '', '', 'text[]', 'invoker', true, ARRAY['to_regprocedure(x.needs) is not null', 'public.volunteer_for_action(uuid)', 'public.team_recap(uuid)'], true, true, '090 (replaces 080 and 086)'),
     ('FN-62', 'delete_expired_moods', '', '', 'bigint', 'definer', true, ARRAY['m.expires_at <= now()', 'skip locked', 'delete from public.retro_moods'], false, false, '076'),
     ('FN-63', 'delete_expired_poll_answers', '', '', 'bigint', 'definer', true, ARRAY['a.expires_at <= now()', 'skip locked', 'delete from public.retro_poll_answers'], false, false, '079'),
     -- Closed retros are only looked at. The guard has to be definer: people cannot lock a retro.

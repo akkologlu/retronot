@@ -149,7 +149,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
       </Card>
 
       {/* Always within reach, however much there is to read above it. */}
-      <div className="sticky bottom-0 z-10 -mb-4 flex w-full shrink-0 justify-center bg-background py-3 shadow-[0_-10px_10px_-2px_var(--background)] sm:-mb-8 sm:py-4">
+      <div className="sticky bottom-0 z-10 -mb-4 flex w-full shrink-0 justify-center bg-background py-3 shadow-[0_-10px_10px_-2px_var(--background),0_4px_0_var(--background)] sm:-mb-8 sm:py-4">
       {isOwner ? (
         <PhaseControls
           retro={retro}
