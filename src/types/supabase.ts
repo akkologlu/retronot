@@ -104,6 +104,8 @@ export interface Database {
           current_discussion_card_id: string | null;
           archived_at: string | null;
           phase_started_at: string | null;
+          /** How often each word was chosen in the lobby (090); only the database writes it. */
+          words?: Json | null;
         };
         Insert: {
           id?: string;
@@ -419,6 +421,8 @@ export interface Database {
       set_same_here: { Args: { p_card_id: string; p_on: boolean }; Returns: Json };
       publish_same_here: { Args: { p_retro_id: string }; Returns: number };
       reveal_myself: { Args: { p_card_id: string; p_visit: string }; Returns: string };
+      choose_word: { Args: { p_retro_id: string; p_word: string }; Returns: Json };
+      publish_words: { Args: { p_retro_id: string }; Returns: boolean };
       volunteer_for_action: { Args: { p_item_id: string }; Returns: Json };
       retro_mood: { Args: { p_retro_id: string }; Returns: Json };
       set_retro_mood: { Args: { p_retro_id: string; p_mood: string | null }; Returns: Json };

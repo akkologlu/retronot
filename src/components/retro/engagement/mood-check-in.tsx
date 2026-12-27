@@ -32,7 +32,7 @@ export function MoodCheckIn() {
     )
 
   return (
-    <section aria-labelledby="mood-question" className="w-full max-w-3xl shrink-0 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
+    <section aria-labelledby="mood-question" className="w-full shrink-0 rounded-xl border bg-card p-4 shadow-sm sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 id="mood-question" className="text-lg font-semibold leading-snug">How did this sprint feel?</h2>
@@ -52,7 +52,7 @@ export function MoodCheckIn() {
           {mine ? 'Clear' : 'Skip'}
         </Button>
       </div>
-      <div className="mt-4 grid grid-cols-4 gap-1.5 sm:grid-cols-8" role="group" aria-labelledby="mood-question">
+      <div className="mt-4 grid grid-cols-4 gap-1.5 sm:grid-cols-8 in-[.lobby-pair]:lg:grid-cols-4" role="group" aria-labelledby="mood-question">
         {MOOD_IDS.map((id) => (
           <button
             key={id}

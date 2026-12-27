@@ -1,8 +1,8 @@
 // Keeps the playful parts of an open retro in step with the database.
 //
 // Whatever is saved is shown only as the database gives it: in the answer to
-// one's own click, or in a read (playful_state(): check-in, polls and reactions
-// in one request). Reads happen on joining, on coming back to the page, at most
+// one's own click, or in a read (playful_state(): check-in, polls, reactions and
+// the smaller parts of the lobby and of writing, in one request). Reads happen on joining, on coming back to the page, at most
 // once in SETTLED_MS with the reconciliation that runs anyway, and when somebody
 // says over the retro's private channel that something changed.
 // Whoever is in the retro can send anything there. So such a message has no
@@ -16,12 +16,16 @@ import { textsAreOpen } from "@/lib/board-cards";
 import { usePresenceStore } from "@/lib/store/presence-store";
 import { useRetroStore } from "@/lib/store/retro-store";
 import {
+  BuildSchema,
   isAnimated,
   isCardReaction,
   isLiveReaction,
   MoodSchema,
   PollsSchema,
   reactionCounts,
+  RecapSchema,
+  WordSchema,
+  wordTotals,
   type CardReactionId,
   type LiveReactionId,
   type Mood,
@@ -33,7 +37,7 @@ import { NOT_OFFERED } from "./offered";
 import { createOutbox, MAX_LIVE_TOGETHER, MAX_TOGETHER } from "./outbox";
 import { playfulPrefs } from "./prefs";
 import { playArrival } from "./arrivals";
-import { emptyEngagement, useEngagementStore, type CardReactions } from "./store";
+import { emptyEngagement, setWish, useEngagementStore, type CardReactions } from "./store";
 
 export const ENGAGEMENT_EVENT = "engagement";
 /** Nothing was missed as far as anybody knows: a read this often is enough. */
@@ -92,11 +96,13 @@ export const tellOthers = outbox.add;
 const set = useEngagementStore.setState;
 const get = useEngagementStore.getState;
 
-const PARTS = ["mood", "polls", "reactions"] as const;
+const PARTS = ["mood", "polls", "reactions", "words", "recap", "build"] as const;
 type Part = (typeof PARTS)[number];
+// The others change in one direction only, so an older answer cannot undo anything.
+type Versioned = "mood" | "polls" | "reactions";
 // Counts what was learned about each part. A read that began before the last of
 // it is older, and is repeated.
-const versions: Record<Part, number> = { mood: 0, polls: 0, reactions: 0 };
+const versions: Record<Versioned, number> = { mood: 0, polls: 0, reactions: 0 };
 const cardTouchedAt = new Map<string, number>();
 let readsDone = 0;
 let askAgain: ((part: Part, cardId?: string) => void) | null = null;
@@ -123,6 +129,26 @@ export function applyPolls(data: unknown, sentAt?: number): Poll[] | null {
   set({ polls: polls.data });
   overtaken(sentAt, "polls");
   return polls.data;
+}
+
+/** A word is chosen once, so whoever knows theirs keeps it. Returns it, or false if this is not an answer. */
+export function applyWord(data: unknown): string | null | false {
+  const word = WordSchema.safeParse(data);
+  if (!word.success) return false;
+  applyWordTotals((data as Record<string, unknown>).words);
+  const mine = word.data.mine ?? get().words?.mine ?? null;
+  set({ words: { open: word.data.open, mine } });
+  if (mine) {
+    setWish("word", undefined);
+    setWish("word:unsure", undefined);
+  }
+  return mine;
+}
+
+/** They come with one's own answer and with the row of the retro; the higher number is the newer. */
+export function applyWordTotals(value: unknown) {
+  const totals = wordTotals(value);
+  if (totals && totals.rev > (get().wordTotals?.rev ?? -1)) set({ wordTotals: totals });
 }
 
 /** The answer of the database to one's own click. An older one does not change the totals. */
@@ -155,6 +181,7 @@ export function createEngagementSync(supabase: Client, retroId: string) {
   // Reactions exist only once writing is over. False: there are none, also none from
   // before the retro went back to writing, so opening the texts needs no read.
   let someHidden: boolean | null = null;
+  let recapRead = false;
 
   /** Whether there can be something new about it. */
   const matters: Record<Part, () => boolean> = {
@@ -162,6 +189,10 @@ export function createEngagementSync(supabase: Client, retroId: string) {
     mood: () => phase() === "lobby" || !get().mood || get().mood!.open,
     polls: () => phase() !== "lobby" || !get().polls,
     reactions: () => textsAreOpen(phase()) || someHidden === null,
+    // The totals come with the retro itself; one's own word can come from another window.
+    words: () => phase() === "lobby" && !get().words?.mine,
+    recap: () => phase() === "lobby" && !recapRead,
+    build: () => phase() === "write",
   };
 
   // ---- reading: one request at a time, for everything that is wanted by then
@@ -237,6 +268,16 @@ export function createEngagementSync(supabase: Client, retroId: string) {
         else applyPolls(answer.polls);
       }
       if ("reactions" in answer) applyReactions(answer.reactions, began.reactions, cards);
+      if ("words" in answer) applyWord(answer.words);
+      if ("recap" in answer) {
+        recapRead = true;
+        set({ recap: RecapSchema.safeParse(answer.recap).data ?? null });
+      }
+      if ("build" in answer) {
+        const step = BuildSchema.safeParse(answer.build).data ?? null;
+        // It never goes back during a visit. No step: the retro has moved on, or it has no rocket.
+        if (step === null || step > (get().build ?? -1)) set({ build: step });
+      }
     } catch {
       lastCheck = -Infinity;
     } finally {
@@ -289,7 +330,14 @@ export function createEngagementSync(supabase: Client, retroId: string) {
     });
   };
 
+  const takeTotals = () => {
+    const { retro } = useRetroStore.getState();
+    if (retro?.id === retroId) applyWordTotals(retro.words);
+  };
+  takeTotals();
+
   const unsubscribe = useRetroStore.subscribe((state, prev) => {
+    if (state.retro?.words !== prev.retro?.words) takeTotals();
     if (state.retro?.phase === prev.retro?.phase || state.retro?.id !== retroId) return;
     const before = prev.retro?.id === retroId ? prev.retro.phase : null;
     // Nothing about cards stays when the texts close again.
@@ -305,7 +353,11 @@ export function createEngagementSync(supabase: Client, retroId: string) {
     }
     if (!before) return;
     // Only what the move itself changes: the lobby closes the check-in, the end closes a poll.
-    if (get().mood?.open !== false) want("mood");
+    if (get().mood?.open !== false) {
+      want("mood");
+      // Along with it; not worth a request of its own.
+      if (matters.build()) want("build");
+    }
     if (state.retro.phase === "summary" && (!get().polls || get().polls!.some((p) => p.open))) want("polls");
     // Also what was said about cards before this page knew that they are open.
     if (wanted.size) plan(Math.random() * SPREAD_MS, 0);

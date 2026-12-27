@@ -399,3 +399,38 @@
   .same-here-on, [data-appears] :is(.author-shape, .author-face, .author-name) { animation: none; }
   [data-appears] .author-shape { opacity: 0; }
 }
+
+
+/* ---- one word for the sprint ------------------------------------------------ */
+/* The place of a bubble never changes; only what is painted in it grows. */
+.word-bubble {
+  position: absolute;
+  inset: 2px 0;
+  z-index: -1;
+  border-radius: 999px;
+  background: oklch(.86 .085 var(--word-hue) / .75);
+  /* A flat pill, wide enough for its word, that swells into a round bubble. */
+  transform: scale(calc(.6 + .4 * var(--word-size)), var(--word-size));
+  transition: transform .24s cubic-bezier(.3, 1.3, .5, 1), background-color .16s;
+}
+.dark .word-bubble { background: oklch(.5 .1 var(--word-hue) / .6); }
+.word-free:hover .word-bubble { background: oklch(.8 .115 var(--word-hue) / .85); }
+.dark .word-free:hover .word-bubble { background: oklch(.56 .12 var(--word-hue) / .75); }
+.word[aria-pressed="true"] .word-bubble { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); }
+
+/* ---- the rocket -------------------------------------------------------------- */
+.build { background: linear-gradient(#2b2a55, #6a5f9e); }
+.build[data-step="4"] .build-rocket { transform: translateY(-4px); }
+.build-new { animation: build-part .32s cubic-bezier(.3, 1.4, .5, 1); }
+.build-lifts { animation: build-lift 1.1s cubic-bezier(.5, 0, .3, 1); }
+@keyframes build-part { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes build-lift { 0% { transform: none; } 14%, 22% { transform: translateY(1px); } 60% { transform: translateY(-22px); } 100% { transform: translateY(-4px); } }
+
+/* ---- thought bubbles ---------------------------------------------------------- */
+.thought { position: absolute; inset: 0; z-index: -1; border: 1px dashed var(--border); border-radius: 9999px; background: var(--card); }
+.thought::after { content: ""; position: absolute; left: 22px; bottom: -7px; width: 7px; height: 7px; border: 1px solid var(--border); border-radius: 50%; background: var(--card); }
+
+@media (prefers-reduced-motion: reduce) {
+  .word-bubble { transition: none; }
+  .build-new, .build-lifts { animation: none; }
+}

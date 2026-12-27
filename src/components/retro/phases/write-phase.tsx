@@ -8,11 +8,14 @@ import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
 import { DesignArt, designClass, DesignedCard, DesignPicker, useChosenTheme } from '@/components/retro/engagement/card-design'
 import { CardFace } from '@/components/retro/engagement/card-face'
+import { BuildTogether } from '@/components/retro/engagement/build-together'
+import { IdeaButton, IdeaNote, IdeaPanel, ThoughtBubble } from '@/components/retro/engagement/inspiration'
 import { StylePicker } from '@/components/retro/engagement/style-picker'
 import { cn } from '@/lib/utils'
 import { chooseTheme } from '@/lib/engagement/actions'
 import { lookOf, PLAIN, sameLook, themeOf, type Look } from '@/lib/engagement/catalog'
 import { endRest, restMotion } from '@/lib/engagement/motion'
+import { BUBBLES, drawPrompt } from '@/lib/engagement/prompts'
 import { useOffered } from '@/lib/engagement/store'
 import { Plus, Send, Pencil, Check, X } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -91,6 +94,12 @@ export default function WritePhase() {
   const [editContent, setEditContent] = useState('')
   const [editLook, setEditLook] = useState<Look>(PLAIN)
   const looksOffered = useOffered('looks')
+  // A question to begin with: the one that is looked at, and the one that is answered right
+  // now. Neither ever becomes part of a card by itself.
+  const [idea, setIdea] = useState<{ column: string; prompt: string } | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  // The bubbles are for somebody who has not begun. Once put away they stay away.
+  const [begun, setBegun] = useState(false)
   // Texts brought back by a reload, offered one after another.
   const [waitingBoxes, setWaitingBoxes] = useState<KeptText['boxes']>([])
   const [waitingEdits, setWaitingEdits] = useState<KeptText['edits']>([])
@@ -116,6 +125,18 @@ export default function WritePhase() {
     const [next, ...rest] = waitingBoxes
     setWaitingBoxes(rest)
     openBox(next)
+    setNote(null)
+  }
+  const showIdea = (column: string) => {
+    setBegun(true)
+    setIdea(idea?.column === column ? null : { column, prompt: drawPrompt() })
+  }
+  // An open box stays where it is, with its text, its look and the place of the cursor.
+  const writeAbout = (prompt: string, column: string) => {
+    setNote(prompt)
+    setIdea(null)
+    if (activeColumn) newText.current?.focus()
+    else setActiveColumn(column)
   }
 
   // Unsent text, over a reload the user asked for: the open box, an open edit,
@@ -181,6 +202,7 @@ export default function WritePhase() {
   const config = parseRetroConfig(retro.config)
   const columns = columnNames(retro)
   const isOwner = !!userId && (retro.moderator_id ?? retro.created_by) === userId
+  const bubbles = !begun && !!userId && !activeColumn && !waitingBoxes.length && !cards.some((c) => c.author_id === userId)
 
   const sendCardSync = (payload: Record<string, unknown>) => {
     realtimeChannel?.send({ type: 'broadcast', event: 'card_sync', payload })
@@ -357,6 +379,7 @@ export default function WritePhase() {
               phase="write"
             />
           )}
+          <BuildTogether />
         </div>
         <div className="flex items-center gap-4">
           <div className="text-sm text-muted-foreground">
@@ -367,7 +390,7 @@ export default function WritePhase() {
       </div>
 
       <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-3">
-        {columns.map((column) => (
+        {columns.map((column, at) => (
           <div key={column} className="flex flex-col rounded-xl bg-muted/50 p-4">
             <h3 className="mb-4 font-semibold text-lg text-center uppercase tracking-wide text-muted-foreground">
               {column}
@@ -481,9 +504,22 @@ export default function WritePhase() {
               </Still>
             </div>
 
+            {bubbles && at < BUBBLES.length && (
+              <ThoughtBubble index={at} onOpen={(prompt) => writeAbout(prompt, column)} onHide={() => setBegun(true)} />
+            )}
+
             <div className="mt-4">
+              {idea?.column === column && (
+                <IdeaPanel
+                  prompt={idea.prompt}
+                  onWrite={() => writeAbout(idea.prompt, column)}
+                  onNext={() => setIdea({ column, prompt: drawPrompt() })}
+                  onClose={() => setIdea(null)}
+                />
+              )}
               {activeColumn === column ? (
-                <div className="space-y-2">
+                <div className="space-y-2" data-composer>
+                  {note && <IdeaNote prompt={note} onClose={() => { setNote(null); newText.current?.focus() }} />}
                   <div className={cn('rounded-md', designClass(newLook.theme), newLook.theme !== 'classic' && 'border')}>
                   <DesignArt theme={newLook.theme} />
                   <Textarea
@@ -493,10 +529,15 @@ export default function WritePhase() {
                     onChange={(e) => {
                       const content = e.target.value.slice(0, CARD_MAX)
                       setNewCardContent(content)
+                      if (content) setBegun(true)
                       typing.typed(column, content.length)
                       restMotion()
                     }}
-                    onBlur={() => { typing.stop(); endRest() }}
+                    onBlur={(e) => {
+                      // Choosing a look belongs to writing the card: nobody has to hear of it.
+                      if (!e.relatedTarget?.closest('[data-composer], [data-radix-popper-content-wrapper]')) typing.stop()
+                      endRest()
+                    }}
                     className={cn('min-h-[80px]', newLook.theme !== 'classic' && 'border-transparent bg-transparent pb-9 text-inherit shadow-none placeholder:text-inherit placeholder:opacity-70 dark:bg-transparent')}
                     autoFocus
                     onKeyDown={(e) => onEnter(e, () => handleAddCard(column))}
@@ -524,14 +565,17 @@ export default function WritePhase() {
                   </div>
                 </div>
               ) : (
-                <Button
-                  variant="outline"
-                  className="w-full border-dashed"
-                  onClick={() => setActiveColumn(column)}
-                >
-                  <Plus className="mr-2 h-4 w-4" />
-                  Add Card
-                </Button>
+                <div className="flex flex-wrap items-center gap-x-1">
+                  <Button
+                    variant="outline"
+                    className="min-w-32 flex-1 border-dashed"
+                    onClick={() => setActiveColumn(column)}
+                  >
+                    <Plus className="mr-2 h-4 w-4" />
+                    Add Card
+                  </Button>
+                  <IdeaButton open={idea?.column === column} onClick={() => showIdea(column)} />
+                </div>
               )}
             </div>
           </div>

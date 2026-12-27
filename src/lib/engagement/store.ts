@@ -2,7 +2,7 @@
 // answer must not make the whole board render again.
 
 import { create } from "zustand";
-import type { CardReactionId, Mood, MoodId, Poll, ThemeId } from "./catalog";
+import type { CardReactionId, Mood, MoodId, OwnWord, Poll, Recap, ThemeId, WordTotals } from "./catalog";
 
 export interface CardReactions {
   /** The database numbers its answers; a lower number is older. */
@@ -28,9 +28,17 @@ interface EngagementState {
   offers: readonly string[] | null;
   /** This page saw the check-in end: Team Mood is shown once, until it is put away. */
   moodNews: boolean;
+  /** One's own word for the sprint; null until it was read, or where there is no such thing. */
+  words: OwnWord | null;
+  /** How often each word was chosen, the newest that arrived in any way. */
+  wordTotals: WordTotals | null;
+  /** Null: nothing to tell, or not known yet. */
+  recap: Recap | null;
+  /** The step of the rocket while people write; null where there is none. */
+  build: number | null;
 }
 
-export const emptyEngagement: EngagementState = { mood: null, polls: null, reactions: null, wishes: {}, reveal: [], light: false, reactionsOffered: true, offers: null, moodNews: false };
+export const emptyEngagement: EngagementState = { mood: null, polls: null, reactions: null, wishes: {}, reveal: [], light: false, reactionsOffered: true, offers: null, moodNews: false, words: null, wordTotals: null, recap: null, build: null };
 
 export const useEngagementStore = create<EngagementState>(() => emptyEngagement);
 

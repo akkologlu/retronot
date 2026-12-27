@@ -332,7 +332,8 @@ describe('in step with the database', () => {
   it('asks for everything in one request', async () => {
     for (const phase of ['lobby', 'write', 'group']) {
       const s = start(phase, { reactions: phase === 'group' ? undefined : [] }); s.sync.check(true, true); await flush()
-      expect(s.asked).toEqual([{ p_retro_id: RETRO, p_parts: ['mood', 'polls', 'reactions'] }])
+      const more = { lobby: ['words', 'recap'], write: ['build'], group: [] }[phase]!
+      expect(s.asked).toEqual([{ p_retro_id: RETRO, p_parts: ['mood', 'polls', 'reactions', ...more] }])
       expect([engagement().mood, engagement().polls]).toEqual([MOOD, [POLL]]); s.sync.stop()
       expect(engagement()).toEqual(emptyEngagement)
     }

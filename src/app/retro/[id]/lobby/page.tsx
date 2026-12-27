@@ -2,6 +2,8 @@
 
 import { useRetroStore } from '@/lib/store/retro-store'
 import { usePresenceStore } from '@/lib/store/presence-store'
+import { useEngagementStore } from '@/lib/engagement/store'
+import { cn } from '@/lib/utils'
 import { shownParticipants } from '@/lib/participants'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -12,7 +14,9 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { use, useState, useEffect } from 'react'
 import { createInviteLink } from '@/app/actions/team'
+import { LastTime } from '@/components/retro/engagement/last-time'
 import { MoodCheckIn } from '@/components/retro/engagement/mood-check-in'
+import { OneWord } from '@/components/retro/engagement/one-word'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { Loader2, Play, UserPlus, QrCode, Copy } from 'lucide-react'
@@ -38,6 +42,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
   }, [])
 
   const known = usePresenceStore((s) => s.presence) === 'synced'
+  const twoQuestions = useEngagementStore((s) => !!s.mood?.open && !!s.words?.open)
   const isOwner = user && retro && (retro.moderator_id ?? retro.created_by) === user.id
 
 
@@ -75,7 +80,11 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         <p className="text-muted-foreground mt-2">Waiting for everyone to join...</p>
       </motion.div>
 
-      <MoodCheckIn />
+      <LastTime />
+      <div className={cn('grid w-full shrink-0 items-start gap-4 empty:hidden', twoQuestions ? 'lobby-pair max-w-3xl lg:max-w-5xl lg:grid-cols-2' : 'max-w-3xl')}>
+        <MoodCheckIn />
+        <OneWord />
+      </div>
 
       {/* min-h-0 lets the card shrink to the screen, so a long participant list scrolls inside it. */}
       <Card className="w-full max-w-2xl min-h-56">
@@ -139,6 +148,8 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         </CardContent>
       </Card>
 
+      {/* Always within reach, however much there is to read above it. */}
+      <div className="sticky bottom-0 z-10 -mb-4 flex w-full shrink-0 justify-center bg-background py-3 shadow-[0_-10px_10px_-2px_var(--background)] sm:-mb-8 sm:py-4">
       {isOwner ? (
         <PhaseControls
           retro={retro}
@@ -153,6 +164,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
           Waiting for host to start the retro...
         </div>
       )}
+      </div>
     </div>
   )
 }

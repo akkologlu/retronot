@@ -169,9 +169,65 @@ export const RESULTS_FROM = 3;
 export const HIDDEN_ANSWERS = "Individual answers are hidden from other participants.";
 export const ANSWERS_NOTE = `${HIDDEN_ANSWERS} Results are shown only when at least three people respond.`;
 
+const MAX_COUNT = 1_000;
+
+// ---------------------------------------------------------------- lobby
+
+/** One word for the sprint. The database knows the same twelve (090). Labels may change, ids may not. */
+export const WORDS = {
+  calm: "Calm",
+  chaotic: "Chaotic",
+  productive: "Productive",
+  blocked: "Blocked",
+  fun: "Fun",
+  exhausting: "Exhausting",
+  smooth: "Smooth",
+  surprising: "Surprising",
+  focused: "Focused",
+  confusing: "Confusing",
+  rewarding: "Rewarding",
+  intense: "Intense",
+} as const;
+export type WordId = keyof typeof WORDS;
+export const WORD_IDS = Object.keys(WORDS) as WordId[];
+export const isWord = (id: unknown): id is WordId => typeof id === "string" && Object.hasOwn(WORDS, id);
+
+/** The steps of the rocket, from an empty launch pad to the lift-off. */
+export const LIFT_OFF = 4;
+
 // ---------------------------------------------------------------- answers of the database
 
 const count = z.number().int().min(0);
+
+export const WordSchema = z.object({
+  open: z.boolean(),
+  /** One's own word; nobody else's is ever given out. */
+  mine: z.unknown().transform((m) => (isWord(m) ? m : null)),
+});
+export type OwnWord = z.infer<typeof WordSchema>;
+
+export type WordTotals = { rev: number; counts: Partial<Record<WordId, number>> };
+/** Null for anything that is not what the database writes. Unknown words are left out. */
+export function wordTotals(value: unknown): WordTotals | null {
+  const { rev, counts } = (value ?? {}) as Record<string, unknown>;
+  if (typeof rev !== "number" || !Number.isSafeInteger(rev) || !counts || typeof counts !== "object") return null;
+  const known: WordTotals["counts"] = {};
+  WORD_IDS.forEach((id) => {
+    const n = (counts as Record<string, unknown>)[id];
+    if (typeof n === "number" && Number.isInteger(n) && n > 0) known[id] = Math.min(n, MAX_COUNT);
+  });
+  return { rev, counts: known };
+}
+
+const line = z.string().trim().min(1);
+/** What the team did last time: nothing in it is made up, and what there is none of is missing. */
+export const RecapSchema = z.object({
+  topics: z.array(line).min(1).max(2).optional(),
+  done: line.optional(),
+  open: z.object({ text: line, carried: z.boolean() }).optional(),
+}).refine((r) => r.topics || r.done || r.open);
+export type Recap = z.infer<typeof RecapSchema>;
+export const BuildSchema = z.number().int().min(0).max(LIFT_OFF).nullable();
 
 export const MoodSchema = z.object({
   /** Whether answers are still taken. */
@@ -198,7 +254,6 @@ export const PollSchema = z.object({
 export type Poll = z.infer<typeof PollSchema>;
 export const PollsSchema = z.array(PollSchema);
 
-const MAX_COUNT = 1_000;
 /** The totals of a card, without anything that is not a known reaction with a sensible number. */
 export function reactionCounts(value: unknown): Partial<Record<CardReactionId, number>> {
   const counts: Partial<Record<CardReactionId, number>> = {};

@@ -17,7 +17,8 @@ const WAIT_MS = 350;
 /** Until the first one after the page has come to rest. */
 const SETTLE_MS = 600;
 
-type Moving = Exclude<EffectId, "none">;
+/** "float" is no effect of a card: the thought bubbles of an empty column move with it. */
+type Moving = Exclude<EffectId, "none"> | "float";
 const EASE = "cubic-bezier(.35,0,.25,1)";
 const GESTURES: Record<Moving, { ms: number; frames: Keyframe[] }> = {
   pulse: { ms: 480, frames: [{ transform: "none" }, { transform: "scale(1.045)", offset: 0.4 }, { transform: "none" }] },
@@ -32,6 +33,7 @@ const GESTURES: Record<Moving, { ms: number; frames: Keyframe[] }> = {
       { transform: "none" },
     ],
   },
+  float: { ms: 1_800, frames: [{ transform: "none" }, { transform: "translateY(-3px)", offset: 0.5 }, { transform: "none" }] },
   emphasis: { ms: 540, frames: [{ transform: "none" }, { transform: "translateX(3px) scale(1.03)", offset: 0.35 }, { transform: "translateX(3px) scale(1.03)", offset: 0.6 }, { transform: "none" }] },
 };
 /** The whole wave: from the first word to the last one back in place. */
@@ -68,7 +70,7 @@ export function hash(text: string) {
 }
 
 /** Plays the effect once. */
-export function gesture(node: HTMLElement, effect: EffectId): Animation[] {
+export function gesture(node: HTMLElement, effect: EffectId | "float"): Animation[] {
   if (effect === "none" || typeof node.animate !== "function") return [];
   const { ms, frames } = GESTURES[effect];
   const words = effect === "wave" ? node.querySelectorAll<HTMLElement>("[data-word]") : [];
@@ -140,7 +142,7 @@ function listen() {
 }
 
 /** From now on the text in `node` moves with its effect. Returns how to end it. */
-export function watchEffect(node: HTMLElement, id: string, effect: EffectId) {
+export function watchEffect(node: HTMLElement, id: string, effect: EffectId | "float") {
   if (effect === "none") return () => {};
   if (!entries.size) listen();
   const seed = hash(id);
