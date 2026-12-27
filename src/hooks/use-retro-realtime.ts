@@ -12,6 +12,7 @@ import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import { privateRetroChannel, readTyping } from "@/lib/realtime/retro-channel";
 import { createEngagementSync, ENGAGEMENT_EVENT, type EngagementSync } from "@/lib/engagement/sync";
+import { NOT_OFFERED } from "@/lib/engagement/offered";
 import {
   DRIFT_CONFIRM_MS,
   DRIFT_WINDOW_MS,
@@ -784,6 +785,9 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       prev.forEach((_, id) => changes.push({ key: `${table}:${id}`, now: null }));
     };
 
+    // The rocket's step comes with the row (089): a column that is worked out for whoever
+    // asks. Not once this database turns out not to have it.
+    let stepKnown = true;
     const syncRetro = async (
       live: () => boolean,
       signal: AbortSignal,
@@ -792,16 +796,26 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
     ) => {
       // A newer realtime or local change to the row wins over this read.
       const version = useRetroStore.getState().beginRetroSnapshot();
-      const { data: retro } = await supabase
+      const withStep = stepKnown && !!engagement.current?.wantsStep();
+      const ask = (columns: string) => supabase
         .from("retros")
-        .select("*")
+        .select(columns as "*")
         .eq("id", retroId)
         .abortSignal(signal)
         .single();
+      let { data, error } = await ask(withStep ? "*, build_step" : "*");
+      if (withStep && error && NOT_OFFERED.includes(error.code)) {
+        stepKnown = false;
+        if (live()) ({ data, error } = await ask("*"));
+      }
       if (!live()) return false;
       progress();
       const before = useRetroStore.getState().retro;
-      if (retro) useRetroStore.getState().applyRetroSnapshot(retro as RetroRow, version);
+      if (data) {
+        const { build_step: step, ...retro } = data as RetroRow & { build_step?: unknown };
+        useRetroStore.getState().applyRetroSnapshot(retro, version);
+        if (withStep && step !== undefined) engagement.current?.takeStep(step);
+      }
       const after = useRetroStore.getState().retro;
       if (after !== before) changes.push({ key: "retros", now: after });
       return true;

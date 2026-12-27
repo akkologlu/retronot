@@ -256,8 +256,8 @@ describe('readiness check 995', () => {
     'TRG-31 FAIL', 'TRG-32 FAIL', 'POL-31 FAIL', 'COL-06 FAIL'], M086 = NEW086
   REST.push(...NEW086)
   // 089 and 090, which need 074 and 083.
-  const M089 = [...['TBL', 'COL', 'RLS', 'PRS'].flatMap((k) => range(k, 32, 33)), 'COL-04 FAIL', 'FN-60 FAIL', 'FN-61 FAIL', 'KEY-22 FAIL', 'KEY-23 FAIL', ...range('FK', 55, 57), ...range('FN', 101, 112),
-    ...['104', '107', '108', '109', '111'].map((n) => `EXE-${n} FAIL`), 'TRG-33 FAIL', 'TRG-34 FAIL', 'TRG-35 FAIL', 'KEEP-01 FAIL', 'KEEP-02 FAIL']
+  const M089 = [...['TBL', 'COL', 'RLS', 'PRS'].flatMap((k) => range(k, 32, 33)), 'COL-04 FAIL', 'FN-60 FAIL', 'FN-61 FAIL', 'KEY-22 FAIL', 'KEY-23 FAIL', ...range('FK', 55, 57), ...range('FN', 101, 113),
+    ...['104', '107', '108', '109', '111', '113'].map((n) => `EXE-${n} FAIL`), 'TRG-33 FAIL', 'TRG-34 FAIL', 'TRG-35 FAIL', 'KEEP-01 FAIL', 'KEEP-02 FAIL']
   REST.push(...M089)
   const once = (...codes: string[]) => [...new Set(codes)].sort()
   const M058 = read('migrations/058_moderator_presence.sql')
@@ -404,6 +404,7 @@ describe('readiness check 995', () => {
     // 089 and 090
     ['the rocket says that one person wrote everything', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('build_reached(uuid,integer)'::regprocedure), 'x.people < 3', 'x.people < 1'); END $x$`, 'FN-101 FAIL'],
     ['it flies in a room of two', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('build_stage(uuid)'::regprocedure), 'b.cohort >= 5 AND', ''); END $x$`, 'FN-104 FAIL'],
+    ['the row of a retro tells its step to the whole team', `CREATE OR REPLACE FUNCTION build_step(retros) RETURNS smallint LANGUAGE sql STABLE SET search_path = '' AS $x$ SELECT b.stage FROM public.retro_builds b WHERE b.retro_id = $1.id $x$`, 'FN-113 FAIL'],
     ['how many people write can be read', 'GRANT SELECT ON retro_builds TO authenticated', 'PRS-32 WARN'],
     ['who chose which word can be read', 'GRANT SELECT ON retro_words TO authenticated', 'PRS-33 WARN'],
     ['a word can be changed', `DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('choose_word(uuid,text)'::regprocedure), 'WHERE s.expires_at <= clock_timestamp()', ''); END $x$`, 'FN-108 FAIL'],

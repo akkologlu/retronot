@@ -1311,7 +1311,9 @@ Cards, votes, groups and actions stay.
 
 **Who learns what.**
 
-- The rocket: nobody can read `retro_builds`. `playful_state()` gives the step to people who take part, only while the retro is
+- The rocket: nobody can read `retro_builds`. `playful_state()` gives the step to people who take part, and so does `build_step`, a
+  computed column of `retros` that pages ask for in their regular read of the row (every 10 seconds, no request of its own). Others
+  in the team can read the row and get nothing in that column; realtime does not deliver it. There is a step only while the retro is
   written, only if at least five people took part when it began, and never a step before three people wrote. Several cards of one
   person count once. A step never goes back. It says neither who wrote nor how many.
 - One word: `retro_words` cannot be read by anybody through the API; `my_word()` gives people their own. The totals can be read

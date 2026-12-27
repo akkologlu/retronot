@@ -9,9 +9,12 @@
 --    With fewer than five people at the beginning there is no rocket at all.
 -- 3. The step stays when a card is deleted, somebody leaves or others join later.
 --
--- Pages learn the step in playful_state() (090 adds it there), a request they make about once
--- a minute anyway. So this is no request, no message and no change of the retro. There is a
--- step only while the retro writes, and only for people who take part.
+-- Pages learn the step in playful_state() (090 adds it there), a request they make on joining
+-- and about once a minute, and then with the row of the retro, which they read every 10
+-- seconds anyway: build_step() is a column of that row that is worked out for whoever asks.
+-- So this is no request, no message and no change of the retro. There is a step only while
+-- the retro writes, and only for people who take part: others in the team may read the row,
+-- and find nothing there. That is why the step is not saved in it.
 --
 -- A retro that is writing when this is applied has no rocket. Changes no existing row, rule
 -- or function. Works with the application before it. Needs 074. Safe to repeat.
@@ -107,9 +110,17 @@ AS $$
   WHERE b.retro_id = p_retro_id AND b.cohort >= 5 AND r.phase = 'write' AND public.takes_part_in_retro(r.id, auth.uid())
 $$;
 
+-- The same as a column of the retro: GET /retros?select=*,build_step
+CREATE OR REPLACE FUNCTION public.build_step(public.retros)
+RETURNS smallint
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$ SELECT public.build_stage($1.id) $$;
+
 REVOKE ALL ON FUNCTION public.build_reached(uuid, integer), public.start_build(), public.keep_build() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.build_stage(uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.build_stage(uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.build_stage(uuid), public.build_step(public.retros) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.build_stage(uuid), public.build_step(public.retros) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

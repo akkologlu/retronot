@@ -5,7 +5,7 @@
 WITH needed (migrations, name) AS (VALUES ('074', 'takes_part_in_retro(uuid, uuid)'), ('074', 'still_takes_part(uuid, uuid)'), ('083', 'may_see_retro(uuid)'),
   ('080', 'playful_offers()'), ('080', 'playful_state(uuid, text[], uuid[])')),
 ours (migration, kind, name) AS (VALUES
-  ('089', 'table', 'retro_builds'), ('089', 'function', 'build_reached(uuid, integer)'), ('089', 'function', 'start_build()'), ('089', 'function', 'keep_build()'), ('089', 'function', 'build_stage(uuid)'),
+  ('089', 'table', 'retro_builds'), ('089', 'function', 'build_reached(uuid, integer)'), ('089', 'function', 'start_build()'), ('089', 'function', 'keep_build()'), ('089', 'function', 'build_stage(uuid)'), ('089', 'function', 'build_step(public.retros)'),
   ('090', 'column', 'words'), ('090', 'table', 'retro_words'), ('090', 'table', 'retro_words_rev'), ('090', 'function', 'count_words(uuid)'), ('090', 'function', 'write_words()'),
   ('090', 'function', 'my_word(uuid)'), ('090', 'function', 'choose_word(uuid, text)'), ('090', 'function', 'publish_words(uuid)'), ('090', 'function', 'delete_expired_words()'),
   ('090', 'function', 'team_recap(uuid)'), ('090', 'function', 'recap_text(text)')),

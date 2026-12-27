@@ -17,6 +17,7 @@ import { usePresenceStore } from "@/lib/store/presence-store";
 import { useRetroStore } from "@/lib/store/retro-store";
 import {
   BuildSchema,
+  LIFT_OFF,
   isAnimated,
   isCardReaction,
   isLiveReaction,
@@ -273,11 +274,7 @@ export function createEngagementSync(supabase: Client, retroId: string) {
         recapRead = true;
         set({ recap: RecapSchema.safeParse(answer.recap).data ?? null });
       }
-      if ("build" in answer) {
-        const step = BuildSchema.safeParse(answer.build).data ?? null;
-        // It never goes back during a visit. No step: the retro has moved on, or it has no rocket.
-        if (step === null || step > (get().build ?? -1)) set({ build: step });
-      }
+      if ("build" in answer) takeStep(answer.build);
     } catch {
       lastCheck = -Infinity;
     } finally {
@@ -393,7 +390,22 @@ export function createEngagementSync(supabase: Client, retroId: string) {
     }
   };
 
+  const takeStep = (value: unknown) => {
+    const step = BuildSchema.safeParse(value).data ?? null;
+    // It never goes back during a visit. No step: the retro has moved on, or it has no rocket.
+    if (step === null || step > (get().build ?? -1)) set({ build: step });
+  };
+
   return {
+    /**
+     * Whether the regular read of the retro's row should bring the rocket's step along: only
+     * where there is a rocket that is not finished. The first step comes with check().
+     */
+    wantsStep: () => {
+      const { build } = get();
+      return active && phase() === "write" && build !== null && build < LIFT_OFF;
+    },
+    takeStep: (value: unknown) => { if (active && phase() === "write") takeStep(value); },
     /** Along with a reconciliation. `missed`: something may have been missed. */
     check(missed: boolean, joined: boolean) {
       // The connection has just gone: nothing is missed yet, and once it is back everything is read.

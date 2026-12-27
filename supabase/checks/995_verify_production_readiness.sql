@@ -498,7 +498,8 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-110', 'delete_expired_words', '', '', 'bigint', 'definer', true, ARRAY['s.expires_at <= now()', 'skip locked', 'delete from public.retro_words'], false, false, '090'),
     ('FN-111', 'team_recap', 'uuid', 'p_retro_id uuid', 'jsonb', 'definer', true,
        ARRAY['p.team_id = r.team_id', 'public.takes_part_in_retro(r.id, auth.uid())', 'p.phase = ''summary'' and p.archived_at is null', 'where public.may_see_retro(l.id)', 'when count(*) <= 2'], true, true, '090'),
-    ('FN-112', 'recap_text', 'text', 'p_text text', 'text', 'invoker', true, ARRAY['length(x) > 120'], false, false, '090')
+    ('FN-112', 'recap_text', 'text', 'p_text text', 'text', 'invoker', true, ARRAY['length(x) > 120'], false, false, '090'),
+    ('FN-113', 'build_step', 'retros', 'retros', 'smallint', 'invoker', true, ARRAY['public.build_stage($1.id)'], true, true, '089')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).

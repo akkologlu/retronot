@@ -4,7 +4,7 @@ import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BuildTogether } from '@/components/retro/engagement/build-together'
 import { LastTime, sentences } from '@/components/retro/engagement/last-time'
-import { bubbleSize, OneWord } from '@/components/retro/engagement/one-word'
+import { bubbleSize, countSize, countWeight, OneWord } from '@/components/retro/engagement/one-word'
 import { RecapSchema, WORD_IDS, WORDS, wordTotals, type Recap } from '@/lib/engagement/catalog'
 import { RETRY_AFTER_MS } from '@/lib/engagement/latest-wins'
 import { emptyEngagement, useEngagementStore } from '@/lib/engagement/store'
@@ -134,6 +134,18 @@ describe('one word', () => {
     expect([sizes[5], sizes[6]]).toEqual([1, 1])
     expect(bubbleSize(5) - bubbleSize(0)).toBeGreaterThan(bubbleSize(20) - bubbleSize(15))
   })
+  it('one, three and seven can be told apart, also by somebody who chose none of them', () => {
+    const step = (a: number, b: number) => bubbleSize(b) / bubbleSize(a)
+    expect([step(1, 3), step(3, 7)].every((x) => x > 1.12)).toBe(true)
+    expect(countSize(7) / countSize(1)).toBeCloseTo(1.3)
+    expect([1, 3, 7, 15].map(countWeight)).toEqual([500, 589, 700, 800])
+    expect([countSize(20), countSize(500)]).toEqual([countSize(20), countSize(20)])
+    open(); applyWordTotals({ rev: 1, counts: { calm: 1, fun: 7 } })
+    render(<OneWord />)
+    const styles = ['Calm', 'Fun', 'Intense'].map((w) => [bubble(w).style.getPropertyValue('--word-size'), bubble(w).querySelector<HTMLElement>('.word-count')?.style.fontWeight])
+    expect(styles).toEqual([['0.58', '500'], ['0.78', '700'], ['0.5', undefined]])
+    expect(new Set(['Calm', 'Fun', 'Intense'].map((w) => bubble(w).className)).size).toBe(1)
+  })
 })
 
 describe('last time', () => {
@@ -213,5 +225,20 @@ describe('the rocket', () => {
     await more(9); expect(eng().build).toBeNull()
     expect(asked).toHaveLength(5)
     sync.stop()
+  })
+  it('is wanted with the row of the retro only while there is something left to build', async () => {
+    inPhase('write'); let build: number | null = null
+    const client = { rpc: vi.fn(async () => ({ data: { offers: ['build'], build }, error: null })) }
+    const sync = createEngagementSync(client as never, 'r1'); sync.check(true, true); await flush()
+    expect(sync.wantsStep()).toBe(false) // fewer than five people, or not one of them
+    build = 0; sync.check(true, true); await flush()
+    expect(sync.wantsStep()).toBe(true)
+    sync.takeStep(1); expect(eng().build).toBe(1)
+    sync.takeStep(0); expect(eng().build).toBe(1)
+    sync.takeStep(4); expect([eng().build, sync.wantsStep()]).toEqual([4, false])
+    act(() => inPhase('group'))
+    sync.takeStep(null); expect([eng().build, sync.wantsStep()]).toEqual([4, false])
+    sync.stop()
+    sync.takeStep(2); expect([eng().build, sync.wantsStep()]).toEqual([null, false])
   })
 })

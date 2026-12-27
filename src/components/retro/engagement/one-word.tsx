@@ -9,14 +9,17 @@ import { WORD_IDS, WORDS, type WordId } from '@/lib/engagement/catalog'
 import { chooseWord } from '@/lib/engagement/actions'
 import { useEngagementStore, useWish } from '@/lib/engagement/store'
 
-const SMALLEST = 0.56
 const FULL_AT = 20
+/** 0 for one person, 1 for seven, 2.1 at most: by the square root, so that the area tells the number. */
+const growth = (n: number) => (Math.sqrt(Math.min(Math.max(n, 1), FULL_AT)) - 1) / (Math.sqrt(7) - 1)
 /**
- * By the square root, so that the area tells the number. It depends on nothing but the own
- * number: a bubble never shrinks because another one grows, and never leaves its place.
+ * The height of a bubble, as a part of its place. It depends on nothing but the own number:
+ * a bubble never shrinks because another one grows, and never leaves its place.
  */
-export const bubbleSize = (n: number) =>
-  n <= 0 ? SMALLEST : 0.64 + 0.36 * Math.sqrt(Math.min(n, FULL_AT) / FULL_AT)
+export const bubbleSize = (n: number) => (n <= 0 ? 0.5 : Math.min(1, 0.58 + 0.2 * growth(n)))
+/** The number in it: seven is written 30 % larger than one, and bolder. The word stays as it is. */
+export const countSize = (n: number) => 1 + 0.3 * growth(n)
+export const countWeight = (n: number) => Math.min(800, Math.round(500 + 200 * growth(n)))
 
 /** One word for the sprint, in the lobby. Nothing waits for it. */
 export function OneWord() {
@@ -72,7 +75,7 @@ const WordBubble = memo(function WordBubble({ id, hue, count, mine, locked, retr
     >
       <span className="word-bubble" aria-hidden="true" />
       <span className="max-w-full text-xs font-medium leading-tight wrap-break-word">{WORDS[id]}</span>
-      {count > 0 && <span className="text-xs leading-4 tabular-nums" aria-hidden="true">{count}</span>}
+      {count > 0 && <span className="word-count text-[13px] leading-4 tabular-nums" style={{ '--count-size': countSize(count), fontWeight: countWeight(count) } as CSSProperties} aria-hidden="true">{count}</span>}
     </button>
   )
 })

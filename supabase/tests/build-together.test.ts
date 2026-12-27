@@ -105,6 +105,31 @@ describe('who learns it', () => {
     await db.sql('DELETE FROM retro_participants WHERE retro_id = $1 AND user_id = $2', [OPEN, PEOPLE[5]])
     expect(await stage(PEOPLE[5])).toBeNull()
   })
+  /** The row of the retro as pages read it. */
+  const row = async (user: string) => {
+    const s = await Session.start(db, user)
+    const { rows, error } = await s.run(`SELECT r.name, r.build_step FROM retros r WHERE r.id = '${OPEN}'`)
+    await s.end('ROLLBACK')
+    expect(error).toBeUndefined()
+    return rows
+  }
+  it('it comes along with the row of the retro, for the same people only', async () => {
+    const name = expect.any(String)
+    expect(await row(MEMBER)).toEqual([{ name, build_step: 1 }])
+    await db.sql('DELETE FROM retro_participants WHERE retro_id = $1 AND user_id = $2', [OPEN, PEOPLE[5]])
+    expect(await row(PEOPLE[5])).toEqual([{ name, build_step: null }]) // in the team: reads the row, learns no step
+    expect(await row(OUTSIDER)).toEqual([])
+    await move('group')
+    expect(await row(MEMBER)).toEqual([{ name, build_step: null }])
+    expect(await db.sql(`SELECT 1 AS x WHERE has_function_privilege('anon', 'build_step(retros)', 'EXECUTE')`)).toEqual([])
+  })
+  it('it is not saved in the row, so the change feed cannot tell it', async () => {
+    expect(await db.sql(`SELECT attname AS x FROM pg_attribute WHERE attrelid = 'retros'::regclass AND attname LIKE 'build%'`)).toEqual([])
+    const before = await db.sql('SELECT xmin::text AS x FROM retros WHERE id = $1', [OPEN])
+    await steps(PEOPLE.slice(1, 6))
+    expect(await stage()).toBe(4)
+    expect(await db.sql('SELECT xmin::text AS x FROM retros WHERE id = $1', [OPEN])).toEqual(before)
+  })
 })
 it('never keeps a card or a phase from being saved', async () => {
   await crowd(db, [OPEN], PEOPLE)
