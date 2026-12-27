@@ -168,8 +168,36 @@ describe('discussion order', () => {
     })
     await waitForModeratorStart()
 
-    expect(screen.getByText('Group Total: 4 votes')).toBeTruthy()
+    expect(result()).toBe('Group grp2 cards, voted on together4 votes')
+    // Voted on before they were put together: these votes are not hidden.
+    expect(screen.getAllByText('2 of 4')).toHaveLength(2)
     expect(await walkForward()).toEqual(['g1+g2', 's'])
+  })
+
+  const result = () => screen.queryByTestId('group-result')?.textContent
+  const badges = () => screen.queryAllByText(/^\d+ votes?$/).length
+  it.each([0, 1, 19])('says once that a group has %i votes, before its first card', async (count) => {
+    // As the page saves them: for the oldest card, which stands for the group.
+    setup({ cards: [card('g1', 'grp'), card('g2', 'grp')], votes: votesFor('g1', count), groups: [group('grp')] })
+    await waitFor(() => expect(result()).toBe(`Group grp2 cards, voted on together${count} ${count === 1 ? 'vote' : 'votes'}`))
+    expect(badges()).toBe(1)
+    expect(screen.queryByText(/ of \d+$/, { selector: 'span' })).toBeNull()
+    expect(screen.getByTestId('group-result').compareDocumentPosition(screen.getByText('Card g1')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+  it('the moderator and a participant read the same, and a single card keeps its own votes', async () => {
+    const read = async (as?: string) => {
+      setup({ cards: [card('g1', 'grp'), card('g2', 'grp'), card('s')], votes: [...votesFor('g1', 3), ...votesFor('s', 3)], groups: [group('grp')], ...(as ? { userId: as } : {}) })
+      await settle()
+      const seen = [result(), topic(), badges()]
+      cleanup()
+      return seen
+    }
+    const seen = await read()
+    expect(seen).toEqual(['Group grp2 cards, voted on together3 votes', 'g1+g2', 1]) // a tie: the group stands first
+    expect(await read(PARTICIPANT)).toEqual(seen)
+    setup({ cards: [card('s')], votes: votesFor('s', 3) })
+    await settle()
+    expect([result(), badges()]).toEqual([undefined, 1])
   })
 
   it('keeps the established order when votes change during the discussion', async () => {

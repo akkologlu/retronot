@@ -54,6 +54,7 @@ export default function DiscussPhase() {
     return ranked(topicsOf(cards, groups, votes)).map((topic) => ({
       type: topic.group ? 'group' as const : 'single' as const,
       id: topic.cardId,
+      name: topic.group?.name,
       cards: topic.cards,
       voteCount: topic.votes,
     }))
@@ -273,6 +274,10 @@ export default function DiscussPhase() {
   }
 
   const activeCardIds = new Set(activeItem.cards.map(c => c.id))
+  const votesOf = (cardId: string) => votes.filter(v => v.card_id === cardId).length
+  // A group is voted on as one topic, so its votes belong to no card. Only cards that were
+  // voted on before they were put together have votes of their own.
+  const splitVotes = activeItem.type === 'group' && activeItem.cards.filter(c => votesOf(c.id) > 0).length > 1
   const relevantActionItems = actionItems.filter(item => item.card_id && activeCardIds.has(item.card_id))
   const participantOptions = (shownParticipants(retro, participants) as ParticipantWithUser[]).filter(p => p.user_id)
 
@@ -300,8 +305,16 @@ export default function DiscussPhase() {
           transition={{ duration: 0.15, ease: 'easeOut' }}
           className="space-y-4"
         >
+          {activeItem.type === 'group' && (
+            <div data-testid="group-result" className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5">
+              <div className="min-w-0">
+                <h3 className="font-semibold leading-snug wrap-break-word">{activeItem.name}</h3>
+                <p className="text-xs text-muted-foreground">{activeItem.cards.length} {activeItem.cards.length === 1 ? 'card' : 'cards'}, voted on together</p>
+              </div>
+              <VoteTotal count={activeItem.voteCount} />
+            </div>
+          )}
           {activeItem.cards.map((card) => {
-            const cardVoteCount = votes.filter(v => v.card_id === card.id).length
             const isCardAuthor = userId !== null && card.author_id !== null && card.author_id === userId
             // Kept for good, or shown by the author for this discussion only.
             const author = card.author_revealed ? card.author_id : card.shown_author
@@ -321,7 +334,8 @@ export default function DiscussPhase() {
                           onKeep={() => handleKeepName(card.id)}
                         />
                       )}
-                      <VoteTotal count={cardVoteCount} />
+                      {activeItem.type === 'single' && <VoteTotal count={activeItem.voteCount} />}
+                      {splitVotes && <span className="whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">{votesOf(card.id)} of {activeItem.voteCount}</span>}
                     </div>
                   </CardTitle>
                 </CardHeader>
@@ -337,9 +351,6 @@ export default function DiscussPhase() {
               </Card>
             )
           })}
-          {activeItem.type === 'group' && (
-            <div className="text-center text-sm text-muted-foreground mt-2">Group Total: {activeItem.voteCount} {activeItem.voteCount === 1 ? 'vote' : 'votes'}</div>
-          )}
         </motion.div>
       </div>
 
@@ -394,15 +405,18 @@ export default function DiscussPhase() {
                 Add
               </Button>
             </div>
-            <div className="flex gap-2">
+            {/* Next to each other where both can be read, below each other on a very narrow phone. */}
+            <div className="flex flex-wrap gap-2">
               <label className="sr-only" htmlFor="assignee-select">Assign to</label>
+              <span id="assignee-hint" className="sr-only">Optional</span>
               <select
                 id="assignee-select"
+                aria-describedby="assignee-hint"
                 value={assigneeId}
                 onChange={(e) => setAssigneeId(e.target.value)}
-                className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                className="min-w-0 flex-1 basis-40 text-ellipsis rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
               >
-                <option value="">Assign to (optional)</option>
+                <option value="">Assign to</option>
                 {participantOptions.map(p => (
                   <option key={p.id} value={p.user_id!}>
                     {p.users?.full_name || p.users?.email || p.user_id}
@@ -415,7 +429,7 @@ export default function DiscussPhase() {
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                className="min-w-0 flex-1 basis-40 text-ellipsis rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
                 aria-label="Due date"
               />
             </div>
