@@ -84,7 +84,8 @@ REVOKE ALL ON SEQUENCE public.retro_signals_rev FROM PUBLIC, anon, authenticated
 -- ---------------------------------------------------------------------------
 
 -- board_cards() decides alone who gets which card and text, as for the designs (077).
--- The total is counted here, so a read is right even if nobody published it.
+-- The total is counted here, so a read is right even if nobody published it; its number
+-- is the highest given so far, so that no change of before the read replaces it.
 CREATE OR REPLACE FUNCTION public.board_cards_styled(p_retro_id uuid)
 RETURNS TABLE (id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid,
                author_id uuid, author_revealed boolean, created_at timestamptz, theme text,
@@ -99,7 +100,7 @@ AS $$
     CASE WHEN b.content <> '' THEN c.effect END,
     CASE WHEN b.content <> '' THEN c.sticker END,
     CASE WHEN b.content <> '' THEN c.kind END,
-    COALESCE(s.total, 0), c.same_rev, COALESCE(s.mine, false), c.shown_author
+    COALESCE(s.total, 0), (SELECT v.last_value FROM public.retro_signals_rev v), COALESCE(s.mine, false), c.shown_author
   FROM public.board_cards(p_retro_id) b
   JOIN public.retro_cards c ON c.id = b.id
   LEFT JOIN (
