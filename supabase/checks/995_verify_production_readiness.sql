@@ -67,7 +67,7 @@ attnum AS (
 ),
 
 fn AS (
-  SELECT p.oid, n.nspname, p.proname, oidvectortypes(p.proargtypes) AS argtypes
+  SELECT p.oid, n.nspname, p.proname, replace(oidvectortypes(p.proargtypes), 'public.', '') AS argtypes -- the same with any search_path
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
 ),
@@ -684,7 +684,7 @@ board_access AS (
 
 functions AS (
   SELECT e.*, p.oid,
-         pg_get_function_identity_arguments(p.oid) AS actual_args,
+         replace(pg_get_function_identity_arguments(p.oid), 'public.', '') AS actual_args,
          pg_get_function_result(p.oid) AS actual_result,
          CASE WHEN p.prosecdef THEN 'definer' WHEN p.oid IS NOT NULL THEN 'invoker' END AS actual_security,
          -- Fixed to public, or empty (every name in the body is then qualified).
@@ -1540,7 +1540,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.prosecdef
     AND NOT EXISTS (SELECT 1 FROM expected_functions e
-                     WHERE e.name = p.proname AND e.argtypes = oidvectortypes(p.proargtypes))
+                     WHERE e.name = p.proname AND e.argtypes = replace(oidvectortypes(p.proargtypes), 'public.', ''))
     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
     -- Migration 072 (notifications, optional; its own check is 989): not for visitors, and with a fixed search_path.
     AND NOT (p.proname || '(' || oidvectortypes(p.proargtypes) || ')' IN (

@@ -324,6 +324,7 @@ describe('after rollback_074', () => {
     // Each brings back its version of what a later one replaced, so the later ones follow.
     await file('migrations/075_closed_retros_stay_closed.sql')
     await file('migrations/083_looking_back_leaves_no_trace.sql')
+    await file('migrations/090_lobby_stories.sql')
   })
 
   it.each([
