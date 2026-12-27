@@ -133,7 +133,7 @@ export function ParticipantsSidebar() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-9 w-9 md:hidden"
+            className="h-9 w-9 lg:hidden"
             onClick={() => showParticipants(false)}
             aria-label="Close participants"
           >
@@ -141,7 +141,8 @@ export function ParticipantsSidebar() {
           </Button>
         </div>
       </div>
-      <ScrollArea className="min-h-0 flex-1">
+      {/* The list is as wide as the panel: a long name is shortened, and the button after it stays in sight. */}
+      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="space-y-2 p-4">
           {sortedParticipants.map((participant) => {
             const user = (participant as ParticipantWithUser).users
@@ -260,21 +261,21 @@ export function ParticipantsSidebar() {
       {/* Mobile overlay */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
           onClick={() => showParticipants(false)}
         />
       )}
 
       {/* Mobile drawer */}
       <div className={cn(
-        "fixed inset-y-0 left-0 z-50 w-72 min-h-0 flex-col overflow-hidden border-r bg-background transition-transform duration-200 md:hidden",
+        "fixed inset-y-0 left-0 z-50 w-72 min-h-0 flex-col overflow-hidden border-r bg-background transition-transform duration-200 lg:hidden",
         mobileOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'
       )}>
         {sidebarContent()}
       </div>
 
-      {/* Desktop sidebar */}
-      <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r bg-muted/30 md:flex">
+      {/* Desktop sidebar: only where three columns of cards still fit beside it (useIsWide) */}
+      <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r bg-muted/30 lg:flex">
         {sidebarContent(<EngagementDock place="sidebar" />)}
       </div>
     </>

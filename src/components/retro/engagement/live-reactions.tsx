@@ -23,7 +23,7 @@ function Layer() {
     <div
       aria-hidden="true"
       data-testid="live-layer"
-      className="pointer-events-none fixed bottom-20 left-1/2 z-30 h-80 w-[180px] -translate-x-1/2 md:bottom-6 md:left-auto md:right-6 md:translate-x-0"
+      className="pointer-events-none fixed bottom-20 left-1/2 z-30 h-80 w-[180px] -translate-x-1/2 lg:bottom-6 lg:left-auto lg:right-6 lg:translate-x-0"
     >
       {floating.map(({ id, reaction, lane }) => (
         <span key={id} className="live-float" data-emoji={LIVE_REACTIONS[reaction].emoji} style={{ left: lane * LANE_PX }} onAnimationEnd={(e) => { if (e.target === e.currentTarget && !e.pseudoElement) liveEffects.done(id) }}>

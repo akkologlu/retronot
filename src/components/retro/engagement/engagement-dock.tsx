@@ -27,8 +27,8 @@ function useWidth(min: number, unknown: boolean) {
   }, [query])
   return useSyncExternalStore(subscribe, () => window.matchMedia?.(query).matches ?? unknown, () => unknown)
 }
-/** Below this width the sidebar is a drawer. */
-export const useIsWide = () => useWidth(768, true)
+/** Below this width (lg) the sidebar is a drawer: next to it, three columns of cards would break the words. */
+export const useIsWide = () => useWidth(1024, true)
 
 /** A column between the sidebar and the board, empty most of the time. The board makes room for it: nothing is covered. */
 export const BesideSidebar = () => <div id="beside-sidebar" className="contents" />

@@ -125,7 +125,7 @@ function GroupContainer({
           />
         ) : (
           <h4
-            className="font-medium text-sm text-muted-foreground cursor-pointer hover:text-foreground"
+            className="font-medium text-sm text-muted-foreground cursor-pointer hover:text-foreground min-w-0 wrap-break-word"
             onDoubleClick={() => { setEditing(true); setNameValue(group.name) }}
             title="Double-click to rename"
           >

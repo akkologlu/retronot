@@ -194,7 +194,7 @@ export default function VotePhase({ onRevealed }: { onRevealed?: () => void }) {
         {winner ? `Voting is over. First topic: ${nameOf(winner).slice(0, 120)}, ${winner.votes} ${winner.votes === 1 ? 'vote' : 'votes'}.` : ''}
       </p>
 
-      <div ref={board} data-revealing={closing || undefined} className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 group-has-[[data-poll-beside]]/retro:max-[1700px]:lg:grid-cols-3">
+      <div ref={board} data-revealing={closing || undefined} className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 group-has-[[data-poll-beside]]/retro:max-[1700px]:xl:grid-cols-3">
         {shown.map((topic) => (
           <VoteCard
             key={topic.id}

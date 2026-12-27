@@ -7,7 +7,7 @@ export function DockButton({ label, icon, badge, className, ...props }: { label:
     <button
       type="button"
       className={cn(
-        'relative flex h-11 min-w-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-expanded:bg-accent aria-expanded:text-foreground max-md:max-w-20',
+        'relative flex h-11 min-w-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-expanded:bg-accent aria-expanded:text-foreground max-lg:max-w-20',
         className,
       )}
       {...props}
