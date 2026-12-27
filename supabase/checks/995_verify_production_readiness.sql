@@ -94,7 +94,8 @@ expected_tables (ord, tbl, source) AS (
     (15, 'retro_mood_results', '076'),
     (16, 'retro_card_reactions', '078'),
     (17, 'retro_polls',        '079'),
-    (18, 'retro_poll_answers', '079')
+    (18, 'retro_poll_answers', '079'),
+    (31, 'retro_card_same',    '086')
 ),
 
 -- nn: the application relies on NOT NULL. A nullable column is a WARN.
@@ -204,7 +205,16 @@ expected_columns (tbl, col, typ, nn) AS (
     ('retro_poll_answers', 'poll_id', 'uuid', true),
     ('retro_poll_answers', 'user_id', 'uuid', true),
     ('retro_poll_answers', 'choice', 'smallint', true),
-    ('retro_poll_answers', 'expires_at', 'timestamp with time zone', true)
+    ('retro_poll_answers', 'expires_at', 'timestamp with time zone', true),
+    ('retro_cards', 'effect', 'text', true),
+    ('retro_cards', 'sticker', 'text', true),
+    ('retro_cards', 'kind', 'text', true),
+    ('retro_cards', 'same_here', 'integer', true),
+    ('retro_cards', 'same_rev', 'bigint', true),
+    ('retro_cards', 'shown_author', 'uuid', false),
+    ('retro_card_same', 'card_id', 'uuid', true),
+    ('retro_card_same', 'user_id', 'uuid', true),
+    ('retro_card_same', 'retro_id', 'uuid', true)
 ),
 
 -- Unique keys the application or the migrations rely on.
@@ -229,6 +239,8 @@ expected_keys (id, tbl, cols, primary_only, on_conflict, name, used_by) AS (
        'Primary key of public.retro_card_reactions: each counts once', 'ON CONFLICT in set_card_reaction (078)'),
     ('KEY-09', 'retro_poll_answers', ARRAY['poll_id', 'user_id'], true, true,
        'Primary key of public.retro_poll_answers: one answer each', 'ON CONFLICT in answer_poll (079)'),
+    ('KEY-21', 'retro_card_same', ARRAY['card_id', 'user_id'], true, true,
+       'Primary key of public.retro_card_same: each person counts once', 'ON CONFLICT in set_same_here (086)'),
     ('KEY-04', 'invite_links', ARRAY['token'], false, false,
        'Unique token on public.invite_links', 'invite lookup by token')
 ),
@@ -274,7 +286,11 @@ expected_fks (id, tbl, col, ref_tbl, ref_col, on_delete, source) AS (
     ('FK-38', 'retro_card_reactions', 'retro_id', 'retros', 'id', 'c', '078'),
     ('FK-39', 'retro_polls', 'retro_id', 'retros', 'id', 'c', '079'),
     ('FK-40', 'retro_poll_answers', 'poll_id', 'retro_polls', 'id', 'c', '079'),
-    ('FK-41', 'retro_poll_answers', 'user_id', 'users', 'id', 'c', '079')
+    ('FK-41', 'retro_poll_answers', 'user_id', 'users', 'id', 'c', '079'),
+    ('FK-51', 'retro_card_same', 'card_id', 'retro_cards', 'id', 'c', '086'),
+    ('FK-52', 'retro_card_same', 'user_id', 'users', 'id', 'c', '086'),
+    ('FK-53', 'retro_card_same', 'retro_id', 'retros', 'id', 'c', '086'),
+    ('FK-54', 'retro_cards', 'shown_author', 'users', 'id', 'n', '086')
 ),
 
 -- Functions the application calls through PostgREST (named arguments, so the
@@ -431,7 +447,26 @@ expected_functions (id, name, argtypes, identity_args, result, security, search_
     ('FN-64', 'guard_new_participant', '', '', 'trigger', 'definer', true,
        ARRAY['auth.uid() is null', 'r.phase = ''summary'' or r.archived_at is not null', 'team_members', 'for share of r', 'return null'], false, false, '083'),
     ('FN-65', 'may_see_retro', 'uuid', 'p_retro_id uuid', 'boolean', 'definer', true,
-       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', 'm.user_id = auth.uid() and (r.phase = ''summary'' or r.archived_at is not null)'], false, false, '083')
+       ARRAY['takes_part_in_retro(p_retro_id, auth.uid())', 'm.user_id = auth.uid() and (r.phase = ''summary'' or r.archived_at is not null)'], false, false, '083'),
+    -- 086 to 088. What a card shows besides its text, the secret of the votes, and who takes an action.
+    ('FN-91', 'board_cards_styled', 'uuid', 'p_retro_id uuid',
+       'TABLE(id uuid, retro_id uuid, content text, column_name text, group_id uuid, participant_id uuid, author_id uuid, author_revealed boolean, created_at timestamp with time zone, theme text, effect text, sticker text, kind text, same_here integer, same_rev bigint, same_mine boolean, shown_author uuid)', 'definer', true,
+       ARRAY['case when b.content <> '''' then c.theme end', 'case when b.content <> '''' then c.effect end', 'case when b.content <> '''' then c.sticker end', 'case when b.content <> '''' then c.kind end', 'from public.board_cards(p_retro_id) b'], true, true, '086'),
+    ('FN-92', 'save_card', 'uuid, text, text, text, text, text', 'p_card_id uuid, p_content text, p_theme text, p_effect text, p_sticker text, p_kind text', 'jsonb', 'definer', true,
+       ARRAY['c.author_id = auth.uid()', 'takes_part_in_retro', 'r.phase = ''write'' into v_writing', '''review'', ''write'', ''group''', 'archived_at is null', 'for share', 'still_takes_part', 'when v_writing then coalesce(p_effect', 'when v_writing then coalesce(p_sticker', 'when v_writing then coalesce(p_kind'], true, true, '086'),
+    ('FN-93', 'set_same_here', 'uuid, boolean', 'p_card_id uuid, p_on boolean', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro', 'r.phase = ''discuss'' and r.archived_at is null', 'for share', 'still_takes_part', 'pg_advisory_xact_lock', 'on conflict do nothing'], true, true, '086'),
+    ('FN-94', 'publish_same_here', 'uuid', 'p_retro_id uuid', 'integer', 'definer', true,
+       ARRAY['takes_part_in_retro', 'pg_advisory_xact_lock', 'c.same_here <> x.total'], true, true, '086'),
+    ('FN-95', 'reveal_myself', 'uuid, timestamp with time zone', 'p_card_id uuid, p_visit timestamp with time zone', 'uuid', 'definer', true,
+       ARRAY['c.author_id = auth.uid()', 'takes_part_in_retro', 'r.phase = ''discuss'' and r.phase_started_at = p_visit and r.archived_at is null', 'for share', 'v_topic is distinct from p_card_id', 'still_takes_part'], true, true, '086'),
+    ('FN-96', 'take_shown_authors_off', '', '', 'trigger', 'definer', true, ARRAY['if old.phase = ''discuss'' and (new.phase, new.phase_started_at, new.archived_at) is distinct from', 'set shown_author = null where c.retro_id = new.id'], false, false, '086'),
+    -- Used by a rule that applies to visitors too, like my_retro_ids().
+    ('FN-97', 'my_counted_retro_ids', '', '', 'SETOF uuid', 'definer', true, ARRAY['public.my_retro_ids()', 'r.phase in (''discuss'', ''summary'')'], false, false, '087'),
+    ('FN-98', 'first_topic', 'uuid', 'p_retro_id uuid', 'uuid', 'definer', true, ARRAY['order by t.votes desc, t.is_group desc, t.created_at, t.id'], false, false, '087'),
+    ('FN-99', 'set_first_topic', '', '', 'trigger', 'definer', true, ARRAY['if old.phase = ''vote'' and new.phase = ''discuss'' then', 'new.current_discussion_card_id := public.first_topic(new.id)'], false, false, '087'),
+    ('FN-100', 'volunteer_for_action', 'uuid', 'p_item_id uuid', 'jsonb', 'definer', true,
+       ARRAY['takes_part_in_retro', '''discuss'', ''summary'') and r.archived_at is null', 'for share', 'still_takes_part', 'a.assigned_to_user_id is null and a.completed is not true and a.resolution is null'], true, true, '088')
 ),
 
 -- events: bit mask of pg_trigger.tgtype (4 INSERT, 8 DELETE, 16 UPDATE).
@@ -458,7 +493,9 @@ expected_triggers (id, nsp, tbl, tgname, fn_name, before, events, update_of, sou
     ('TRG-18', 'public', 'retros', 'guard_retros_when_finished', 'guard_retros_when_finished', true, 16, NULL, '075'),
     ('TRG-19', 'public', 'retros', 'close_mood_check_in', 'close_mood_check_in', false, 16, 'phase', '076'),
     ('TRG-20', 'public', 'retros', 'close_polls_with_retro', 'close_polls_with_retro', false, 16, NULL, '079'),
-    ('TRG-21', 'public', 'retro_participants', 'guard_new_participant', 'guard_new_participant', true, 4, NULL, '083')
+    ('TRG-21', 'public', 'retro_participants', 'guard_new_participant', 'guard_new_participant', true, 4, NULL, '083'),
+    ('TRG-31', 'public', 'retros', 'take_shown_authors_off', 'take_shown_authors_off', false, 16, NULL, '086'),
+    ('TRG-32', 'public', 'retros', 'set_first_topic', 'set_first_topic', true, 16, NULL, '087')
 ),
 
 -- Table privileges the application needs as "authenticated" (via PostgREST).
@@ -469,7 +506,7 @@ expected_table_privileges (tbl, privs) AS (
     ('team_members',       ARRAY['SELECT', 'INSERT', 'DELETE']),
     ('retros',             ARRAY['SELECT', 'INSERT', 'UPDATE']),
     ('retro_participants', ARRAY['SELECT', 'INSERT']),
-    ('retro_cards',        ARRAY['INSERT', 'DELETE']), -- SELECT and UPDATE of single columns: PRIV-30
+    ('retro_cards',        ARRAY['DELETE']), -- SELECT, INSERT and UPDATE of single columns: PRIV-30
     ('retro_groups',       ARRAY['SELECT', 'INSERT', 'UPDATE']),
     ('retro_votes',        ARRAY['SELECT', 'INSERT', 'DELETE']),
     ('action_items',       ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
@@ -1044,7 +1081,7 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
              CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'UPDATE') THEN 'UPDATE' END,
              CASE WHEN has_table_privilege(r.anon_oid, t.oid, 'DELETE') THEN 'DELETE' END) AS anon_privs
   ) p
-  WHERE t.tbl IN ('retro_presence', 'team_departures') OR t.tbl IN ('retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers')
+  WHERE t.tbl IN ('retro_presence', 'team_departures') OR t.tbl IN ('retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers', 'retro_card_same')
 
   -- Row level security --------------------------------------------------------------
   UNION ALL
@@ -1139,6 +1176,17 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   LEFT JOIN board_access b ON b.policy_oid = p.oid
     -- Whether 070 is there is for POL-11 to say.
     AND (b.proname = e.fn OR e.fn = 'my_open_retro_ids' AND b.proname = 'my_team_retro_ids')
+
+  UNION ALL
+  SELECT 'POL-31', 'policies', 'Votes of others can be read only once voting has ended (087)', 'required',
+    CASE WHEN count(*) = 1 AND bool_and(x.ok) THEN 'PASS' ELSE 'FAIL' END,
+    'exactly one policy for reading votes: one''s own, or those of my_counted_retro_ids()',
+    coalesce(string_agg('"' || x.polname || '"' || CASE WHEN x.ok THEN '' ELSE ' gives out more' END, ', '), 'none'),
+    CASE WHEN count(*) = 1 AND bool_and(x.ok) THEN '' ELSE 'People, the moderator too, can see through the API or the change feed who voted for what while others still vote. Apply migration 087; look at any other rule.' END
+  FROM (SELECT p.polname, regexp_replace(replace(pg_get_expr(q.polqual, q.polrelid), 'public.', ''), '\s+', ' ', 'g')
+          = '((retro_id IN ( SELECT my_retro_ids() AS my_retro_ids)) AND ((participant_id IN ( SELECT my_participant_ids() AS my_participant_ids)) OR (retro_id IN ( SELECT my_counted_retro_ids() AS my_counted_retro_ids))))' AS ok
+        FROM policies p JOIN pg_policy q ON q.oid = p.oid
+        WHERE p.tbl = 'retro_votes' AND p.polpermissive AND p.polcmd IN ('r', '*')) x
 
   UNION ALL
   SELECT 'POL-08', 'policies', 'Nobody joins a team without an invitation or a retro link (065)', 'required',
@@ -1287,12 +1335,12 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
 
   UNION ALL
   SELECT 'POL-04', 'policies', 'Every application table has policies, except those that are closed to direct access', 'required',
-    CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers')
+    CASE WHEN count(*) FILTER (WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers', 'retro_card_same')
                                  AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)) = 0
          THEN 'PASS' ELSE 'WARN' END,
-    'at least one policy per RLS table (retro_presence, team_departures and the tables of 076, 078 and 079 have none by design)',
+    'at least one policy per RLS table (retro_presence, team_departures and the tables of 076, 078, 079 and 086 have none by design)',
     coalesce('without policies: ' || string_agg(t.tbl, ', ') FILTER (
-       WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers')
+       WHERE t.oid IS NOT NULL AND t.tbl NOT IN ('retro_presence', 'team_departures', 'retro_moods', 'retro_mood_results', 'retro_card_reactions', 'retro_polls', 'retro_poll_answers', 'retro_card_same')
          AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tbl = t.tbl)), 'all covered'),
     'With RLS enabled and no policy, API roles get no rows from the table.'
   FROM tables t
@@ -1437,12 +1485,12 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'SEC-01', 'privileges', 'Internal functions are not callable through the API', 'required',
     CASE WHEN count(*) = 0 THEN 'PASS' ELSE 'FAIL' END,
-    'no EXECUTE for authenticated and anon on action_review_evidence, required_action_items (059), takes_part_in_retro, still_takes_part, retro_link_admits, invite_admits (074), finish_poll and hold_moderated_retro (079), may_see_retro (083), and the deletion of old answers (076, 079)',
+    'no EXECUTE for authenticated and anon on action_review_evidence, required_action_items (059), takes_part_in_retro, still_takes_part, retro_link_admits, invite_admits (074), finish_poll and hold_moderated_retro (079), may_see_retro (083), first_topic (087), and the deletion of old answers (076, 079)',
     coalesce('callable: ' || string_agg(f.name, ', '), 'not callable'),
     CASE WHEN count(*) = 0 THEN ''
          ELSE 'They answer about every team and person without checking the caller. Compare the grants with migrations 059, 074 and 079.' END
   FROM functions f
-  WHERE f.name IN ('action_review_evidence', 'required_action_items', 'takes_part_in_retro', 'still_takes_part', 'retro_link_admits', 'invite_admits', 'finish_poll', 'hold_moderated_retro', 'may_see_retro', 'delete_expired_moods', 'delete_expired_poll_answers') AND f.oid IS NOT NULL AND (f.auth_exec OR f.anon_exec)
+  WHERE f.name IN ('action_review_evidence', 'required_action_items', 'takes_part_in_retro', 'still_takes_part', 'retro_link_admits', 'invite_admits', 'finish_poll', 'hold_moderated_retro', 'may_see_retro', 'first_topic', 'delete_expired_moods', 'delete_expired_poll_answers') AND f.oid IS NOT NULL AND (f.auth_exec OR f.anon_exec)
 
   UNION ALL
   SELECT 'SEC-02', 'privileges', 'No unknown SECURITY DEFINER function in public', 'required',
@@ -1503,16 +1551,17 @@ checks (check_id, category, check_name, requirement, status, expected, actual, r
   UNION ALL
   SELECT 'PRIV-30', 'privileges', 'Column privileges of the API roles on public.retro_cards (070)', 'required',
     CASE WHEN x.roles < 2 THEN 'UNKNOWN' WHEN x.wrong IS NULL THEN 'PASS' ELSE 'FAIL' END,
-    'anon and authenticated read every column except content, theme, author_id and participant_id, and change content, column_name, group_id and author_revealed only',
+    'anon and authenticated read every column except content, theme, effect, sticker, kind, author_id and participant_id, change content, column_name, group_id and author_revealed only, and add cards without a total or a shown author',
     CASE WHEN x.roles < 2 THEN 'roles missing' ELSE coalesce(x.wrong, 'as expected') END,
-    CASE WHEN x.wrong IS NULL THEN '' ELSE 'More: people learn who wrote a card, can find out by trying, or get texts from the change feed that were removed before writing ended. Less: the application cannot read or save cards. A new column needs a decision and a grant. Apply migration 070.' END
+    CASE WHEN x.wrong IS NULL THEN '' ELSE 'More: people learn who wrote a card, can find out by trying, or get texts from the change feed that were removed before writing ended. Less: the application cannot read or save cards. A new column needs a decision and a grant. Apply migrations 070 and 086.' END
   FROM (
     SELECT count(DISTINCT c.oid) AS roles,
       string_agg(c.rolname || ' ' || w.privilege || CASE WHEN w.has THEN ': too much, ' ELSE ': missing, ' END || w.col, '; ' ORDER BY c.rolname, w.privilege, w.col) FILTER (WHERE w.has <> w.wanted) AS wrong
     FROM pg_roles c
     LEFT JOIN LATERAL (
       SELECT k.privilege, a.attname::text AS col, has_column_privilege(c.oid, a.attrelid, a.attnum, k.privilege) AS has, a.attname = ANY (k.cols) AS wanted
-      FROM (VALUES ('SELECT', ARRAY['id', 'retro_id', 'column_name', 'group_id', 'author_revealed', 'created_at']),
+      FROM (VALUES ('SELECT', ARRAY['id', 'retro_id', 'column_name', 'group_id', 'author_revealed', 'created_at', 'same_here', 'same_rev', 'shown_author']),
+                   ('INSERT', ARRAY['id', 'retro_id', 'content', 'column_name', 'group_id', 'participant_id', 'author_id', 'author_revealed', 'created_at', 'theme', 'effect', 'sticker', 'kind']),
                    ('UPDATE', ARRAY['content', 'column_name', 'group_id', 'author_revealed'])) AS k (privilege, cols)
       JOIN pg_attribute a ON a.attrelid = to_regclass('public.retro_cards') AND a.attnum > 0 AND NOT a.attisdropped) w ON true
     WHERE c.rolname IN ('anon', 'authenticated')) x

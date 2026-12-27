@@ -37,12 +37,13 @@ const databases = [
   ['review_074', 'review_073', files.filter((f) => f >= '074' && f < '075')], // before closed retros were closed for changes
   ['review_075', 'review_074', files.filter((f) => f >= '075' && f < '076')], // before the check-in, card designs, reactions and polls
   ['review_080', 'review_075', files.filter((f) => f >= '076' && f < '081')], // before a team with retros could not be deleted any more
-  ['review_062', 'review_080', files.filter((f) => f >= '081')],
+  ['review_083', 'review_080', files.filter((f) => f >= '081' && f < '086')], // before card looks, "Same here", secret votes and volunteers
+  ['review_062', 'review_083', files.filter((f) => f >= '086')],
   ['review_ops', 'review_069', []], // for tests that pause reviews, also with the application from before 059, which 070 shuts out
   ['review_ops_058', 'review_058', []],
   ['baseline_058', null, until('058', canonical)],
-  // 064 needs rules that the 029 baseline lacks (RN-031), and 070, 073 to 080 and 083 need 064: there they stop and change nothing.
-  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && (f < '073' || f >= '081') && !/^0(64|70|83)/.test(f))],
+  // 064 needs rules that the 029 baseline lacks (RN-031), and 070, 073 to 080, 083 and 086 to 088 need 064: there they stop and change nothing.
+  ['baseline_062', 'baseline_058', files.filter((f) => f >= '059' && (f < '073' || f >= '081') && !/^0(64|70|83|86|87|88)/.test(f))],
 ]
 
 const admin = await connect('postgres')

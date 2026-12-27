@@ -90,9 +90,11 @@ describe.each(CLOSED)('a retro that is %s', (_what, phase, archived) => {
   it('is shown to the whole team as to those who took part', async () => {
     const [looker, member] = [await seen(LOOKER), await seen(MOD)]
     // MOD has no card, no reaction and no answer of their own, so nothing personal differs.
-    expect(looker).toEqual(member)
+    // Except the vote, while votes are secret.
+    expect({ ...looker, retro_votes: 0 }).toEqual({ ...member, retro_votes: 0 })
     expect(looker.retro_groups).toHaveLength(1)
-    expect(looker.retro_votes).toHaveLength(1)
+    // A retro that was archived before voting ended can be opened again: its votes stay secret (087).
+    expect(looker.retro_votes).toHaveLength(['discuss', 'summary'].includes(phase) ? 1 : 0)
     expect(looker.retro_participants).toHaveLength(2)
     expect(looker.playful_state).toMatchObject({ polls: [{ counts: [2, 1] }] })
     expect(await channel(LOOKER)).toBe(true)
