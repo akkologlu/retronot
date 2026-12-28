@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/supabase'
-import { readThemedCards } from '@/lib/board-cards'
+import { readThemedCards, withoutSecretVotes } from '@/lib/board-cards'
 import { isClosed } from '@/lib/participants'
 
 type Client = SupabaseClient<Database, 'public'>
@@ -71,5 +71,7 @@ export async function loadRetro(supabase: Client, retroId: string, userId: strin
   }
 
   if (!board) return { status: 'not-found' as const }
-  return { status: 'open' as const, ...board }
+  // Also with a database from before 087: the votes of others never reach the page.
+  const own = new Set(board.participants.filter((p) => p.user_id === userId).map((p) => p.id))
+  return { status: 'open' as const, ...board, votes: withoutSecretVotes(board.votes, board.retro.phase, (id) => own.has(id)) }
 }

@@ -47,6 +47,17 @@ describe('mood check-in', () => {
     fireEvent.click(screen.getByRole('button', { name: /How did this sprint feel/ })); expect(screen.getByRole('button', { name: 'Sad' })).toBeInTheDocument()
     act(() => useEngagementStore.setState({ mood: mood({ open: false }) })); expect(container).toBeEmptyDOMElement(); act(() => useEngagementStore.setState({ mood: null })); expect(container).toBeEmptyDOMElement()
   })
+  it('a choice is confirmed once, by the page alone; a face that is only looked at asks for nothing', async () => {
+    inPhase('lobby'); useEngagementStore.setState({ mood: mood() }); answer(mood({ mine: 'sad', answered: 1 })); render(<MoodCheckIn />)
+    let end!: () => void; const sad = screen.getByRole('button', { name: 'Sad' }), happy = screen.getByRole('button', { name: 'Happy' })
+    for (const b of [sad, happy]) b.getAnimations = () => [{ finished: new Promise<void>((r) => { end = r }) }] as never
+    fireEvent.pointerEnter(happy, { pointerType: 'mouse' }); expect(happy.dataset.lively).toBe(''); await act(async () => end()); expect('lively' in happy.dataset).toBe(false)
+    fireEvent.pointerEnter(happy, { pointerType: 'touch' }); expect('lively' in happy.dataset).toBe(false); expect(h.rpc).not.toHaveBeenCalled()
+    fireEvent.pointerEnter(sad, { pointerType: 'mouse' }); const first = end; await act(async () => fireEvent.click(sad)); expect(sad.dataset.lively).toBe('chosen')
+    await act(async () => first()); expect(sad.dataset.lively).toBe('chosen') // the gesture before it ends without it
+    await act(async () => end()); expect('lively' in sad.dataset).toBe(false); expect(sad.querySelector('.mood-tick')).not.toBeNull(); expect(h.rpc).toHaveBeenCalledOnce()
+    await act(async () => fireEvent.click(sad)); expect(h.rpc).toHaveBeenCalledOnce()
+  })
   it('shows no distribution of two answers', () => {
     const { container, rerender } = render(<MoodResults mood={mood({ open: false, answered: 2 })} />); expect(container).toHaveTextContent('2'); expect(container).not.toHaveTextContent('%')
     rerender(<MoodResults mood={mood({ open: false, answered: 3, counts: { happy: 2, sad: 1 } })} />); expect(container).toHaveTextContent('67%')

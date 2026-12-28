@@ -27,8 +27,8 @@ function useWidth(min: number, unknown: boolean) {
   }, [query])
   return useSyncExternalStore(subscribe, () => window.matchMedia?.(query).matches ?? unknown, () => unknown)
 }
-/** Below this width the sidebar is a drawer. */
-export const useIsWide = () => useWidth(768, true)
+/** Below this width (lg) the sidebar is a drawer: next to it, three columns of cards would break the words. */
+export const useIsWide = () => useWidth(1024, true)
 
 /** A column between the sidebar and the board, empty most of the time. The board makes room for it: nothing is covered. */
 export const BesideSidebar = () => <div id="beside-sidebar" className="contents" />
@@ -132,7 +132,7 @@ function Dock({ place, lead }: { place: 'sidebar' | 'bar'; lead?: ReactNode }) {
 }
 
 function DisplaySettings() {
-  const { plainCards, liveReactions } = usePlayfulPrefs()
+  const { plainCards, liveReactions, still } = usePlayfulPrefs()
   return (
     <Popover>
       <PopoverTrigger asChild><DockButton label="Display" icon={<SlidersHorizontal className="size-4" />} /></PopoverTrigger>
@@ -140,6 +140,10 @@ function DisplaySettings() {
         <div className="flex items-center justify-between gap-3">
           <Label htmlFor="show-designs">Card moods</Label>
           <Switch id="show-designs" checked={!plainCards} onCheckedChange={(on) => setPlayfulPref({ plainCards: !on })} />
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor="show-motion">Moving text</Label>
+          <Switch id="show-motion" checked={!still} onCheckedChange={(on) => setPlayfulPref({ still: !on })} />
         </div>
         {liveReactionsOn() && (
           <div className="flex items-center justify-between gap-3">

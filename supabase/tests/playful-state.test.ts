@@ -5,6 +5,7 @@ import { createReviewDb, type PgReviewDb } from './review-db'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const [A, B, POLL] = [id(601), id(602), id(701)]
+const OFFERS = ['blind_votes', 'build', 'looks', 'mood', 'own_name', 'polls', 'reactions', 'recap', 'same_here', 'themes', 'volunteer']
 let db: PgReviewDb
 beforeAll(async () => {
   db = await createReviewDb('review_062')
@@ -34,7 +35,7 @@ const byCard = (rows: { card_id: string }[] | null | undefined) => [...(rows ?? 
 it('is the same as asking three times, for everybody', async () => {
   for (const user of [MEMBER, MOD, PEOPLE[0]]) {
     const all = (await state(user))!
-    expect(all.offers).toEqual(['mood', 'polls', 'reactions', 'themes'])
+    expect(all.offers).toEqual(OFFERS)
     expect(all.mood).toEqual(await call(user, 'retro_mood', { p_retro_id: CUR }))
     expect(all.polls).toEqual(await call(user, 'polls_of_retro', { p_retro_id: CUR }))
     expect(byCard(all.reactions)).toEqual(byCard(await call(user, 'card_reactions', { p_retro_id: CUR })))
@@ -66,9 +67,9 @@ describe('a part that is not there', () => {
     try {
       await c.query(`BEGIN; DROP FUNCTION ${needs} CASCADE; SELECT set_config('request.jwt.claims', '{"sub":"${MEMBER}"}', true)`)
       const s = (await c.query(`SELECT playful_state('${CUR}') AS s, playful_offers() AS o`)).rows[0] as { s: State; o: string[] }
-      const left = ['mood', 'polls', 'reactions', 'themes'].filter((p) => p !== part)
+      const left = OFFERS.filter((p) => p !== part)
       expect(s.o).toEqual(left)
-      expect(Object.keys(s.s).sort()).toEqual([...left.filter((p) => p !== 'themes'), 'offers'].sort())
+      expect(Object.keys(s.s).sort()).toEqual([...left.filter((p) => ['build', 'mood', 'polls', 'reactions', 'recap'].includes(p)), 'offers'].sort())
     } finally { await c.query('ROLLBACK'); c.release() }
   })
 })

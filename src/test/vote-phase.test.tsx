@@ -1,4 +1,4 @@
-/** Voting: every vote is announced to the others at once and saved by a request of its own. Synthetic data. */
+/** Voting: every vote is saved by a request of its own, and nobody else hears of it. Synthetic data. */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import VotePhase from '@/components/retro/phases/vote-phase'
@@ -38,25 +38,25 @@ beforeEach(() => { Object.values(h).forEach((m) => m.mockReset()) })
 afterEach(() => { cleanup(); store().reset() })
 
 describe('a vote', () => {
-  it('is announced before it is saved, without saying who voted, and keeps its id', async () => {
+  it('is shown before it is saved, is not told to anybody, and keeps its id', async () => {
     await open()
     const request = held(h.create)
     await click('Add a vote')
     const [{ id }] = store().votes
-    expect(sent()).toEqual([{ type: 'broadcast', event: 'vote_sync', payload: { action: 'insert', id, card_id: 'c1' } }])
     expect(h.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, retro_id: 'r1', card_id: 'c1', participant_id: 'p1' }))
     await request.answer({ vote: row(id) })
     expect(store().votes).toEqual([row(id)])
-    expect(sent()).toHaveLength(1)
+    expect(sent()).toEqual([])
   })
-  it('that is refused disappears here and for the others, with the reason', async () => {
+  it('that is refused disappears, with the reason, and the balance is as before', async () => {
     await open()
     const request = held(h.create)
     await click('Add a vote')
     const [{ id }] = store().votes
     await request.answer({ error: 'Voting is not open right now' })
     expect(store().votes).toEqual([])
-    expect(sent()[1].payload).toEqual({ action: 'delete', id })
+    expect(id).toBeTruthy()
+    expect(screen.getByTestId('vote-tray').textContent).toBe('3 votes left')
     expect(h.error).toHaveBeenCalledWith('Voting is not open right now')
   })
   it('without an answer stays until a read decides', async () => {
@@ -90,16 +90,16 @@ describe('a vote', () => {
     expect(store().votes).toEqual([])
     await removal.answer({ success: true })
     expect(store().votes).toEqual([])
-    expect(sent().map((m) => m.payload.action)).toEqual(['insert', 'delete'])
+    expect(sent()).toEqual([])
   })
-  it('that could not be taken back returns here and for the others', async () => {
+  it('that could not be taken back returns', async () => {
     await open([row('v1')])
     const removal = held(h.remove)
     await click('Remove a vote')
     expect(store().votes).toEqual([])
     await removal.answer({ error: 'no' })
     expect(store().votes).toEqual([row('v1')])
-    expect(sent().map((m) => m.payload)).toEqual([{ action: 'delete', id: 'v1' }, { action: 'insert', id: 'v1', card_id: 'c1' }])
+    expect(sent()).toEqual([])
     expect(h.error).toHaveBeenCalledWith('Failed to remove vote')
   })
   it('answered after this retro was left changes nothing in the next one', async () => {

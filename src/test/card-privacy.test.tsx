@@ -72,11 +72,11 @@ describe('what the screens show', () => {
   it('GUARD discussing: the name shows only once revealed, and only the author can reveal', async () => {
     setup('discuss', [card()]); names(); await show(<DiscussPhase />, READER)
     expect(onCard()).toBeNull()
-    expect(screen.queryByText('Reveal as me')).toBeNull()
+    expect(screen.queryByText('Reveal myself')).toBeNull()
     reveal()
     expect(onCard()).toBeTruthy()
     cleanup(); setup('discuss', [card()]); await show(<DiscussPhase />, WRITER)
-    expect(screen.getByText('Reveal as me')).toBeTruthy()
+    expect(screen.getByText('Reveal myself')).toBeTruthy()
   })
   it('DEFECT discussing: a revealed name also shows when its owner joined after this page was opened', async () => {
     setup('discuss', [card()]); await show(<DiscussPhase />, READER) // known as a participant, but not in the list of names read once at the start

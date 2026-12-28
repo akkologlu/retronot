@@ -135,7 +135,8 @@ describe('no text leaves the table, so none of an earlier version of a card does
     const c = await db.pool.connect()
     try {
       expect((await c.query(`SELECT attname FROM pg_attribute WHERE attrelid = 'retro_cards'::regclass AND attnum > 0 AND NOT attisdropped AND has_column_privilege($1, attrelid, attnum, 'SELECT') ORDER BY 1`, [role])).rows.map((x) => x.attname))
-        .toEqual(['author_revealed', 'column_name', 'created_at', 'group_id', 'id', 'retro_id'])
+        // The last three (086) are a total, its number, and an author who shows themselves; nobody else can set them.
+        .toEqual(['author_revealed', 'column_name', 'created_at', 'group_id', 'id', 'retro_id', 'same_here', 'same_rev', 'shown_author'])
     } finally { c.release() }
   })
   it('board_cards() gives what is saved now: what was taken out before grouping is gone', async () => {

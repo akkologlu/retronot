@@ -310,6 +310,9 @@ Some results need context:
 - `TBL-14` to `TBL-18`, `KEY-06` to `KEY-09`, `FN-45` to `FN-61`, `TRG-19` or `TRG-20` FAIL: one of
   `076` to `080` is not applied, was undone, or was changed (section 18). Retros work; the part that
   belongs to it is hidden;
+- `KEY-21`, `FK-51` to `FK-54`, `FN-91` to `FN-100`, `TRG-31`, `TRG-32` or `POL-31` FAIL: one of `086` to `088` is
+  not applied, was undone, or was changed (section 21). Retros work; what belongs to it is hidden. `POL-31` is the
+  serious one: with an application that says "votes are secret" everybody can read them through the API;
 - `FN-64`, `FN-65`, `TRG-21` or `POL-07` FAIL, or `FN-31`, `FN-45`, `FN-49`, `FN-51` or `FN-60` alone: `083`
   is not applied or was undone, or one of `074` to `080` was run again after it (section 20). Apply `083`
   (again). Until then, opening a closed retro adds the reader to its participants with the application from
@@ -1254,3 +1257,85 @@ one without it shows members who did not take part a closed retro without groups
 
 To undo it: the application first, then `supabase/operations/rollback_083_looking_back.sql`. After one of `074`,
 `076`, `078`, `079` or `080` was run again, run `083` again as well.
+
+## 21. Card looks, "Same here", secret votes and volunteers (`086`–`088`)
+
+| Migration | What people can do | What is kept |
+|---|---|---|
+| `086` | give their own card a text effect, a sticker and the label "Unpopular opinion"; say "Same here!" on a card that is discussed; show their own name on a card for the length of the discussion | `retro_cards.effect`, `sticker`, `kind`; who said "Same here" in `retro_card_same`, the totals on the card; the name in `shown_author` until the phase ends |
+| `087` | vote without seeing the votes of others. The end of voting sets the first topic | nothing new |
+| `088` | take an open action that nobody has | `action_items.assigned_to_user_id`, as before |
+
+**Who learns what.**
+
+- A look is hidden like the text of its card: during review and writing `board_cards_styled()` gives it only to the author.
+  Neither the table nor the change feed gives it to anybody.
+- "Same here" is readable as a total and as one's own part in it, never as a list of people. Whoever watches a total while
+  somebody clicks may guess who it was; with two people in the room there is nothing to guess.
+- `shown_author` is set only by the author, only on a card that is being discussed, and only for the visit of the discussion
+  that the author saw. Leaving the phase takes it off, also when the moderator goes back. It never reaches the summary
+  or a file. `author_revealed` is something else: for good, and unchanged.
+- While a retro votes, everybody reads only their own votes, the moderator too. When it discusses, and afterwards, all of
+  them are readable as before. The change feed asks the same rule for a new vote. For a vote that is taken back it cannot ask
+  (Supabase Realtime): subscribers learn the id of the vote, which says neither the card nor the person.
+
+**The end of voting.** The request that moves the retro on waits for votes that are being saved and refuses later ones (`068`).
+`087` counts exactly those and writes the topic with the most votes into `current_discussion_card_id`, in the same transaction.
+Equal totals: groups first, then the older one, then the id. `src/lib/topics.ts` orders the same way, so every page shows the same.
+
+### Order
+
+1. Release the application first. It works without the three migrations and hides what belongs to them. The other way round
+   pages of the old application that stay open over the end of a voting show wrong totals until they are loaded again.
+2. Run `supabase/checks/975_card_moments_preflight.sql`. Do not go on with a `STOP`. `H-05` should say that no retro is voting.
+3. Apply `086`, `087`, `088`, one after the other. Each is one transaction and waits at most 5 seconds; after a lock timeout
+   nothing was changed: run it again. `087` and `088` do not need `086`.
+4. Run the preflight again and the readiness check. Stop on a required `FAIL`.
+
+After running `077` or `080` again, run `086` again: it narrows a right that `077` gives, and adds to `playful_offers()`.
+
+### Undoing it
+
+`rollback_088`, `rollback_087`, `rollback_086` in `supabase/operations/`, as many as needed, each alone. The application may
+stay. `rollback_087` makes the votes readable for everybody again while a retro votes. **`rollback_086` deletes** the
+looks, everything said with "Same here" and the names shown at that moment; it says at its beginning how to save them first.
+Cards, votes, groups and actions stay.
+
+
+## 22. The lobby's stories and the rocket (`089`, `090`)
+
+| Migration | What people see | What is kept |
+|---|---|---|
+| `089` | while a retro is written, a rocket that flies further the more **people** have written a card | `retro_builds`: how many people took part when writing began, and the step reached (0 to 4) |
+| `090` | in the lobby: up to three things from the team's last retro | nothing: it is read when somebody asks |
+
+**Who learns what.**
+
+- The rocket: nobody can read `retro_builds`. `playful_state()` gives the step to people who take part, and so does `build_step`, a
+  computed column of `retros` that pages ask for in their regular read of the row (every 10 seconds, no request of its own). Others
+  in the team can read the row and get nothing in that column; realtime does not deliver it. There is a step only while the retro is
+  written, only if at least five people took part when it began, and never a step before three people wrote. Several cards of one
+  person count once. A step never goes back. It says neither who wrote nor how many.
+- The last retro: `team_recap()` chooses the last finished retro of the team that is not archived, and says nothing unless
+  the person may read exactly that one (`may_see_retro()`). Topics need votes and at most two of them may share the first place.
+  Texts are cut at 120 characters. No names.
+
+Neither trigger of `089` can stop a card or a phase move: they answer an error with a warning.
+
+### Order
+
+1. Release the application first: it hides both until the database offers them.
+2. Run `supabase/checks/974_lobby_and_build_preflight.sql`. Do not go on with a `STOP`.
+3. Apply `089`, then `090`. Each is one transaction and waits at most 5 seconds; after a lock timeout nothing was changed.
+4. Run the preflight again and the readiness check. Stop on a required `FAIL`.
+
+`090` contains `playful_offers()` and `playful_state()` as a whole. **After running `080`, `083` or `086` again, run `090` again**;
+the readiness check says so (`FN-60`, `FN-61`). `090` needs `074`, `080` and `083` and works without `086` to `088`. `089` needs
+only `074`, but nothing shows its step before `090`.
+
+Neither adds a scheduled job, and neither needs `pg_cron`.
+
+### Undoing it
+
+`rollback_090`, then `rollback_089`, in `supabase/operations/`. The application may stay. They delete
+the steps of the rockets and nothing else. Retros, cards and actions stay.

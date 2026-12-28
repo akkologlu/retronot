@@ -3,8 +3,8 @@
 import { useSyncExternalStore } from "react";
 
 const KEY = "retronot:playful";
-export type PlayfulPrefs = { plainCards: boolean; liveReactions: boolean };
-const DEFAULTS: PlayfulPrefs = { plainCards: false, liveReactions: true };
+export type PlayfulPrefs = { plainCards: boolean; liveReactions: boolean; /** Nothing moves again and again. */ still: boolean };
+const DEFAULTS: PlayfulPrefs = { plainCards: false, liveReactions: true, still: false };
 
 let cached: PlayfulPrefs | null = null;
 const listeners = new Set<() => void>();
@@ -15,6 +15,7 @@ function read(): PlayfulPrefs {
     return {
       plainCards: saved?.plainCards === true,
       liveReactions: saved?.liveReactions !== false,
+      still: saved?.still === true,
     };
   } catch {
     return DEFAULTS;
@@ -50,4 +51,5 @@ function subscribe(listener: () => void) {
   };
 }
 
+export { subscribe as onPlayfulPrefs };
 export const usePlayfulPrefs = () => useSyncExternalStore(subscribe, playfulPrefs, () => DEFAULTS);

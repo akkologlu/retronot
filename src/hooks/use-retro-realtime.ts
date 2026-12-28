@@ -6,12 +6,13 @@ import { autoTransferModerator } from "@/app/actions/retro";
 import { HEARTBEAT_MS, sendHeartbeat } from "@/lib/heartbeat";
 import { TYPING_EXPIRES_MS, type TypingDraft } from "@/lib/typing-signal";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
-import { feedCard, placeholderFor, readThemedCards, textChanged, textsAreOpen, type CardRow, type FeedCard } from "@/lib/board-cards";
+import { feedCard, placeholderFor, readThemedCards, textChanged, textsAreOpen, votesAreCounted, type CardRow, type FeedCard } from "@/lib/board-cards";
 import { isClosed, shownParticipants } from "@/lib/participants";
 import { sameData } from "@/lib/same-data";
 import { createModeratorClaim } from "@/lib/realtime/moderator-claim";
 import { privateRetroChannel, readTyping } from "@/lib/realtime/retro-channel";
 import { createEngagementSync, ENGAGEMENT_EVENT, type EngagementSync } from "@/lib/engagement/sync";
+import { NOT_OFFERED } from "@/lib/engagement/offered";
 import {
   DRIFT_CONFIRM_MS,
   DRIFT_WINDOW_MS,
@@ -56,7 +57,7 @@ const MAX_CARDS_ASKED = 50;
 const ASK_CARDS_AFTER_MS = 50;
 /** Repeated notices make a page read the same card at most this often. */
 const REVEAL_NOTICE_MS = 5_000;
-/** Texts that should be open but did not come: another try after this, then after twice as long, … */
+/** Texts or votes that should be open but did not come: another try after this, then after twice as long, … */
 const TEXT_RETRY_MS = 2_000;
 const MAX_TEXT_RETRIES = 3;
 
@@ -483,15 +484,8 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         if (action === "replace" && oldId && card)
           applyBroadcastCardReplace(oldId, card);
       })
-      .on("broadcast", { event: "vote_sync" }, ({ payload }) => {
-        // Shows a vote before it is saved. Like card_sync it proves nothing: the
-        // row, or the next complete read, decides. It does not say whose it is.
-        const { action, id, card_id } = (payload ?? {}) as Record<string, unknown>;
-        if (typeof id !== "string") return;
-        if (action === "delete") removeVote(id, "notice");
-        if (action === "insert" && typeof card_id === "string")
-          addVote({ id, card_id, retro_id: retroId, participant_id: null, created_at: new Date().toISOString() }, "notice");
-      })
+      // Nothing about votes: they are secret until voting ends. What pages from before
+      // that still send ("vote_sync") is not listened to.
       .on("broadcast", { event: "discussion_card" }, ({ payload }) => {
         const { card_id } = (payload ?? {}) as { card_id?: unknown };
         const { cards, retro } = useRetroStore.getState();
@@ -677,6 +671,19 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       const { cards, cardSync, retro } = useRetroStore.getState();
       return textsAreOpen(retro?.phase) && cards.some((c) => !c.content && !cardSync.placeholders[c.id]);
     };
+    // The same for the votes, which open when voting ends.
+    const votesMissing = () => {
+      const { retro, votesComplete } = useRetroStore.getState();
+      return votesAreCounted(retro?.phase) && !votesComplete;
+    };
+    let voteReadsFailed = 0;
+    let lastVotesAt = 0;
+    const votesDueAt = () => {
+      if (!votesMissing()) voteReadsFailed = 0;
+      return voteReadsFailed > 0 && voteReadsFailed <= MAX_TEXT_RETRIES
+        ? lastVotesAt + TEXT_RETRY_MS * 2 ** (voteReadsFailed - 1)
+        : null;
+    };
     /** Reads in a row after which texts were still missing; the first is the one that should have brought them. */
     let textReadsFailed = 0;
     /** When the cards alone are to be read, if that is before the next poll. */
@@ -778,6 +785,9 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       prev.forEach((_, id) => changes.push({ key: `${table}:${id}`, now: null }));
     };
 
+    // The rocket's step comes with the row (089): a column that is worked out for whoever
+    // asks. Not once this database turns out not to have it.
+    let stepKnown = true;
     const syncRetro = async (
       live: () => boolean,
       signal: AbortSignal,
@@ -786,16 +796,26 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
     ) => {
       // A newer realtime or local change to the row wins over this read.
       const version = useRetroStore.getState().beginRetroSnapshot();
-      const { data: retro } = await supabase
+      const withStep = stepKnown && !!engagement.current?.wantsStep();
+      const ask = (columns: string) => supabase
         .from("retros")
-        .select("*")
+        .select(columns as "*")
         .eq("id", retroId)
         .abortSignal(signal)
         .single();
+      let { data, error } = await ask(withStep ? "*, build_step" : "*");
+      if (withStep && error && NOT_OFFERED.includes(error.code)) {
+        stepKnown = false;
+        if (live()) ({ data, error } = await ask("*"));
+      }
       if (!live()) return false;
       progress();
       const before = useRetroStore.getState().retro;
-      if (retro) useRetroStore.getState().applyRetroSnapshot(retro as RetroRow, version);
+      if (data) {
+        const { build_step: step, ...retro } = data as RetroRow & { build_step?: unknown };
+        useRetroStore.getState().applyRetroSnapshot(retro, version);
+        if (withStep && step !== undefined) engagement.current?.takeStep(step);
+      }
       const after = useRetroStore.getState().retro;
       if (after !== before) changes.push({ key: "retros", now: after });
       return true;
@@ -844,12 +864,42 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       return true;
     };
 
+    // Votes — add missing, remove phantom (missed INSERT/DELETE events), but
+    // nothing that changed while they were read.
+    const syncVotes = async (
+      live: () => boolean,
+      signal: AbortSignal,
+      progress: () => void,
+      changes: Change[],
+    ) => {
+      const votesReadAt = Date.now();
+      const { data: serverVotes } = await supabase
+        .from("retro_votes")
+        .select("*")
+        .eq("retro_id", retroId)
+        .abortSignal(signal);
+      if (!live()) return false;
+      progress();
+      if (serverVotes) {
+        const { votes: currentVotes, votesComplete } = useRetroStore.getState();
+        useRetroStore.getState().applyVoteSnapshot(serverVotes as VoteRow[], votesReadAt);
+        // Realtime does not deliver the votes that open with the end of voting.
+        if (votesComplete || !votesAreCounted(useRetroStore.getState().retro?.phase))
+          diff("retro_votes", currentVotes, useRetroStore.getState().votes, changes);
+      }
+      return true;
+    };
+
     const syncMissedEvents = async (
       live: () => boolean,
       signal: AbortSignal,
       progress: () => void,
       changes: Change[],
     ) => {
+      // Voting has just ended: everybody waits for the totals.
+      const votesFirst = votesMissing();
+      if (votesFirst && !(await syncVotes(live, signal, progress, changes))) return;
+
       // Retro row — single, safe to overwrite
       if (!(await syncRetro(live, signal, progress, changes))) return;
 
@@ -923,21 +973,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
         diff("retro_groups", currentGroups, useRetroStore.getState().groups, changes);
       }
 
-      // Votes — add missing, remove phantom (missed INSERT/DELETE events), but
-      // nothing that changed while they were read.
-      const votesReadAt = Date.now();
-      const { data: serverVotes } = await supabase
-        .from("retro_votes")
-        .select("*")
-        .eq("retro_id", retroId)
-        .abortSignal(signal);
-      if (!live()) return;
-      progress();
-      if (serverVotes) {
-        const currentVotes = useRetroStore.getState().votes;
-        useRetroStore.getState().applyVoteSnapshot(serverVotes as VoteRow[], votesReadAt);
-        diff("retro_votes", currentVotes, useRetroStore.getState().votes, changes);
-      }
+      if (!votesFirst && !(await syncVotes(live, signal, progress, changes))) return;
 
       // Action items — sync across all participants in discuss phase
       const { data: serverActionItems } = await supabase
@@ -1024,7 +1060,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       if (cancelled || inFlight) return; // rescheduled when the poll ends
       const cardsAt = cardsDueAt();
       const now = Date.now();
-      const next: { at: number; scope: PollScope | "cards" } | null = nextPoll({
+      const next: { at: number; scope: PollScope | "cards" | "votes" } | null = nextPoll({
         mode: mode(),
         now,
         lastFullAt,
@@ -1035,6 +1071,11 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       if (cardsAt !== null && cardsAt < next.at && visible()) {
         next.at = Math.max(cardsAt, now);
         next.scope = "cards";
+      }
+      const votesAt = votesDueAt();
+      if (votesAt !== null && votesAt < next.at && visible()) {
+        next.at = Math.max(votesAt, now);
+        next.scope = "votes";
       }
       timer = setTimeout(() => {
         timer = null;
@@ -1060,7 +1101,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
 
     // catchUp: right after (re)joining, a return to the foreground or to the
     // network: changes it finds are expected, not drift.
-    const run = async (scope: PollScope | "cards", catchUp: boolean) => {
+    const run = async (scope: PollScope | "cards" | "votes", catchUp: boolean) => {
       if (cancelled) return;
       if (inFlight) {
         if (scope === "full") {
@@ -1077,7 +1118,9 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       const current = { lastProgress: startedAt, controller };
       inFlight = current;
       armWatchdog();
-      if (scope !== "retro") lastCardsStartedAt = startedAt;
+      const withCards = scope === "full" || scope === "cards";
+      const withVotes = scope === "full" || scope === "votes";
+      if (withCards) lastCardsStartedAt = startedAt;
       const live = () => !cancelled && gen === generation;
       const progress = () => {
         current.lastProgress = Date.now();
@@ -1089,6 +1132,7 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
       try {
         if (scope === "full") await syncMissedEvents(live, controller.signal, progress, changes);
         else if (scope === "cards") await syncCards(live, controller.signal, progress, changes);
+        else if (scope === "votes") await syncVotes(live, controller.signal, progress, changes);
         else await syncRetro(live, controller.signal, progress, changes);
       } catch {
         // A failed poll changes nothing; the next one starts from scratch.
@@ -1099,10 +1143,14 @@ export function useRetroRealtime(retroId: string, userId?: string, onAccessLost?
           watchdog = null;
           const now = Date.now();
           if (scope === "full") lastFullAt = now;
-          if (scope !== "cards") lastRetroAt = now;
-          if (scope !== "retro") {
+          if (scope === "full" || scope === "retro") lastRetroAt = now;
+          if (withCards) {
             lastCardsAt = now;
             if (textsMissing()) textReadsFailed++;
+          }
+          if (withVotes) {
+            lastVotesAt = now;
+            if (votesMissing()) voteReadsFailed++;
           }
           const stillJoined =
             connection.current.status === "subscribed" && connection.current.joins === joins;

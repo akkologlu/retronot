@@ -3,6 +3,7 @@ import { Database } from "@/types/supabase";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import * as sync from "@/lib/store/card-sync";
 import type {
+  CardLook,
   CardMutationToken,
   CardSnapshotChanges,
   CardSyncState,
@@ -11,7 +12,7 @@ import type {
   SnapshotHandle,
 } from "@/lib/store/card-sync";
 import { BROADCAST_GRACE_MS } from "@/lib/store/card-sync";
-import { withoutClosedTexts, type FeedCard } from "@/lib/board-cards";
+import { votesAreCounted, withoutClosedTexts, withoutSecretVotes, type FeedCard } from "@/lib/board-cards";
 import { sameData } from "@/lib/same-data";
 import { startedEarlier, type Visit } from "@/lib/phase-visit";
 
@@ -45,8 +46,8 @@ export interface UnsavedText {
   userId: string;
   column: string;
   content: string;
-  /** The design chosen for it. */
-  theme?: string;
+  /** How it was to look. */
+  look?: CardLook;
 }
 
 /** The last phase move sent, until it is answered. Overdue: it was given up waiting for. */
@@ -131,11 +132,12 @@ interface RetroState {
     outcome: MutationOutcome,
     saved?: Card,
   ) => { live: boolean; saved: boolean };
-  beginCardEdit: (id: string, content: string) => CardMutationToken | null;
-  /** `rolledBack`: the failed edit was on screen and was undone. */
+  beginCardEdit: (id: string, content: string, look?: CardLook) => CardMutationToken | null;
+  /** `rolledBack`: the failed edit was on screen and was undone. `saved`: the look the database has now. */
   settleCardEdit: (
     token: CardMutationToken,
     outcome: MutationOutcome,
+    saved?: CardLook,
   ) => { live: boolean; rolledBack: boolean };
   beginCardDelete: (id: string) => CardMutationToken | null;
   settleCardDelete: (
@@ -151,6 +153,11 @@ interface RetroState {
   removeVote: (id: string, source?: VoteSource) => void;
   /** All votes of the retro, as read by a request that began at `startedAt`. */
   applyVoteSnapshot: (rows: Vote[], startedAt: number) => void;
+  /**
+   * Whether `votes` are all votes that were given. Not while others vote, and after that
+   * only once a read that began after the end has brought them.
+   */
+  votesComplete: boolean;
 
   /** Texts to offer again as soon as cards can be written. */
   unsavedTexts: UnsavedText[];
@@ -188,6 +195,7 @@ const initialState = {
   drafts: {},
   realtimeChannel: null,
   unsavedTexts: [],
+  votesComplete: false,
 };
 
 type CardSlice = { cards: Card[]; cardSync: CardSyncState };
@@ -216,16 +224,31 @@ const removeById = <T extends { id: string }>(list: T[], id: string) =>
   list.some((x) => x.id === id) ? list.filter((x) => x.id !== id) : list;
 
 export const useRetroStore = create<RetroState>((setState, get) => {
-  // Whatever brings cards or another phase: texts that are not open never stay.
-  // In the same step as the change, so that no screen shows them in between.
+  // Whatever brings cards, votes or another phase: texts that are not open and votes
+  // that are still secret never stay. In the same step as the change, so that no screen
+  // shows them in between.
   let viewer: string | null = null;
+  /** When this page learned that voting had ended. A read from before that lacks votes. */
+  let countedSince = Infinity;
+  const knownVotes = (votes: Vote[], phase: string | undefined, people: Participant[]) =>
+    viewer ? withoutSecretVotes(votes, phase, (id) => people.some((p) => p.id === id && p.user_id === viewer)) : votes;
   const set = (change: Partial<RetroState> | ((state: RetroState) => Partial<RetroState>)) =>
     setState((state) => {
       const next = typeof change === "function" ? change(state) : change;
-      if (next === state || !(next.retro || next.cards)) return next;
+      if (next === state || !(next.retro || next.cards || next.votes)) return next;
+      const phase = (next.retro ?? state.retro)?.phase;
+      const kept: Partial<RetroState> = {};
       const cards = next.cards ?? state.cards;
-      const kept = withoutClosedTexts(cards, (next.retro ?? state.retro)?.phase, viewer);
-      return kept === cards ? next : { ...next, cards: kept };
+      const open = withoutClosedTexts(cards, phase, viewer);
+      if (open !== cards) kept.cards = open;
+      const votes = next.votes ?? state.votes;
+      const known = knownVotes(votes, phase, next.participants ?? state.participants);
+      if (known !== votes) kept.votes = known;
+      if (!votesAreCounted(phase)) {
+        countedSince = Infinity;
+        if (state.votesComplete) kept.votesComplete = false;
+      } else if (countedSince === Infinity) countedSince = Date.now();
+      return Object.keys(kept).length ? { ...next, ...kept } : next;
     });
   // The card sync's ordering clock and last applied snapshot are bookkeeping
   // only: kept here, outside the observable state, so that starting or
@@ -315,7 +338,8 @@ export const useRetroStore = create<RetroState>((setState, get) => {
   setParticipantUsers: (participantUsers) => set({ participantUsers }),
   setCards: (cards) => set({ cards }),
   setGroups: (groups) => set({ groups }),
-  setVotes: (votes) => set({ votes }),
+  // All of them, as the server had them for the phase it read them in.
+  setVotes: (votes) => set((state) => ({ votes, votesComplete: votesAreCounted(state.retro?.phase) })),
   setActionItems: (actionItems) => set({ actionItems }),
   addActionItem: (item) =>
     set((state) => {
@@ -422,14 +446,14 @@ export const useRetroStore = create<RetroState>((setState, get) => {
     apply(result.state);
     return { live: result.live, saved: result.saved };
   },
-  beginCardEdit: (id, content) => {
-    const begun = sync.beginEdit(slice(), id, content);
+  beginCardEdit: (id, content, look) => {
+    const begun = sync.beginEdit(slice(), id, content, look);
     if (!begun) return null;
     apply(begun.state);
     return begun.token;
   },
-  settleCardEdit: (token, outcome) => {
-    const { state, live, rolledBack } = sync.settleEdit(slice(), token, outcome);
+  settleCardEdit: (token, outcome, saved) => {
+    const { state, live, rolledBack } = sync.settleEdit(slice(), token, outcome, saved);
     apply(state);
     return { live, rolledBack };
   },
@@ -481,12 +505,13 @@ export const useRetroStore = create<RetroState>((setState, get) => {
       return votes === state.votes ? state : { votes };
     });
   },
-  applyVoteSnapshot: (rows, startedAt) => {
+  applyVoteSnapshot: (all, startedAt) => {
     // Words that this read, and with it every later one, already includes.
     voteWord.forEach((word, id) => {
       if (word.until < startedAt) voteWord.delete(id);
     });
     set((state) => {
+      const rows = knownVotes(all, state.retro?.phase, state.participants);
       const read = new Map(rows.map((v) => [v.id, v]));
       const kept = state.votes
         .filter((v) => read.has(v.id) || voteWord.get(v.id)?.here)
@@ -497,6 +522,8 @@ export const useRetroStore = create<RetroState>((setState, get) => {
       const known = new Set(state.votes.map((v) => v.id));
       const votes = [...kept, ...rows.filter((v) => !known.has(v.id) && voteWord.get(v.id)?.here !== false)];
       const same = votes.length === state.votes.length && votes.every((v, i) => v === state.votes[i]);
+      const complete = state.votesComplete || startedAt >= countedSince;
+      if (complete !== state.votesComplete) return { votes, votesComplete: complete };
       return same ? state : { votes };
     });
   },
@@ -534,6 +561,7 @@ export const useRetroStore = create<RetroState>((setState, get) => {
     retroVersion = ++retroClock;
     voteWord.clear();
     viewer = null;
+    countedSince = Infinity;
     set((state) => ({
       ...initialState,
       cardSync: freshSync(null, state.cardSync.epoch + 1),

@@ -1,23 +1,29 @@
 'use client'
 
 import { useEffect, useState, useMemo, useRef } from 'react'
+import { cn } from '@/lib/utils'
 import { useKeptText } from '@/lib/kept-text'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { createClient } from '@/lib/supabase/client'
-import { ChevronLeft, ChevronRight, CheckCircle, Plus, Trash2, Calendar, User, EyeOff } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CheckCircle, Plus, Trash2, Calendar, User } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { setDiscussionCard, revealCardAuthor } from '@/app/actions/retro'
 import { DesignedPanel } from '@/components/retro/engagement/card-design'
+import { CardFace } from '@/components/retro/engagement/card-face'
 import { CardReactions } from '@/components/retro/engagement/card-reactions'
+import { AuthorName, RevealMyself, useAppears } from '@/components/retro/engagement/author-reveal'
+import { SameHere } from '@/components/retro/engagement/same-here'
+import { VolunteerButton } from '@/components/retro/engagement/volunteer-button'
+import { revealMyself } from '@/lib/engagement/actions'
+import { ranked, topicsOf } from '@/lib/topics'
 import { playDesigns } from '@/lib/engagement/reveal'
 import { VoteTotal } from '@/components/retro/vote-total'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { motion } from 'framer-motion'
-import { Avatar, AvatarFallback, RemoteAvatarImage } from '@/components/ui/avatar'
 import { Database } from '@/types/supabase'
 import { shownParticipants } from '@/lib/participants'
 import { refusalText } from '@/lib/refusal'
@@ -26,13 +32,18 @@ type ParticipantWithUser = Database['public']['Tables']['retro_participants']['R
   users?: { full_name: string | null; email: string | null; avatar_url?: string | null } | null
 }
 
+function CardAuthor({ user }: { user: { fullName: string | null; avatarUrl: string | null } | null }) {
+  const appears = useAppears(!!user)
+  return user && <AuthorName name={user.fullName ?? 'Anonymous'} avatarUrl={user.avatarUrl} appears={appears} />
+}
+
 const KeptAction = z.object({ content: z.string(), assigneeId: z.string(), dueDate: z.string() })
 
 export default function DiscussPhase() {
-  const { retro, cards, votes, actionItems, groups, addActionItem, removeActionItem, participants, participantUsers, updateCard, setLocalDiscussionCard, realtimeChannel } = useRetroStore()
+  const { retro, cards, votes, votesComplete, actionItems, groups, addActionItem, removeActionItem, participants, participantUsers, updateCard, setLocalDiscussionCard, realtimeChannel } = useRetroStore()
   const [isUpdating, setIsUpdating] = useState(false)
-  const [revealingCardId, setRevealingCardId] = useState<string | null>(null)
   const [isAddingItem, setIsAddingItem] = useState(false)
+  const [addingId, setAddingId] = useState<string | null>(null)
   const [newActionItem, setNewActionItem] = useState('')
   const [assigneeId, setAssigneeId] = useState<string>('')
   const [dueDate, setDueDate] = useState<string>('')
@@ -40,33 +51,22 @@ export default function DiscussPhase() {
   const initializedRef = useRef(false)
 
   const liveItems = useMemo(() => {
-    const items: { type: 'single' | 'group'; id: string; cards: typeof cards; voteCount: number }[] = []
-    const processedCardIds = new Set<string>()
-
-    groups.forEach(group => {
-      const groupCards = cards.filter(c => c.group_id === group.id).sort((a, b) => a.id.localeCompare(b.id))
-      if (groupCards.length > 0) {
-        const groupVoteCount = groupCards.reduce((acc, card) => acc + votes.filter(v => v.card_id === card.id).length, 0)
-        items.push({ type: 'group', id: groupCards[0].id, cards: groupCards, voteCount: groupVoteCount })
-        groupCards.forEach(c => processedCardIds.add(c.id))
-      }
-    })
-
-    cards.forEach(card => {
-      if (!processedCardIds.has(card.id)) {
-        items.push({ type: 'single', id: card.id, cards: [card], voteCount: votes.filter(v => v.card_id === card.id).length })
-      }
-    })
-
-    return items.sort((a, b) => b.voteCount - a.voteCount || a.id.localeCompare(b.id))
+    // The order in which the voting board has shown them, and the database's choice of the first.
+    return ranked(topicsOf(cards, groups, votes)).map((topic) => ({
+      type: topic.group ? 'group' as const : 'single' as const,
+      id: topic.cardId,
+      name: topic.group?.name,
+      cards: topic.cards,
+      voteCount: topic.votes,
+    }))
   }, [cards, votes, groups])
 
-  // Freeze order on first render of discuss phase: prevents live vote changes from
+  // Freeze order as soon as all votes are known: prevents later changes from
   // re-sorting items mid-discussion and silently jumping to a different card.
   // Kept in state (set once, during render) rather than a ref, which must not be
   // read or written while rendering.
   const [frozenOrder, setFrozenOrder] = useState<string[] | null>(null)
-  if (frozenOrder === null && liveItems.length > 0) {
+  if (frozenOrder === null && votesComplete && liveItems.length > 0) {
     setFrozenOrder(liveItems.map(item => item.id))
   }
 
@@ -148,11 +148,11 @@ export default function DiscussPhase() {
   }
 
   useEffect(() => {
-    if (isModerator && !currentCardId && discussionItems.length > 0 && retro && !initializedRef.current) {
+    if (isModerator && !currentCardId && votesComplete && discussionItems.length > 0 && retro && !initializedRef.current) {
       initializedRef.current = true
       updateCurrentCard(discussionItems[0].id)
     }
-  }, [isModerator, currentCardId, discussionItems, retro]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isModerator, currentCardId, votesComplete, discussionItems, retro]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleNext = () => {
     if (safeActiveIndex < discussionItems.length - 1) {
@@ -171,6 +171,7 @@ export default function DiscussPhase() {
     const content = newActionItem.trim()
     const targetCardId = activeItem.id
     const tempId = crypto.randomUUID()
+    setAddingId(tempId)
 
     addActionItem({
       id: tempId,
@@ -237,20 +238,19 @@ export default function DiscussPhase() {
     return p?.users?.full_name || p?.users?.email || null
   }
 
-  const handleRevealAuthor = async (cardId: string) => {
-    setRevealingCardId(cardId)
+  /** For good. Returns what went wrong. */
+  const handleKeepName = async (cardId: string) => {
     try {
       const result = await revealCardAuthor(cardId)
-      if (result?.error) throw new Error(result.error)
-      const updatedCard = { ...cards.find(c => c.id === cardId)!, author_revealed: true }
-      updateCard(updatedCard)
+      if (result?.error) return result.error
+      const card = useRetroStore.getState().cards.find(c => c.id === cardId)
+      if (card) updateCard({ ...card, author_revealed: true })
       // Broadcast reveal so other clients see it immediately
       // (postgres_changes may not include the new column until publication is refreshed)
       realtimeChannel?.send({ type: 'broadcast', event: 'card_reveal', payload: { card_id: cardId } })
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to reveal author')
-    } finally {
-      setRevealingCardId(null)
+      return null
+    } catch {
+      return "Couldn't confirm it. Check your connection and try again."
     }
   }
 
@@ -275,8 +275,16 @@ export default function DiscussPhase() {
   }
 
   const activeCardIds = new Set(activeItem.cards.map(c => c.id))
+  const votesOf = (cardId: string) => votes.filter(v => v.card_id === cardId).length
+  // A group is voted on as one topic, so its votes belong to no card. Only cards that were
+  // voted on before they were put together have votes of their own.
+  const splitVotes = votesComplete && activeItem.type === 'group' && activeItem.cards.filter(c => votesOf(c.id) > 0).length > 1
   const relevantActionItems = actionItems.filter(item => item.card_id && activeCardIds.has(item.card_id))
   const participantOptions = (shownParticipants(retro, participants) as ParticipantWithUser[]).filter(p => p.user_id)
+
+  // Until all votes are read only the own ones are known: no total, place or next topic can be told from them.
+  const total = <VoteTotal count={activeItem.voteCount} />
+  const shownTotal = votesComplete ? total : <span className="invisible">{total}</span>
 
   // On a phone the whole page scrolls and the buttons stay at its bottom; from there on only the cards do.
   return (
@@ -288,9 +296,9 @@ export default function DiscussPhase() {
         </div>
         <div className="flex w-full items-center gap-3 sm:w-64">
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
-            <div className="h-full origin-left rounded-full bg-primary transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${(safeActiveIndex + 1) / discussionItems.length})` }} />
+            <div className="h-full origin-left rounded-full bg-primary transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${votesComplete ? (safeActiveIndex + 1) / discussionItems.length : 0})` }} />
           </div>
-          <div className="whitespace-nowrap text-sm tabular-nums text-muted-foreground sm:text-base">Topic {safeActiveIndex + 1} of {discussionItems.length}</div>
+          <div className={cn('whitespace-nowrap text-sm tabular-nums text-muted-foreground sm:text-base', !votesComplete && 'invisible')}>Topic {safeActiveIndex + 1} of {discussionItems.length}</div>
         </div>
       </div>
 
@@ -302,54 +310,52 @@ export default function DiscussPhase() {
           transition={{ duration: 0.15, ease: 'easeOut' }}
           className="space-y-4"
         >
+          {activeItem.type === 'group' && (
+            <div data-testid="group-result" className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5">
+              <div className="min-w-0">
+                <h3 className="font-semibold leading-snug wrap-break-word">{activeItem.name}</h3>
+                <p className="text-xs text-muted-foreground">{activeItem.cards.length} {activeItem.cards.length === 1 ? 'card' : 'cards'}, voted on together</p>
+              </div>
+              {shownTotal}
+            </div>
+          )}
           {activeItem.cards.map((card) => {
-            const cardVoteCount = votes.filter(v => v.card_id === card.id).length
             const isCardAuthor = userId !== null && card.author_id !== null && card.author_id === userId
-            const authorUser = card.author_revealed && card.author_id ? nameOf(card.author_id) : null
-            const authorInitial = authorUser?.fullName?.[0]?.toUpperCase() ?? '?'
+            // Kept for good, or shown by the author for this discussion only.
+            const author = card.author_revealed ? card.author_id : card.shown_author
+            const authorUser = author ? nameOf(author) : null
+            const start = retro.phase_started_at
             return (
               <Card key={card.id} className="shadow-lg border-2 border-primary/20">
                 <CardHeader className="pb-2 border-b">
                   <CardTitle className="text-xl flex justify-between items-center gap-2">
                     <span className="text-sm font-normal text-muted-foreground">{card.column_name}</span>
                     <div className="flex items-center gap-2 ml-auto">
-                      {card.author_revealed && authorUser && (
-                        <div className="flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5">
-                          <Avatar className="h-4 w-4">
-                            <RemoteAvatarImage src={authorUser.avatarUrl ?? undefined} />
-                            <AvatarFallback className="text-[10px]">{authorInitial}</AvatarFallback>
-                          </Avatar>
-                          <span className="text-xs text-amber-700 font-medium">{authorUser.fullName ?? 'Anonymous'}</span>
-                        </div>
+                      <CardAuthor user={authorUser} />
+                      {isCardAuthor && !author && (
+                        <RevealMyself
+                          name={nameOf(card.author_id!)?.fullName ?? null}
+                          onReveal={'shown_author' in card && start ? () => revealMyself(supabase, card.id, start) : undefined}
+                          onKeep={() => handleKeepName(card.id)}
+                        />
                       )}
-                      {isCardAuthor && !card.author_revealed && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                          disabled={revealingCardId === card.id}
-                          onClick={() => handleRevealAuthor(card.id)}
-                        >
-                          <EyeOff className="h-3 w-3 mr-1" />
-                          Reveal as me
-                        </Button>
-                      )}
-                      <VoteTotal count={cardVoteCount} />
+                      {activeItem.type === 'single' && shownTotal}
+                      {splitVotes && <span className="whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">{votesOf(card.id)} of {activeItem.voteCount}</span>}
                     </div>
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="p-4 sm:p-6">
                   <DesignedPanel card={card} large>
-                    <p className="text-xl font-medium leading-relaxed sm:text-2xl">{card.content}</p>
-                    <CardReactions cardId={card.id} className="mt-4" />
+                    <div className="text-xl font-medium leading-relaxed wrap-anywhere sm:text-2xl"><CardFace card={card} large /></div>
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      {typeof card.same_here === 'number' && <SameHere cardId={card.id} total={card.same_here} mine={!!card.same_mine} />}
+                      <CardReactions cardId={card.id} />
+                    </div>
                   </DesignedPanel>
                 </CardContent>
               </Card>
             )
           })}
-          {activeItem.type === 'group' && (
-            <div className="text-center text-sm text-muted-foreground mt-2">Group Total: {activeItem.voteCount} {activeItem.voteCount === 1 ? 'vote' : 'votes'}</div>
-          )}
         </motion.div>
       </div>
 
@@ -360,7 +366,9 @@ export default function DiscussPhase() {
             <div key={item.id} className="flex items-start gap-2 bg-muted/50 p-3 rounded-md">
               <div className="flex-1 min-w-0">
                 <p className="text-sm">{item.content}</p>
-                <div className="flex flex-wrap gap-3 mt-1">
+                <div className="flex flex-wrap items-center gap-3 mt-1">
+                  {/* Not while it is still being added. */}
+                  {item.id !== addingId && <VolunteerButton item={item} />}
                   {item.assigned_to_user_id && (
                     <span className="flex items-center gap-1 text-xs text-muted-foreground">
                       <User className="h-3 w-3" />
@@ -402,15 +410,18 @@ export default function DiscussPhase() {
                 Add
               </Button>
             </div>
-            <div className="flex gap-2">
+            {/* Next to each other where both can be read, below each other on a very narrow phone. */}
+            <div className="flex flex-wrap gap-2">
               <label className="sr-only" htmlFor="assignee-select">Assign to</label>
+              <span id="assignee-hint" className="sr-only">Optional</span>
               <select
                 id="assignee-select"
+                aria-describedby="assignee-hint"
                 value={assigneeId}
                 onChange={(e) => setAssigneeId(e.target.value)}
-                className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                className="min-w-0 flex-1 basis-40 text-ellipsis rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
               >
-                <option value="">Assign to (optional)</option>
+                <option value="">Assign to</option>
                 {participantOptions.map(p => (
                   <option key={p.id} value={p.user_id!}>
                     {p.users?.full_name || p.users?.email || p.user_id}
@@ -423,7 +434,7 @@ export default function DiscussPhase() {
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                className="min-w-0 flex-1 basis-40 text-ellipsis rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
                 aria-label="Due date"
               />
             </div>
@@ -433,11 +444,11 @@ export default function DiscussPhase() {
 
       {isModerator && (
         <div className="sticky bottom-0 -mx-4 mt-auto flex items-center justify-center gap-4 self-stretch border-t bg-background px-4 py-3 shrink-0 sm:static sm:mx-0 sm:border-0 sm:p-0 sm:pt-6">
-          <Button variant="outline" size="lg" onClick={handlePrevious} disabled={safeActiveIndex === 0 || isUpdating} className="w-32">
+          <Button variant="outline" size="lg" onClick={handlePrevious} disabled={!votesComplete || safeActiveIndex === 0 || isUpdating} className="w-32">
             <ChevronLeft className="mr-2 h-4 w-4" />
             Previous
           </Button>
-          {safeActiveIndex === discussionItems.length - 1 ? (
+          {votesComplete && safeActiveIndex === discussionItems.length - 1 ? (
             <PhaseControls
               retro={retro}
               isModerator={!!isModerator}
@@ -450,7 +461,7 @@ export default function DiscussPhase() {
               confirmDescription="Everyone will be moved to the summary. A finished retro can't be reopened."
             />
           ) : (
-            <Button size="lg" onClick={handleNext} disabled={isUpdating} className="w-32">
+            <Button size="lg" onClick={handleNext} disabled={!votesComplete || isUpdating} className="w-32">
               Next
               <ChevronRight className="ml-2 h-4 w-4" />
             </Button>

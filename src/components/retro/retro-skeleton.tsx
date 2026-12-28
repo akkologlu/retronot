@@ -31,7 +31,7 @@ export function RetroContentSkeleton() {
 export function RetroSkeleton() {
   return (
     <div data-slot="retro-skeleton" className="flex h-screen bg-background">
-      <div className="hidden w-64 flex-col border-r bg-card md:flex">
+      <div className="hidden w-64 flex-col border-r bg-card lg:flex">
         <div className="flex h-14 items-center border-b px-4">
           <Bar className="h-5 w-28 animate-pulse motion-reduce:animate-none" />
         </div>

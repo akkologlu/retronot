@@ -47,6 +47,47 @@ export const isTheme = (value: unknown): value is ThemeId => typeof value === "s
 /** A design that is missing, hidden or not known here looks like every card always has. */
 export const themeOf = (value: unknown): ThemeId => (isTheme(value) ? value : "classic");
 
+// ---------------------------------------------------------------- text effects, stickers, kinds (086)
+
+export const EFFECTS = { none: "None", pulse: "Pulse", wave: "Wave", wobble: "Wobble", emphasis: "Emphasis" } as const;
+export type EffectId = keyof typeof EFFECTS;
+export const EFFECT_IDS = Object.keys(EFFECTS) as EffectId[];
+
+export const STICKERS = {
+  none: "No sticker",
+  flame: "Flame",
+  bandage: "Bandage",
+  crown: "Tiny crown",
+  rain_cloud: "Rain cloud",
+  spark: "Spark",
+  coffee: "Coffee",
+  melting: "Melting face",
+} as const;
+export type StickerId = keyof typeof STICKERS;
+export const STICKER_IDS = Object.keys(STICKERS) as StickerId[];
+
+export const KINDS = { normal: "Normal card", unpopular: "Unpopular opinion" } as const;
+export type KindId = keyof typeof KINDS;
+
+const oneOf = <T extends object>(all: T, value: unknown, otherwise: keyof T) =>
+  typeof value === "string" && Object.hasOwn(all, value) ? (value as keyof T) : otherwise;
+export const effectOf = (value: unknown): EffectId => oneOf(EFFECTS, value, "none");
+export const stickerOf = (value: unknown): StickerId => oneOf(STICKERS, value, "none");
+export const kindOf = (value: unknown): KindId => oneOf(KINDS, value, "normal");
+
+/** How a card looks and what kind it is. Everything unknown is what cards have always been. */
+export type Look = { theme: ThemeId; effect: EffectId; sticker: StickerId; kind: KindId };
+export const PLAIN: Look = { theme: "classic", effect: "none", sticker: "none", kind: "normal" };
+export type AnyLook = { [K in keyof Look]?: string | null };
+export const lookOf = (from: AnyLook | null | undefined): Look => ({
+  theme: themeOf(from?.theme),
+  effect: effectOf(from?.effect),
+  sticker: stickerOf(from?.sticker),
+  kind: kindOf(from?.kind),
+});
+export const LOOK_KEYS = Object.keys(PLAIN) as (keyof Look)[];
+export const sameLook = (a: Look, b: Look) => LOOK_KEYS.every((k) => a[k] === b[k]);
+
 // ---------------------------------------------------------------- live reactions
 
 export const LIVE_REACTIONS = {
@@ -128,9 +169,26 @@ export const RESULTS_FROM = 3;
 export const HIDDEN_ANSWERS = "Individual answers are hidden from other participants.";
 export const ANSWERS_NOTE = `${HIDDEN_ANSWERS} Results are shown only when at least three people respond.`;
 
+const MAX_COUNT = 1_000;
+
+// ---------------------------------------------------------------- lobby
+
+/** The steps of the rocket: 0 is the start, the last one the planet. */
+export const ARRIVED = 4;
+
 // ---------------------------------------------------------------- answers of the database
 
 const count = z.number().int().min(0);
+
+const line = z.string().trim().min(1);
+/** What the team did last time: nothing in it is made up, and what there is none of is missing. */
+export const RecapSchema = z.object({
+  topics: z.array(line).min(1).max(2).optional(),
+  done: line.optional(),
+  open: z.object({ text: line, carried: z.boolean() }).optional(),
+}).refine((r) => r.topics || r.done || r.open);
+export type Recap = z.infer<typeof RecapSchema>;
+export const BuildSchema = z.number().int().min(0).max(ARRIVED).nullable();
 
 export const MoodSchema = z.object({
   /** Whether answers are still taken. */
@@ -157,7 +215,6 @@ export const PollSchema = z.object({
 export type Poll = z.infer<typeof PollSchema>;
 export const PollsSchema = z.array(PollSchema);
 
-const MAX_COUNT = 1_000;
 /** The totals of a card, without anything that is not a known reaction with a sensible number. */
 export function reactionCounts(value: unknown): Partial<Record<CardReactionId, number>> {
   const counts: Partial<Record<CardReactionId, number>> = {};

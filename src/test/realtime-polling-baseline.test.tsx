@@ -14,6 +14,7 @@ import { act, renderHook } from '@testing-library/react'
 import { writeFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRetroRealtime } from '@/hooks/use-retro-realtime'
+import { useEngagementStore } from '@/lib/engagement/store'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { asBoardCard } from './helpers/board-cards'
 
@@ -32,7 +33,7 @@ const STEP = 1_000
 
 // ---------------------------------------------------------------- transport
 
-type Request = { table: string; at: number; head: boolean; rows: number; bytes: number }
+type Request = { table: string; at: number; head: boolean; rows: number; bytes: number; columns?: string }
 
 class FakeChannel {
   handlers: { type: string; filter: Record<string, string>; cb: (p: unknown) => void }[] = []
@@ -57,6 +58,9 @@ class FakeSupabase {
   db: Record<string, Row[]> = {}
   rowCap = 1000
   requests: Request[] = []
+  /** The rocket's step (089). Undefined: this database has no such column. */
+  step: number | null | undefined
+  playful: object | null = null
   rpcs: { name: string; at: number }[] = []
   channels: FakeChannel[] = []
   auth = { getUser: vi.fn(async () => ({ data: { user: { id: ME } } })) }
@@ -69,7 +73,7 @@ class FakeSupabase {
   rpc = vi.fn((name: string, args?: { p_retro_id: string }, options?: { count?: string; head?: boolean }) => {
     if (name.startsWith('board_cards')) return new FakeQuery(this, 'retro_cards', asBoardCard(ME, this.db.retros)).select('*', options).eq('retro_id', args!.p_retro_id)
     this.rpcs.push({ name, at: Date.now() })
-    return Promise.resolve({ data: null, error: null })
+    return Promise.resolve({ data: name === 'playful_state' ? this.playful : null, error: null })
   })
   from(table: string) {
     return new FakeQuery(this, table)
@@ -84,7 +88,9 @@ class FakeQuery implements PromiseLike<unknown> {
   private orderBy: string | null = null
   private max = Infinity
   constructor(private s: FakeSupabase, private table: string, private view = (r: Row) => r) {}
-  select(_cols?: string, opts?: { count?: string; head?: boolean }) {
+  private columns = '*'
+  select(cols = '*', opts?: { count?: string; head?: boolean }) {
+    this.columns = cols
     this.counted = !!opts?.count
     this.head = !!opts?.head
     return this
@@ -103,10 +109,14 @@ class FakeQuery implements PromiseLike<unknown> {
       matching.sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : 1))
     }
     const rows = matching.slice(0, Math.min(this.max, this.s.rowCap)).map(this.view)
-    const data = this.head ? null : this.single_ ? rows[0] ?? null : rows
-    const result = { data, error: null, count: this.counted ? matching.length : null }
+    const withStep = this.columns.includes('build_step')
+    const missing = withStep && this.s.step === undefined
+    if (withStep) rows.forEach((r, i) => { rows[i] = { ...r, build_step: this.s.step } })
+    const data = this.head || missing ? null : this.single_ ? rows[0] ?? null : rows
+    const result = { data, error: missing ? { code: '42703' } : null, count: this.counted ? matching.length : null }
     this.s.requests.push({
       table: this.table,
+      ...(withStep ? { columns: this.columns } : {}),
       at: Date.now(),
       head: this.head,
       rows: this.head ? 0 : this.single_ ? (rows[0] ? 1 : 0) : rows.length,
@@ -323,6 +333,41 @@ describe('healthy visible tab, 10 minutes', () => {
     expect(reduction(r.steady.reads, BEFORE.large)).toBeGreaterThanOrEqual(0.7)
     expect(r.storeWrites).toBe(0)
     expect(r.rendersOfWholeStoreSubscriber).toBe(0)
+  })
+})
+
+describe('the rocket', () => {
+  const steps = () => server.requests.filter((r) => r.columns)
+  it('comes with the row of the retro within 10 s, without a request more and without a change of the retro', async () => {
+    server.step = 0
+    server.playful = { offers: ['build', 'polls'], polls: [], build: 0 }
+    const seen: number[] = []
+    let kept: object | null = null
+    const r = await run({ script: ({ at }) => {
+      useEngagementStore.subscribe((s, p) => { if (s.build !== p.build && s.build) seen.push(Date.now()) })
+      at(61_000, () => { server.step = 1; server.playful = { offers: ['build', 'polls'], polls: [], build: 1 } })
+      at(100_000, () => { kept = useRetroStore.getState().retro })
+      at(195_000, () => { server.step = 4; server.playful = { offers: ['build', 'polls'], polls: [], build: 4 } })
+    } })
+    const start = server.requests[0].at
+    expect(seen.map((t) => t - start)).toEqual([70_000, 200_000])
+    expect([r.steady.fullPolls, r.steady.retroChecks, r.steady.reads]).toEqual([30, 30, 30 * 6 + 30])
+    expect(r.storeWrites).toBe(0)
+    expect(steps()).toHaveLength(20) // no longer asked for once it has lifted off
+    expect(kept).toMatchObject({ id: RETRO })
+    expect(kept).not.toHaveProperty('build_step')
+  })
+  it('is not asked for where there is none', async () => {
+    server.playful = { offers: ['build', 'polls'], polls: [], build: null }
+    await run({})
+    expect(steps()).toEqual([])
+  })
+  it('a database that has lost the column costs one read more, once', async () => {
+    server.playful = { offers: ['build', 'polls'], polls: [], build: 0 }
+    const r = await run({})
+    expect(steps()).toHaveLength(1)
+    expect(r.steady.reads).toBe(30 * 6 + 30 + 1)
+    expect(r.steady.byTable.retros).toBe(61)
   })
 })
 

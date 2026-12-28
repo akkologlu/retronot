@@ -1,21 +1,24 @@
 'use client'
 
 import { useRetroStore } from '@/lib/store/retro-store'
-import { DndProvider, useDrag, useDrop } from 'react-dnd'
+import { DndProvider, useDrag, useDragLayer, useDrop } from 'react-dnd'
 import { MultiBackend, TouchTransition, MouseTransition } from 'react-dnd-multi-backend'
 import { HTML5Backend } from 'react-dnd-html5-backend'
 import { TouchBackend } from 'react-dnd-touch-backend'
 import { CardContent } from '@/components/ui/card'
 import { DesignedCard } from '@/components/retro/engagement/card-design'
+import { CardFace } from '@/components/retro/engagement/card-face'
 import { ReactionsInTurn } from '@/components/retro/engagement/card-reactions'
 import { createClient } from '@/lib/supabase/client'
 import { Database } from '@/types/supabase'
 import { toast } from 'sonner'
-import { memo, useCallback, useMemo, useState, useRef, useEffect } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useState, useRef, useEffect } from 'react'
 import { columnNames } from '@/lib/retro-columns'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { refusalText } from '@/lib/refusal'
 import { useDrawingTime } from '@/lib/engagement/reveal'
+import { createFusion, letGo, reachFor } from '@/lib/engagement/fusion'
+import { holdMotion } from '@/lib/engagement/motion'
 
 const HTML5toTouch = {
   backends: [
@@ -45,15 +48,19 @@ const DraggableCard = memo(function DraggableCard({ card, onDropOnCard }: { card
 
   const [{ isOver }, drop] = useDrop(() => ({
     accept: ItemType.CARD,
-    drop: (item: { id: string }) => { if (item.id !== card.id) onDropOnCard(item.id, card.id) },
+    drop: (item: { id: string }, monitor) => {
+      if (item.id === card.id) return
+      reachFor(item.id, monitor.getSourceClientOffset(), document.querySelector(`[data-card="${card.id}"]`))
+      onDropOnCard(item.id, card.id)
+    },
     collect: (monitor) => ({ isOver: monitor.isOver() }),
   }), [card.id, onDropOnCard])
 
   return (
-    <div ref={(node) => { drop(preview(node)) }} style={{ opacity: isDragging ? 0.5 : 1 }}>
+    <div ref={(node) => { drop(preview(node)) }} data-card={card.id} style={{ opacity: isDragging ? 0.5 : 1 }}>
       <DesignedCard card={card} className={`mb-2 gap-0 bg-card pb-3 pt-0 shadow-sm hover:shadow-md transition-all ${isOver ? 'ring-2 ring-primary ring-offset-2' : ''}`}>
         {/* Held by its text. The reactions are for clicking. */}
-        <CardContent ref={(node) => { drag(node) }} className="cursor-move px-3 pb-3 pt-9">{card.content}</CardContent>
+        <CardContent ref={(node) => { drag(node) }} className="cursor-move px-3 pb-3 pt-9 wrap-anywhere"><CardFace card={card} /></CardContent>
         <ReactionsInTurn cardId={card.id} className="px-3" />
       </DesignedCard>
     </div>
@@ -70,7 +77,11 @@ function GroupContainer({
 }) {
   const [{ isOver }, drop] = useDrop(() => ({
     accept: ItemType.CARD,
-    drop: (item: { id: string; groupId?: string }) => { if (item.groupId !== group.id) onDropOnGroup(item.id, group.id) },
+    drop: (item: { id: string; groupId?: string }, monitor) => {
+      if (item.groupId === group.id) return
+      if (!monitor.didDrop()) reachFor(item.id, monitor.getSourceClientOffset(), document.querySelector(`[data-group="${group.id}"]`))
+      onDropOnGroup(item.id, group.id)
+    },
     collect: (monitor) => ({ isOver: monitor.isOver() }),
   }), [group.id])
 
@@ -92,6 +103,7 @@ function GroupContainer({
   return (
     <div
       ref={drop as unknown as React.LegacyRef<HTMLDivElement>}
+      data-group={group.id}
       className={`mb-4 rounded-lg border-2 border-dashed p-3 transition-colors shadow-sm ${
         isOver ? 'border-primary bg-primary/15' : 'border-primary/20 bg-primary/5 hover:bg-primary/10'
       }`}
@@ -113,7 +125,7 @@ function GroupContainer({
           />
         ) : (
           <h4
-            className="font-medium text-sm text-muted-foreground cursor-pointer hover:text-foreground"
+            className="font-medium text-sm text-muted-foreground cursor-pointer hover:text-foreground min-w-0 wrap-break-word"
             onDoubleClick={() => { setEditing(true); setNameValue(group.name) }}
             title="Double-click to rename"
           >
@@ -149,6 +161,13 @@ function ColumnDropZone({ column, children, onUngroup }: { column: string; child
       <div className="flex-1 space-y-4 overflow-y-auto pr-2">{children}</div>
     </div>
   )
+}
+
+/** Nothing else moves while a card is being dragged. */
+function StillWhileDragging() {
+  const dragging = useDragLayer((monitor) => monitor.isDragging())
+  useEffect(() => (dragging ? holdMotion() : undefined), [dragging])
+  return null
 }
 
 export default function GroupPhase() {
@@ -209,7 +228,7 @@ export default function GroupPhase() {
     const sourceGroupId = draggedCard.group_id
 
     const { data, error } = await supabase.from('retro_groups').insert({ retro_id: retro.id, name: 'Group' }).select('*').single()
-    if (error || !data) { toast.error(refusalText(error, 'Failed to create group')); return }
+    if (error || !data) { letGo(); toast.error(refusalText(error, 'Failed to create group')); return }
 
     const group = data as GroupRow
     addGroup(group)
@@ -240,6 +259,15 @@ export default function GroupPhase() {
     else if (sourceGroupId) await checkAndDissolveGroup(sourceGroupId)
   }
 
+  // Cards that join a group move there (fusion.ts). Nothing waits for it.
+  const [fusion, setFusion] = useState<ReturnType<typeof createFusion> | null>(null)
+  useEffect(() => {
+    const made = createFusion()
+    setFusion(made) // eslint-disable-line react-hooks/set-state-in-effect
+    return made.stop
+  }, [])
+  useLayoutEffect(() => { fusion?.settle() }, [fusion, cards, groups])
+
   const columnData = useMemo(() => {
     return columns.reduce((acc, column) => {
       const columnCards = cards.filter(c => c.column_name === column && (!c.group_id || !groups.some(g => g.id === c.group_id)))
@@ -256,6 +284,7 @@ export default function GroupPhase() {
 
   return (
     <DndProvider backend={MultiBackend} options={HTML5toTouch}>
+      <StillWhileDragging />
       <div className="flex h-full flex-col p-4 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="whitespace-nowrap text-xl font-bold sm:text-2xl">Grouping Phase</h2>

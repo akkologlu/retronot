@@ -12,6 +12,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { use, useState, useEffect } from 'react'
 import { createInviteLink } from '@/app/actions/team'
+import { LastTime } from '@/components/retro/engagement/last-time'
 import { MoodCheckIn } from '@/components/retro/engagement/mood-check-in'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
@@ -75,6 +76,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         <p className="text-muted-foreground mt-2">Waiting for everyone to join...</p>
       </motion.div>
 
+      <LastTime />
       <MoodCheckIn />
 
       {/* min-h-0 lets the card shrink to the screen, so a long participant list scrolls inside it. */}
@@ -139,6 +141,8 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
         </CardContent>
       </Card>
 
+      {/* Always within reach, however much there is to read above it. */}
+      <div className="sticky bottom-0 z-10 -mb-4 flex w-full shrink-0 justify-center bg-background py-3 shadow-[0_-10px_10px_-2px_var(--background),0_4px_0_var(--background)] sm:-mb-8 sm:py-4">
       {isOwner ? (
         <PhaseControls
           retro={retro}
@@ -153,6 +157,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
           Waiting for host to start the retro...
         </div>
       )}
+      </div>
     </div>
   )
 }

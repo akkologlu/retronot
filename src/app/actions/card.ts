@@ -5,7 +5,7 @@ import { cardRatelimit } from "@/lib/ratelimit";
 import { CARD_COLUMNS, readThemedCards } from "@/lib/board-cards";
 import { retroMovedOn } from "@/lib/refusal";
 import { CardContentSchema, isValidUUID } from "@/lib/schemas";
-import { isTheme } from "@/lib/engagement/catalog";
+import { LOOK_KEYS, lookOf, PLAIN, type AnyLook, type Look } from "@/lib/engagement/catalog";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -13,8 +13,9 @@ const UNIQUE_VIOLATION = "23505";
 // purpose: it must not tell the caller anything about the existing row.
 const CARD_CONFLICT_ERROR = "Could not save card";
 
-/** The column is not there: the application runs before migration 077. */
+/** The column is not there: the application runs before migration 077 or 086. */
 const NO_SUCH_COLUMN = ["PGRST204", "42703"];
+const NO_SUCH_FUNCTION = ["PGRST202", "42883"];
 
 const NOT_ALLOWED = "42501";
 /** How the older guard of the texts refuses (051). */
@@ -24,7 +25,7 @@ const WRITING_OVER_ERROR = "The writing phase ended before your card was saved."
 /**
  * Inserts a card. `cardId`, when given, is the id the client already shows
  * the card under; a retry with the same id succeeds only when the saved row
- * is the same card (author, retro, normalized content and column). A design that
+ * is the same card (author, retro, normalized content and column). A look that
  * is not known is left out: the card counts, not how it looks.
  */
 export async function createCard(
@@ -33,6 +34,7 @@ export async function createCard(
   columnName: string,
   cardId?: string,
   theme?: string,
+  style?: Omit<AnyLook, "theme">,
 ) {
   if (!isValidUUID(retroId)) return { error: "Invalid retro ID" };
   if (cardId !== undefined && !isValidUUID(cardId))
@@ -55,8 +57,9 @@ export async function createCard(
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   // Always a plain INSERT: an existing row is never overwritten.
-  const design = isTheme(theme) && theme !== "classic" ? { theme } : {};
-  const insert = (extra: { theme?: string }) =>
+  const look = lookOf({ ...style, theme });
+  const design: Partial<Look> = Object.fromEntries(LOOK_KEYS.filter((k) => look[k] !== PLAIN[k]).map((k) => [k, look[k]]));
+  const insert = (extra: Partial<Look>) =>
     supabase
       .from("retro_cards")
       .insert({
@@ -69,10 +72,14 @@ export async function createCard(
       })
       .select(CARD_COLUMNS)
       .single();
-  let saved: { theme?: string } = design;
-  let { data: inserted, error } = await insert(design);
-  if (error && design.theme && NO_SUCH_COLUMN.includes(error.code)) {
-    saved = {};
+  // With everything; with the design alone, which came first; as a plain card.
+  const tries: Partial<Look>[] = [design, design.theme ? { theme: design.theme } : {}, {}]
+    .filter((t, i, all) => !i || Object.keys(t).length < Object.keys(all[i - 1]).length);
+  let saved = tries[0];
+  let { data: inserted, error } = await insert(saved);
+  for (const fewer of tries.slice(1)) {
+    if (!error || !NO_SUCH_COLUMN.includes(error.code)) break;
+    saved = fewer;
     ({ data: inserted, error } = await insert(saved));
   }
 
@@ -102,7 +109,11 @@ export async function createCard(
   return { card: { ...inserted!, content: parsed.data, author_id: user.id, participant_id: null, ...saved } };
 }
 
-export async function updateCardContent(cardId: string, content: string) {
+/**
+ * Changes the text of a card, and with `look` in the same step how it looks. Answers
+ * with the look that was saved: outside of writing the database keeps the old one.
+ */
+export async function updateCardContent(cardId: string, content: string, look?: AnyLook): Promise<{ error: string; saved?: undefined } | { success: true; error?: undefined; saved?: AnyLook }> {
   if (!isValidUUID(cardId)) return { error: "Invalid card ID" };
   const supabase = await createClient();
   const {
@@ -113,11 +124,14 @@ export async function updateCardContent(cardId: string, content: string) {
   const parsed = CardContentSchema.safeParse(content);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
-  const { data: updated, error } = await supabase
-    .from("retro_cards")
-    .update({ content: parsed.data })
-    .eq("id", cardId)
-    .select("id");
+  const { theme, effect, sticker, kind } = lookOf(look);
+  const styled = look
+    ? await supabase.rpc("save_card", { p_card_id: cardId, p_content: parsed.data, p_theme: theme, p_effect: effect, p_sticker: sticker, p_kind: kind })
+    : null;
+  if (styled && !styled.error) return { success: true, saved: lookOf(styled.data as AnyLook) };
+  const { data: updated, error } = styled && !NO_SUCH_FUNCTION.includes(styled.error!.code)
+    ? { data: null, error: styled.error }
+    : await supabase.from("retro_cards").update({ content: parsed.data }).eq("id", cardId).select("id");
 
   if (retroMovedOn(error)) return { error: error!.message };
   // The database lets only its author change the text of a card.

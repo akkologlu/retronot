@@ -51,6 +51,13 @@ it('guard: the mobile button counts who is online', async () => {
   expect(screen.getByLabelText('Show participants').textContent).toBe('1Participants')
 })
 
+it('while voting, how many votes are left is shown for oneself only', async () => {
+  useRetroStore.setState({ retro: { ...retro('vote'), config: { voteLimit: 4 } } as never, votes: [{ id: 'v1', participant_id: 'p0', card_id: 'c1' }] as never })
+  await show(<ParticipantsSidebar />)
+  const dots = [...document.querySelectorAll('.rounded-full.h-1\\.5')]
+  expect(dots.map((d) => d.className.includes('bg-primary'))).toEqual([true, true, true, false, true, true, true, false]) // beside the board, and in the drawer of a phone
+})
+
 describe('somebody who has left the team (their profile cannot be read any more)', () => {
   const inTeam = (phase: string, more: object = {}) => useRetroStore.setState((s) => ({
     retro: { ...retro(phase), team_id: 't1', ...more } as never,
