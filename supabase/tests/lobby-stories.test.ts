@@ -1,8 +1,7 @@
-/** Migration 090: one word for the sprint, chosen once; and what the team did last time, for whoever may open that retro. */
+/** Migration 090: what the team did last time, for whoever may open that retro. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { api, crowd, FOREIGN, inChangeFeed, leaveTeam, MEMBER, MOD, OPEN, OTHER_TEAM, OUTSIDER, PEOPLE, PREV, reset, retro, rightsOn, TEAM } from './fixtures'
+import { api, crowd, FOREIGN, leaveTeam, MEMBER, MOD, OPEN, OTHER_TEAM, OUTSIDER, PEOPLE, PREV, reset, retro, TEAM } from './fixtures'
 import { createReviewDb, type PgReviewDb } from './review-db'
-import { meet } from './sessions'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 let db: PgReviewDb
@@ -17,147 +16,6 @@ beforeEach(async () => {
   await crowd(db, [OPEN])
 })
 const start = () => db.patch('retros', OPEN, { phase: 'write', phase_started_at: new Date().toISOString() })
-const words = async () => (await db.rows('retros')).find((r) => r.id === OPEN)!.words as { rev: number; counts: Record<string, number> } | null
-
-describe('one word', () => {
-  type Answer = { open: boolean; mine: string | null; words: { rev: number; counts: Record<string, number> } }
-  const choose = (user: string, word: string, r = OPEN) => api(db, user).rpc('choose_word', { p_retro_id: r, p_word: word })
-  const chosen = async (user: string, word: string) => (await choose(user, word)).data as Answer
-  const mine = async (user: string) => (await api(db, user).rpc('my_word', { p_retro_id: OPEN })).data
-  const publish = async (user = MOD) => (await api(db, user).rpc('publish_words', { p_retro_id: OPEN })).data
-
-  it('counts once for each person: the first choice stays, whatever comes after it', async () => {
-    const first = await chosen(MEMBER, 'calm')
-    expect(first).toMatchObject({ open: true, mine: 'calm', words: { counts: { calm: 1 } } })
-    expect(await chosen(MEMBER, 'calm')).toMatchObject({ mine: 'calm', words: { counts: { calm: 1 } } })
-    expect(await chosen(MEMBER, 'chaotic')).toMatchObject({ mine: 'calm', words: { counts: { calm: 1 } } })
-    expect(await db.rows('retro_words')).toHaveLength(1)
-  })
-  it('two windows at the same moment make one choice, and both learn which', async () => {
-    const answers = await Promise.all(['fun', 'intense', 'fun', 'smooth'].map((w) => chosen(MEMBER, w)))
-    expect(new Set(answers.map((a) => a.mine)).size).toBe(1)
-    expect(await db.rows('retro_words')).toEqual([expect.objectContaining({ word: answers[0].mine })])
-  })
-  it('eight people at the same moment: everybody counts, and a higher number never knows less', async () => {
-    const all = [MOD, MEMBER, ...PEOPLE], list = ['calm', 'fun']
-    const answers = await Promise.all(all.map((u, i) => chosen(u, list[i % 2])))
-    const sum = (a: Answer) => Object.values(a.words.counts).reduce((x, y) => x + y, 0)
-    expect(answers.toSorted((a, b) => a.words.rev - b.words.rev).map(sum)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    await publish()
-    expect((await words())!.counts).toEqual({ calm: 4, fun: 4 })
-    expect((await words())!.rev).toBeGreaterThan(Math.max(...answers.map((a) => a.words.rev)))
-  })
-  it('knows twelve words', async () => {
-    for (const word of ['angry', '', 'Calm', 'calm; drop table retros']) expect((await choose(MEMBER, word)).error?.code).toBe('23514')
-    const all = ['calm', 'chaotic', 'productive', 'blocked', 'fun', 'exhausting', 'smooth', 'surprising', 'focused', 'confusing', 'rewarding', 'intense']
-    const people = [MOD, MEMBER, ...PEOPLE]
-    for (const [i, word] of all.slice(0, 8).entries()) expect((await chosen(people[i], word)).mine).toBe(word)
-    await db.sql('DELETE FROM retro_words')
-    for (const [i, word] of all.slice(8).entries()) expect((await chosen(people[i], word)).mine).toBe(word)
-  })
-  it('tells one\'s own word to nobody else, and names to nobody', async () => {
-    await choose(MEMBER, 'blocked')
-    expect(await mine(MEMBER)).toEqual({ open: true, mine: 'blocked' })
-    expect(await mine(MOD)).toEqual({ open: true, mine: null })
-    expect(await rightsOn(db, 'retro_words')).toEqual([])
-    expect(await inChangeFeed(db, 'retro_words')).toBe(false)
-    expect((await db.sql(`SELECT column_name AS x FROM information_schema.columns WHERE table_name = 'retro_words' ORDER BY 1`)).map((r) => r.x)).toEqual(['expires_at', 'retro_id', 'user_id', 'word'])
-  })
-  it('refuses people who do not take part, a retro that has started and an archived one', async () => {
-    await db.sql('DELETE FROM retro_participants WHERE retro_id = $1 AND user_id = $2', [OPEN, PEOPLE[1]])
-    await leaveTeam(db, PEOPLE[0])
-    for (const user of [OUTSIDER, PEOPLE[0], PEOPLE[1]]) {
-      expect((await choose(user, 'calm')).error?.code).toBe('42501')
-      expect(await mine(user)).toBeNull()
-      expect(await publish(user)).toBe(false)
-    }
-    await db.patch('retros', OPEN, { archived_at: new Date().toISOString() })
-    expect((await choose(MOD, 'calm')).error?.code).toBe('42501')
-    await db.patch('retros', OPEN, { archived_at: null })
-    await start()
-    expect((await choose(MOD, 'calm')).error?.code).toBe('42501')
-    expect(await db.rows('retro_words')).toEqual([])
-  })
-  it('publishes the numbers once for several choices, and not again when nothing is new', async () => {
-    expect(await publish()).toBe(false)
-    await choose(MOD, 'calm')
-    await choose(MEMBER, 'calm')
-    expect(await words()).toBeNull()
-    expect(await publish()).toBe(true)
-    const said = await words()
-    expect(said!.counts).toEqual({ calm: 2 })
-    expect(await publish(MEMBER)).toBe(false)
-    expect(await words()).toEqual(said)
-  })
-  it('the numbers cannot be made up, not even by the moderator', async () => {
-    await choose(MEMBER, 'calm')
-    await api(db, MOD).from('retros').update({ words: { rev: 999999999, counts: { fun: 50 } } }).eq('id', OPEN)
-    expect((await words())!.counts).toEqual({ calm: 1 })
-    expect((await words())!.rev).toBeLessThan(999999999)
-    await start()
-    const last = await words()
-    await api(db, MOD).from('retros').update({ words: null }).eq('id', OPEN)
-    expect(await words()).toEqual(last)
-    const made = await api(db, MOD).from('retros').insert({ ...retro(id(29), TEAM, 'lobby', MOD), words: { rev: 5, counts: { fun: 9 } } })
-    expect(made.error).toBeNull()
-    expect((await db.rows('retros')).find((r) => r.id === id(29))!.words).toBeNull()
-  })
-  it('starting keeps the numbers and forgets who', async () => {
-    await choose(MOD, 'calm')
-    await choose(MEMBER, 'fun')
-    await start()
-    expect((await words())!.counts).toEqual({ calm: 1, fun: 1 })
-    expect(await db.rows('retro_words')).toEqual([])
-    expect(await mine(MOD)).toEqual({ open: false, mine: null })
-  })
-  it('starting without any word leaves nothing', async () => {
-    await start()
-    expect(await words()).toBeNull()
-  })
-  it('somebody who left does not count any more', async () => {
-    await choose(PEOPLE[0], 'calm')
-    await choose(MEMBER, 'calm')
-    await leaveTeam(db, PEOPLE[0])
-    await publish()
-    expect((await words())!.counts).toEqual({ calm: 1 })
-  })
-  it('a choice and the start of the retro meet: either it counts or it is refused', async () => {
-    const CHOOSE = `SELECT choose_word('${OPEN}', 'fun')`, START = `UPDATE retros SET phase = 'write' WHERE id = '${OPEN}'`
-    const [, second] = await meet(db, [MEMBER, CHOOSE], [undefined, START])
-    expect(second.error).toBeUndefined()
-    expect((await words())!.counts).toEqual({ fun: 1 })
-    expect(await db.rows('retro_words')).toEqual([])
-  })
-  it('and the other way round', async () => {
-    const [first, second] = await meet(db, [undefined, `UPDATE retros SET phase = 'write' WHERE id = '${OPEN}'`], [MEMBER, `SELECT choose_word('${OPEN}', 'fun')`])
-    expect(first.error).toBeUndefined()
-    expect(second.error).toMatchObject({ code: '42501', hint: 'phase' })
-    expect(await words()).toBeNull()
-    expect(await db.rows('retro_words')).toEqual([])
-  })
-  it('never keeps a retro from starting', async () => {
-    await db.sql('ALTER TABLE retro_words RENAME TO retro_words_away')
-    try { await start() } finally { await db.sql('ALTER TABLE retro_words_away RENAME TO retro_words') }
-    expect((await db.rows('retros')).find((r) => r.id === OPEN)!.phase).toBe('write')
-  })
-  it('a lobby that is forgotten keeps nobody\'s word for a day', async () => {
-    await choose(MEMBER, 'calm')
-    const [{ x }] = await db.sql(`SELECT expires_at - clock_timestamp() BETWEEN interval '22 hours' AND interval '23 hours' AND expires_at = date_trunc('hour', expires_at) AS x FROM retro_words`)
-    expect(x).toBe(true)
-    await db.sql(`UPDATE retro_words SET expires_at = now() - interval '1 minute'`)
-    expect(await mine(MEMBER)).toEqual({ open: true, mine: null })
-    expect(await chosen(MOD, 'fun')).toMatchObject({ words: { counts: { fun: 1 } } })
-    await db.sql('SELECT delete_expired_words()')
-    expect(await db.rows('retro_words')).toEqual([expect.objectContaining({ user_id: MOD })])
-    expect(await db.sql(`SELECT schedule, command, active FROM cron.job WHERE jobname = 'delete-expired-words'`)).toEqual([{ schedule: '0 * * * *', command: 'SELECT public.delete_expired_words()', active: true }])
-  })
-  it('says nothing about the check-in', async () => {
-    for (const p of [MOD, MEMBER, PEOPLE[0]]) await api(db, p).rpc('set_retro_mood', { p_retro_id: OPEN, p_mood: 'sad' })
-    await choose(MEMBER, 'calm')
-    const { data } = await api(db, MOD).rpc('playful_state', { p_retro_id: OPEN })
-    expect(data).toMatchObject({ mood: { open: true, mine: 'sad', answered: 3, counts: null }, words: { open: true, mine: null } })
-  })
-})
 
 describe('last time', () => {
   type Recap = { topics?: string[]; done?: string; open?: { text: string; carried: boolean } } | null
@@ -257,6 +115,18 @@ describe('last time', () => {
       expect((await c.query(`SELECT team_recap('${OPEN}') AS r, playful_state('${OPEN}', '{recap}') -> 'recap' AS s`)).rows[0]).toEqual({ r: null, s: null })
     } finally { await c.query('ROLLBACK'); c.release() }
   })
+  it('comes with everything else of the lobby, and says nothing about the check-in', async () => {
+    await cards([{ id: ONE, content: 'a' }])
+    await vote(ONE, 1)
+    for (const p of [MOD, MEMBER, PEOPLE[0]]) await api(db, p).rpc('set_retro_mood', { p_retro_id: OPEN, p_mood: 'sad' })
+    const { data } = await api(db, MOD).rpc('playful_state', { p_retro_id: OPEN })
+    expect(data).toMatchObject({ mood: { open: true, mine: 'sad', answered: 3, counts: null }, recap: { topics: ['a'] } })
+  })
+  it('keeps nothing: no table, no column, no job', async () => {
+    expect(await db.sql(`SELECT c.oid::regclass::text AS x FROM pg_class c WHERE relnamespace = 'public'::regnamespace AND relname ~ 'word|recap'`)).toEqual([])
+    expect(await db.sql(`SELECT column_name AS x FROM information_schema.columns WHERE table_schema = 'public' AND column_name ~ 'word|recap'`)).toEqual([])
+    expect((await db.sql('SELECT jobname AS x FROM cron.job ORDER BY 1')).map((r) => r.x).filter((x) => String(x).startsWith('delete-expired'))).toEqual(['delete-expired-moods', 'delete-expired-poll-answers'])
+  })
   it('is for the lobby only', async () => {
     await cards([{ id: ONE, content: 'a' }])
     await vote(ONE, 1)
@@ -265,8 +135,8 @@ describe('last time', () => {
   })
 })
 it('visitors may call none of it', async () => {
-  const all = ['my_word(uuid)', 'choose_word(uuid,text)', 'publish_words(uuid)', 'team_recap(uuid)', 'count_words(uuid)', 'write_words()', 'delete_expired_words()', 'recap_text(text)']
+  const all = ['team_recap(uuid)', 'recap_text(text)']
   const may = async (role: string) => (await db.sql(`SELECT f AS x FROM unnest($1::text[]) f WHERE has_function_privilege('${role}', f, 'EXECUTE')`, [all])).map((r) => r.x)
   expect(await may('anon')).toEqual([])
-  expect(await may('authenticated')).toEqual(all.slice(0, 4))
+  expect(await may('authenticated')).toEqual(all.slice(0, 1))
 })

@@ -1306,8 +1306,8 @@ Cards, votes, groups and actions stay.
 
 | Migration | What people see | What is kept |
 |---|---|---|
-| `089` | while a retro is written, a rocket that is built by the number of **people** who wrote a card | `retro_builds`: how many people took part when writing began, and the step reached (0 to 4) |
-| `090` | in the lobby: one word for the sprint out of twelve, and up to three things from the team's last retro | `retro_words`: one row per person until the retro starts, 24 hours at most; the totals in `retros.words`. Nothing for the last retro: it is read when somebody asks |
+| `089` | while a retro is written, a rocket that flies further the more **people** have written a card | `retro_builds`: how many people took part when writing began, and the step reached (0 to 4) |
+| `090` | in the lobby: up to three things from the team's last retro | nothing: it is read when somebody asks |
 
 **Who learns what.**
 
@@ -1316,16 +1316,11 @@ Cards, votes, groups and actions stay.
   in the team can read the row and get nothing in that column; realtime does not deliver it. There is a step only while the retro is
   written, only if at least five people took part when it began, and never a step before three people wrote. Several cards of one
   person count once. A step never goes back. It says neither who wrote nor how many.
-- One word: `retro_words` cannot be read by anybody through the API; `my_word()` gives people their own. The totals can be read
-  by everybody who can read the retro. The page therefore says "not who chose what" and does not promise anonymity: in a small
-  room a total that grows while somebody clicks can be guessed. The first choice counts, also from two windows. When the retro
-  leaves the lobby the single choices are deleted and only the totals stay.
-- `retros.words` is written by a trigger that counts again whatever a request says; a moderator cannot set it.
 - The last retro: `team_recap()` chooses the last finished retro of the team that is not archived, and says nothing unless
   the person may read exactly that one (`may_see_retro()`). Topics need votes and at most two of them may share the first place.
   Texts are cut at 120 characters. No names.
 
-Neither trigger can stop a card or a phase move: they answer an error with a warning.
+Neither trigger of `089` can stop a card or a phase move: they answer an error with a warning.
 
 ### Order
 
@@ -1338,10 +1333,9 @@ Neither trigger can stop a card or a phase move: they answer an error with a war
 the readiness check says so (`FN-60`, `FN-61`). `090` needs `074`, `080` and `083` and works without `086` to `088`. `089` needs
 only `074`, but nothing shows its step before `090`.
 
-`delete-expired-words` runs every hour with `pg_cron`, for retros that never start. Without `pg_cron`, `090` refuses and changes
-nothing. A choice whose time has passed is not given out or counted any more, even before the job has deleted it.
+Neither adds a scheduled job, and neither needs `pg_cron`.
 
 ### Undoing it
 
-`rollback_090`, then `rollback_089`, in `supabase/operations/`. The application may stay. They delete the words, their totals and
-the steps of the rockets. Retros, cards and actions stay.
+`rollback_090`, then `rollback_089`, in `supabase/operations/`. The application may stay. They delete
+the steps of the rockets and nothing else. Retros, cards and actions stay.

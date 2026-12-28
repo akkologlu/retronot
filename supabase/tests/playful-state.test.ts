@@ -5,7 +5,7 @@ import { createReviewDb, type PgReviewDb } from './review-db'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const [A, B, POLL] = [id(601), id(602), id(701)]
-const OFFERS = ['blind_votes', 'build', 'looks', 'mood', 'own_name', 'polls', 'reactions', 'recap', 'same_here', 'themes', 'volunteer', 'words']
+const OFFERS = ['blind_votes', 'build', 'looks', 'mood', 'own_name', 'polls', 'reactions', 'recap', 'same_here', 'themes', 'volunteer']
 let db: PgReviewDb
 beforeAll(async () => {
   db = await createReviewDb('review_062')
@@ -69,7 +69,7 @@ describe('a part that is not there', () => {
       const s = (await c.query(`SELECT playful_state('${CUR}') AS s, playful_offers() AS o`)).rows[0] as { s: State; o: string[] }
       const left = OFFERS.filter((p) => p !== part)
       expect(s.o).toEqual(left)
-      expect(Object.keys(s.s).sort()).toEqual([...left.filter((p) => ['build', 'mood', 'polls', 'reactions', 'recap', 'words'].includes(p)), 'offers'].sort())
+      expect(Object.keys(s.s).sort()).toEqual([...left.filter((p) => ['build', 'mood', 'polls', 'reactions', 'recap'].includes(p)), 'offers'].sort())
     } finally { await c.query('ROLLBACK'); c.release() }
   })
 })

@@ -38,7 +38,7 @@ const databases = [
   ['review_075', 'review_074', files.filter((f) => f >= '075' && f < '076')], // before the check-in, card designs, reactions and polls
   ['review_080', 'review_075', files.filter((f) => f >= '076' && f < '081')], // before a team with retros could not be deleted any more
   ['review_083', 'review_080', files.filter((f) => f >= '081' && f < '086')], // before card looks, "Same here", secret votes and volunteers
-  ['review_088', 'review_083', files.filter((f) => f >= '086' && f < '089')], // before the rocket, the words and "last time"
+  ['review_088', 'review_083', files.filter((f) => f >= '086' && f < '089')], // before the rocket and "last time"
   ['review_062', 'review_088', files.filter((f) => f >= '089')],
   ['review_ops', 'review_069', []], // for tests that pause reviews, also with the application from before 059, which 070 shuts out
   ['review_ops_058', 'review_058', []],

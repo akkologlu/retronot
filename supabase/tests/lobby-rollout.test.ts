@@ -33,9 +33,9 @@ const SCHEMA = `SELECT coalesce(string_agg(x, E'\\n' ORDER BY x), '') AS s FROM 
 /** Except playful_offers(), which stays: it names only what is there. Compared by what it says. */
 const schema = async (c: Session) => ((await c.query(SCHEMA)).rows[0].s as string).split(/\n(?=(?:col|rel|fn|trg|con|pol) )/).filter((x) => !x.includes('FUNCTION public.playful_offers()')).map((x) => x.replace(/\s+/g, ' '))
 const offers = async (c: Session) => (await c.query('SELECT playful_offers() AS o')).rows[0].o
-const rows = async (c: Session) => (await c.query(`SELECT (SELECT jsonb_agg(to_jsonb(r) - 'words' ORDER BY r.id) FROM retros r) AS retros, (SELECT jsonb_agg(to_jsonb(v)) FROM retro_votes v) AS votes,
+const rows = async (c: Session) => (await c.query(`SELECT (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM retros r) AS retros, (SELECT jsonb_agg(to_jsonb(v)) FROM retro_votes v) AS votes,
   (SELECT jsonb_agg(to_jsonb(c) - '{effect,sticker,kind,same_here,same_rev,shown_author}'::text[] ORDER BY c.id) FROM retro_cards c) AS cards, (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM action_items a) AS actions`)).rows
-const preflight = async (c: Session) => Object.fromEntries((await c.query(PREFLIGHT)).rows.map((r) => [`${r.check_id} ${/\d{3}(?= is)/.exec(r.what as string)?.[0] ?? ''}`.trim(), `${r.status}${r.check_id === 'L-03' ? `: ${r.details}` : ''}`]))
+const preflight = async (c: Session) => Object.fromEntries((await c.query(PREFLIGHT)).rows.map((r) => [`${r.check_id} ${/\d{3}(?= is)/.exec(r.what as string)?.[0] ?? ''}`.trim(), `${r.status}${r.check_id === 'L-02' ? `: ${r.details}` : ''}`]))
 
 beforeEach(async () => {
   for (const db of [old, before, after]) {
@@ -49,7 +49,6 @@ it('changes no row that is there', () => inTransaction(before, async (c) => {
   const was = await rows(c)
   for (const n of ALL) await c.query(up(n))
   expect(await rows(c)).toEqual(was)
-  expect((await c.query('SELECT DISTINCT words FROM retros')).rows).toEqual([{ words: null }])
 }))
 it('applying twice is the same as once', () => inTransaction(after, async (c) => {
   const was = await schema(c)
@@ -78,42 +77,43 @@ it.each(ALL)('0%i can be undone and applied again without the others noticing', 
 it.each(ALL)('0%i refuses a database without 074 and changes nothing', async (n) => {
   await inTransaction(old, async (c) => { await expect(c.query(up(n))).rejects.toThrow(/Nothing was changed/) })
 })
-it('090 refuses without pg_cron and changes nothing', () => inTransaction(before, async (c) => {
+it('neither needs pg_cron or adds a job', () => inTransaction(before, async (c) => {
+  const jobs = async () => (await c.query('SELECT jobname FROM cron.job ORDER BY 1')).rows
+  const was = await jobs()
   await c.query('DROP FUNCTION cron.schedule(text, text, text)')
-  await expect(c.query(up(90))).rejects.toThrow()
+  for (const n of ALL) await c.query(up(n))
+  expect(await jobs()).toEqual(was)
 }))
 it('080, 083 or 086 run again hide the new parts until 090 follows, and break nothing', () => inTransaction(after, async (c) => {
   for (const m of ['080_playful_state', '083_looking_back_leaves_no_trace', '086_card_moments']) await c.query(read(`migrations/${m}`))
   expect(await offers(c)).toEqual(['blind_votes', 'looks', 'mood', 'own_name', 'polls', 'reactions', 'same_here', 'themes', 'volunteer'])
   await c.query(up(90))
-  expect(await offers(c)).toEqual(expect.arrayContaining(['build', 'recap', 'words']))
+  expect(await offers(c)).toEqual(expect.arrayContaining(['build', 'recap']))
 }))
 it('without 089 the lobby works alone', () => inTransaction(before, async (c) => {
   await c.query(up(90))
-  expect(await offers(c)).toEqual(expect.arrayContaining(['recap', 'words']))
+  expect(await offers(c)).toContain('recap')
   expect(await offers(c)).not.toContain('build')
   await c.query(`SELECT set_config('request.jwt.claims', '{"sub":"${MEMBER}"}', true)`)
-  expect(Object.keys((await c.query(`SELECT playful_state('${CUR}') AS s`)).rows[0].s as object)).toEqual(expect.arrayContaining(['words', 'recap', 'offers']))
+  expect(Object.keys((await c.query(`SELECT playful_state('${CUR}') AS s`)).rows[0].s as object)).toEqual(expect.arrayContaining(['recap', 'offers']))
 }))
 it('the application before this works with it: starting a retro and adding a card', async () => {
   await after.patch('retros', CUR, { phase: 'write' })
   expect((await api(after, MEMBER).from('retro_cards').insert({ id: '00000000-0000-4000-8000-000000000602', retro_id: CUR, content: 'a', column_name: 'x', author_id: MEMBER, author_revealed: false }).select('id')).error).toBeNull()
-  expect((await api(after, MEMBER).rpc('playful_state', { p_retro_id: CUR, p_parts: ['mood', 'polls', 'reactions'] })).data).not.toHaveProperty('words')
+  expect((await api(after, MEMBER).rpc('playful_state', { p_retro_id: CUR, p_parts: ['mood', 'polls', 'reactions'] })).data).not.toHaveProperty('build')
 })
 
 describe('the preflight', () => {
-  const state = (what: string) => Object.fromEntries(ALL.map((n) => [`L-03 0${n}`, `ok: ${what}`]))
+  const state = (what: string) => Object.fromEntries(ALL.map((n) => [`L-02 0${n}`, `ok: ${what}`]))
   it('says go before and "applied" after', async () => {
-    await inTransaction(before, async (c) => expect(await preflight(c)).toMatchObject({ 'L-01': 'ok', 'L-02': 'ok', ...state('not applied') }))
-    await inTransaction(after, async (c) => expect(await preflight(c)).toMatchObject({ 'L-01': 'ok', 'L-02': 'ok', ...state('applied') }))
+    await inTransaction(before, async (c) => expect(await preflight(c)).toMatchObject({ 'L-01': 'ok', ...state('not applied') }))
+    await inTransaction(after, async (c) => expect(await preflight(c)).toMatchObject({ 'L-01': 'ok', ...state('applied') }))
   })
-  it('stops without 074 and without pg_cron, and points at a half of it', async () => {
+  it('stops without 074, and points at a half of it', async () => {
     await inTransaction(old, async (c) => expect(await preflight(c)).toMatchObject({ 'L-01': 'STOP' }))
     await inTransaction(before, async (c) => {
-      await c.query('DROP FUNCTION cron.schedule(text, text, text); CREATE TABLE retro_words (x int)')
-      const p = await preflight(c)
-      expect(p['L-02']).toBe('STOP')
-      expect(p['L-03 090']).toMatch(/^LOOK: 1 of 11/)
+      await c.query('CREATE FUNCTION recap_text(text) RETURNS text LANGUAGE sql AS $f$ SELECT $1 $f$')
+      expect((await preflight(c))['L-02 090']).toMatch(/^LOOK: 1 of 2/)
     })
   })
   it('changes nothing', () => inTransaction(before, async (c) => { await c.query('SET TRANSACTION READ ONLY'); await c.query(PREFLIGHT) }))
