@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useMemo, useRef } from 'react'
+import { cn } from '@/lib/utils'
 import { useKeptText } from '@/lib/kept-text'
 import { useRetroStore } from '@/lib/store/retro-store'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -277,9 +278,13 @@ export default function DiscussPhase() {
   const votesOf = (cardId: string) => votes.filter(v => v.card_id === cardId).length
   // A group is voted on as one topic, so its votes belong to no card. Only cards that were
   // voted on before they were put together have votes of their own.
-  const splitVotes = activeItem.type === 'group' && activeItem.cards.filter(c => votesOf(c.id) > 0).length > 1
+  const splitVotes = votesComplete && activeItem.type === 'group' && activeItem.cards.filter(c => votesOf(c.id) > 0).length > 1
   const relevantActionItems = actionItems.filter(item => item.card_id && activeCardIds.has(item.card_id))
   const participantOptions = (shownParticipants(retro, participants) as ParticipantWithUser[]).filter(p => p.user_id)
+
+  // Until all votes are read only the own ones are known: no total, place or next topic can be told from them.
+  const total = <VoteTotal count={activeItem.voteCount} />
+  const shownTotal = votesComplete ? total : <span className="invisible">{total}</span>
 
   // On a phone the whole page scrolls and the buttons stay at its bottom; from there on only the cards do.
   return (
@@ -291,9 +296,9 @@ export default function DiscussPhase() {
         </div>
         <div className="flex w-full items-center gap-3 sm:w-64">
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
-            <div className="h-full origin-left rounded-full bg-primary transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${(safeActiveIndex + 1) / discussionItems.length})` }} />
+            <div className="h-full origin-left rounded-full bg-primary transition-transform duration-300 motion-reduce:transition-none" style={{ transform: `scaleX(${votesComplete ? (safeActiveIndex + 1) / discussionItems.length : 0})` }} />
           </div>
-          <div className="whitespace-nowrap text-sm tabular-nums text-muted-foreground sm:text-base">Topic {safeActiveIndex + 1} of {discussionItems.length}</div>
+          <div className={cn('whitespace-nowrap text-sm tabular-nums text-muted-foreground sm:text-base', !votesComplete && 'invisible')}>Topic {safeActiveIndex + 1} of {discussionItems.length}</div>
         </div>
       </div>
 
@@ -311,7 +316,7 @@ export default function DiscussPhase() {
                 <h3 className="font-semibold leading-snug wrap-break-word">{activeItem.name}</h3>
                 <p className="text-xs text-muted-foreground">{activeItem.cards.length} {activeItem.cards.length === 1 ? 'card' : 'cards'}, voted on together</p>
               </div>
-              <VoteTotal count={activeItem.voteCount} />
+              {shownTotal}
             </div>
           )}
           {activeItem.cards.map((card) => {
@@ -334,7 +339,7 @@ export default function DiscussPhase() {
                           onKeep={() => handleKeepName(card.id)}
                         />
                       )}
-                      {activeItem.type === 'single' && <VoteTotal count={activeItem.voteCount} />}
+                      {activeItem.type === 'single' && shownTotal}
                       {splitVotes && <span className="whitespace-nowrap text-xs font-normal tabular-nums text-muted-foreground">{votesOf(card.id)} of {activeItem.voteCount}</span>}
                     </div>
                   </CardTitle>
@@ -439,11 +444,11 @@ export default function DiscussPhase() {
 
       {isModerator && (
         <div className="sticky bottom-0 -mx-4 mt-auto flex items-center justify-center gap-4 self-stretch border-t bg-background px-4 py-3 shrink-0 sm:static sm:mx-0 sm:border-0 sm:p-0 sm:pt-6">
-          <Button variant="outline" size="lg" onClick={handlePrevious} disabled={safeActiveIndex === 0 || isUpdating} className="w-32">
+          <Button variant="outline" size="lg" onClick={handlePrevious} disabled={!votesComplete || safeActiveIndex === 0 || isUpdating} className="w-32">
             <ChevronLeft className="mr-2 h-4 w-4" />
             Previous
           </Button>
-          {safeActiveIndex === discussionItems.length - 1 ? (
+          {votesComplete && safeActiveIndex === discussionItems.length - 1 ? (
             <PhaseControls
               retro={retro}
               isModerator={!!isModerator}
@@ -456,7 +461,7 @@ export default function DiscussPhase() {
               confirmDescription="Everyone will be moved to the summary. A finished retro can't be reopened."
             />
           ) : (
-            <Button size="lg" onClick={handleNext} disabled={isUpdating} className="w-32">
+            <Button size="lg" onClick={handleNext} disabled={!votesComplete || isUpdating} className="w-32">
               Next
               <ChevronRight className="ml-2 h-4 w-4" />
             </Button>

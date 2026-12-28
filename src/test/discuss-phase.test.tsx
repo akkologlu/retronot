@@ -79,6 +79,7 @@ function setup({
   current = null,
   userId = MODERATOR,
   strict = false,
+  allRead = true,
 }: {
   cards: Card[]
   votes: Vote[]
@@ -86,9 +87,10 @@ function setup({
   current?: string | null
   userId?: string
   strict?: boolean
+  allRead?: boolean
 }) {
   useRetroStore.getState().reset()
-  useRetroStore.setState({ retro: retro(current), cards, votes, groups, votesComplete: true })
+  useRetroStore.setState({ retro: retro(current), cards, votes, groups, votesComplete: allRead })
   mocks.getUser.mockResolvedValue({ data: { user: { id: userId } } })
   return render(strict ? <StrictMode><DiscussPhase /></StrictMode> : <DiscussPhase />)
 }
@@ -348,6 +350,28 @@ describe('a card change that is refused', () => {
     await act(async () => refuse())
     expect(current()).toBe(change.current_discussion_card_id)
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('until all votes are read', () => {
+  const visible = (text: RegExp) => [...document.querySelectorAll('main, div, span')].some((e) => !e.children.length && text.test(e.textContent ?? '') && !e.closest('.invisible'))
+  it('tells no total and no place, and nobody can go on from the own votes', async () => {
+    const all = [...votesFor('a', 1), ...votesFor('b', 3)]
+    setup({ cards: [card('a'), card('b'), card('c')], votes: all.slice(0, 1), current: 'b', allRead: false })
+    await waitFor(() => expect(previousButton()).not.toBeNull())
+    expect(topic()).toBe('b')
+    expect([visible(/votes?$/), document.querySelector('.invisible')?.textContent]).toEqual([false, 'Topic 2 of 3'])
+    expect([nextButton()?.hasAttribute('disabled'), previousButton()?.hasAttribute('disabled')]).toEqual([true, true])
+
+    act(() => useRetroStore.setState({ votes: all, votesComplete: true }))
+    expect(document.querySelector('.invisible')).toBeNull()
+    expect([position(), document.body.textContent?.includes('3 votes')]).toEqual(['Topic 1 of 3', true])
+    expect(nextButton()?.hasAttribute('disabled')).toBe(false)
+  })
+  it('the last place of the own votes does not offer to finish the retro', async () => {
+    setup({ cards: [card('a'), card('b')], votes: votesFor('a', 1), current: 'b', allRead: false })
+    await waitFor(() => expect(previousButton()).not.toBeNull())
+    expect(nextButton()?.hasAttribute('disabled')).toBe(true) // in its place: Finish
   })
 })
 
