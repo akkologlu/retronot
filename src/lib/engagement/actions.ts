@@ -12,14 +12,12 @@ import {
   type MoodId,
   type Poll,
   type ThemeId,
-  type WordId,
-  WORDS,
 } from "./catalog";
 import { liveReactionsOn } from "./flags";
 import { createLatestWins, type Outcome } from "./latest-wins";
 import { createAllowance, liveEffects } from "./live-effects";
 import { NO_REACTIONS, setWish, useEngagementStore, withWishes } from "./store";
-import { applyCardReactions, applyMood, applyPolls, applyWord, listeners, sentNow, tellOthers } from "./sync";
+import { applyCardReactions, applyMood, applyPolls, listeners, sentNow, tellOthers } from "./sync";
 
 type Client = SupabaseClient<Database>;
 type ActionItem = Database["public"]["Tables"]["action_items"]["Row"];
@@ -151,30 +149,6 @@ async function post(path: string, body: object) {
   const answer = await response.json().catch(() => null);
   const { status } = response;
   return response.ok ? { data: answer, error: null, status } : { data: null, error: answer ?? { message: "" }, status };
-}
-
-/**
- * One word for the sprint, once. Without an answer nobody knows whether it was saved: then it
- * stays the only one that can be sent, until an answer or a read says what counts.
- */
-export function chooseWord(retroId: string, word: WordId) {
-  setWish("word", word);
-  setWish("word:unsure", undefined);
-  lanes.send(
-    `word:${retroId}`,
-    () => post(`/api/retro/${retroId}/word`, { word }),
-    (outcome) => {
-      if (!stillHere(retroId)) return;
-      if ("error" in outcome) {
-        setWish("word", undefined);
-        toast.error(refusal(outcome));
-        return;
-      }
-      const mine = "data" in outcome && applyWord(outcome.data);
-      if (!mine) setWish("word:unsure", true);
-      else if (mine !== word) toast.info(`You had already chosen "${WORDS[mine as WordId]}". The first choice counts.`);
-    },
-  );
 }
 
 type Total = { card_id: string; total: number; mine: boolean; rev: number };

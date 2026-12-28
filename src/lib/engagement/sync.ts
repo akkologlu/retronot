@@ -16,8 +16,8 @@ import { textsAreOpen } from "@/lib/board-cards";
 import { usePresenceStore } from "@/lib/store/presence-store";
 import { useRetroStore } from "@/lib/store/retro-store";
 import {
+  ARRIVED,
   BuildSchema,
-  LIFT_OFF,
   isAnimated,
   isCardReaction,
   isLiveReaction,
@@ -25,8 +25,6 @@ import {
   PollsSchema,
   reactionCounts,
   RecapSchema,
-  WordSchema,
-  wordTotals,
   type CardReactionId,
   type LiveReactionId,
   type Mood,
@@ -38,7 +36,7 @@ import { NOT_OFFERED } from "./offered";
 import { createOutbox, MAX_LIVE_TOGETHER, MAX_TOGETHER } from "./outbox";
 import { playfulPrefs } from "./prefs";
 import { playArrival } from "./arrivals";
-import { emptyEngagement, setWish, useEngagementStore, type CardReactions } from "./store";
+import { emptyEngagement, useEngagementStore, type CardReactions } from "./store";
 
 export const ENGAGEMENT_EVENT = "engagement";
 /** Nothing was missed as far as anybody knows: a read this often is enough. */
@@ -57,6 +55,8 @@ const SPREAD_MS = 700;
 export const PROGRESS_MS = 1_500;
 /** Everybody waits for a new poll. Not more often than this, whoever says so. */
 export const URGENT_GAP_MS = 1_000;
+/** What a read brings this soon after a gap was there before: the rocket stands there, and does not fly. */
+export const CATCH_UP_MS = 5_000;
 /** More cards than this are not named: then all are read. */
 export const MAX_CARDS_NAMED = 40;
 
@@ -97,7 +97,7 @@ export const tellOthers = outbox.add;
 const set = useEngagementStore.setState;
 const get = useEngagementStore.getState;
 
-const PARTS = ["mood", "polls", "reactions", "words", "recap", "build"] as const;
+const PARTS = ["mood", "polls", "reactions", "recap", "build"] as const;
 type Part = (typeof PARTS)[number];
 // The others change in one direction only, so an older answer cannot undo anything.
 type Versioned = "mood" | "polls" | "reactions";
@@ -132,26 +132,6 @@ export function applyPolls(data: unknown, sentAt?: number): Poll[] | null {
   return polls.data;
 }
 
-/** A word is chosen once, so whoever knows theirs keeps it. Returns it, or false if this is not an answer. */
-export function applyWord(data: unknown): string | null | false {
-  const word = WordSchema.safeParse(data);
-  if (!word.success) return false;
-  applyWordTotals((data as Record<string, unknown>).words);
-  const mine = word.data.mine ?? get().words?.mine ?? null;
-  set({ words: { open: word.data.open, mine } });
-  if (mine) {
-    setWish("word", undefined);
-    setWish("word:unsure", undefined);
-  }
-  return mine;
-}
-
-/** They come with one's own answer and with the row of the retro; the higher number is the newer. */
-export function applyWordTotals(value: unknown) {
-  const totals = wordTotals(value);
-  if (totals && totals.rev > (get().wordTotals?.rev ?? -1)) set({ wordTotals: totals });
-}
-
 /** The answer of the database to one's own click. An older one does not change the totals. */
 export function applyCardReactions(data: unknown, sentAt?: number): boolean {
   const { card_id: id, rev, counts, mine } = (data ?? {}) as Record<string, unknown>;
@@ -173,6 +153,7 @@ export function createEngagementSync(supabase: Client, retroId: string) {
   let offers: readonly string[] | null = null;
   let lastCheck = -Infinity;
   let wasJoined = false;
+  let missedAt = -Infinity;
 
   const phase = () => {
     const { retro } = useRetroStore.getState();
@@ -190,8 +171,6 @@ export function createEngagementSync(supabase: Client, retroId: string) {
     mood: () => phase() === "lobby" || !get().mood || get().mood!.open,
     polls: () => phase() !== "lobby" || !get().polls,
     reactions: () => textsAreOpen(phase()) || someHidden === null,
-    // The totals come with the retro itself; one's own word can come from another window.
-    words: () => phase() === "lobby" && !get().words?.mine,
     recap: () => phase() === "lobby" && !recapRead,
     build: () => phase() === "write",
   };
@@ -269,7 +248,6 @@ export function createEngagementSync(supabase: Client, retroId: string) {
         else applyPolls(answer.polls);
       }
       if ("reactions" in answer) applyReactions(answer.reactions, began.reactions, cards);
-      if ("words" in answer) applyWord(answer.words);
       if ("recap" in answer) {
         recapRead = true;
         set({ recap: RecapSchema.safeParse(answer.recap).data ?? null });
@@ -327,14 +305,7 @@ export function createEngagementSync(supabase: Client, retroId: string) {
     });
   };
 
-  const takeTotals = () => {
-    const { retro } = useRetroStore.getState();
-    if (retro?.id === retroId) applyWordTotals(retro.words);
-  };
-  takeTotals();
-
   const unsubscribe = useRetroStore.subscribe((state, prev) => {
-    if (state.retro?.words !== prev.retro?.words) takeTotals();
     if (state.retro?.phase === prev.retro?.phase || state.retro?.id !== retroId) return;
     const before = prev.retro?.id === retroId ? prev.retro.phase : null;
     // Nothing about cards stays when the texts close again.
@@ -393,7 +364,7 @@ export function createEngagementSync(supabase: Client, retroId: string) {
   const takeStep = (value: unknown) => {
     const step = BuildSchema.safeParse(value).data ?? null;
     // It never goes back during a visit. No step: the retro has moved on, or it has no rocket.
-    if (step === null || step > (get().build ?? -1)) set({ build: step });
+    if (step === null || step > (get().build ?? -1)) set({ build: step, buildNews: Date.now() - missedAt > CATCH_UP_MS });
   };
 
   return {
@@ -403,11 +374,12 @@ export function createEngagementSync(supabase: Client, retroId: string) {
      */
     wantsStep: () => {
       const { build } = get();
-      return active && phase() === "write" && build !== null && build < LIFT_OFF;
+      return active && phase() === "write" && typeof build === "number" && build < ARRIVED;
     },
     takeStep: (value: unknown) => { if (active && phase() === "write") takeStep(value); },
     /** Along with a reconciliation. `missed`: something may have been missed. */
     check(missed: boolean, joined: boolean) {
+      if (missed) missedAt = Date.now();
       // The connection has just gone: nothing is missed yet, and once it is back everything is read.
       if (wasJoined && !joined) lastCheck = Date.now();
       wasJoined = joined;

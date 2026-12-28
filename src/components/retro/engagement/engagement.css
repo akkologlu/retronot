@@ -318,16 +318,52 @@
 
 /* ---- small ones ---------------------------------------------------------- */
 /* The colour of a mood comes from the button. */
-.mood-choice { transition: background-color .18s, box-shadow .18s; }
-.mood-choice:hover { background: color-mix(in oklab, var(--mood) 10%, transparent); }
+.mood-choice { position: relative; transition: background-color .18s; }
+.mood-choice:hover { background: color-mix(in oklab, var(--mood) 9%, transparent); }
 .mood-choice[aria-pressed="true"] { background: color-mix(in oklab, var(--mood) 20%, transparent); box-shadow: 0 0 0 2px var(--mood); }
 .mood-choice[aria-pressed="true"]:focus-visible { box-shadow: 0 0 0 2px var(--mood), 0 0 0 5px color-mix(in oklab, var(--mood) 40%, transparent); }
 .mood-drawing { transition: transform .22s cubic-bezier(.3, 1.6, .5, 1), opacity .18s; }
-.mood-choice:hover .mood-drawing { transform: translateY(-3px) scale(1.07); }
-.reaction-pop { animation: reaction-pop .32s cubic-bezier(.3, 1.6, .5, 1); }
+
+/* Every face has one small gesture. It plays once and to its end, when somebody points at
+   it, comes to it with the keyboard or chooses it (mood-check-in.tsx), and never by itself. */
+.mf, .mf-eyes, .mf-spark, .mf-z, .mf-z-more, .mf-sweat, .mf-tear { transform-box: fill-box; transform-origin: center; }
+@media (hover: hover) { .mood-choice:hover .mood-drawing { transform: translateY(-2px) scale(1.06); } }
+[data-lively] .mf-amazing { animation: mf-shine .7s ease-in-out; }
+[data-lively] .mf-spark { animation: mf-spark .75s ease-out; }
+[data-lively] .mf-spark + .mf-spark { animation-delay: .1s; }
+[data-lively] .mf-happy { animation: mf-bounce .75s ease-out; transform-origin: 50% 100%; }
+[data-lively] .mf-good { animation: mf-nod .8s ease-in-out; transform-origin: 50% 85%; }
+[data-lively] .mf-neutral .mf-eyes { animation: mf-blink .7s ease-in-out; }
+[data-lively] .mf-tired { animation: mf-drowse 1.1s ease-in-out; transform-origin: 50% 90%; }
+[data-lively] .mf-z { animation: mf-z 1.1s ease-out; }
+[data-lively] .mf-z-more { animation: mf-z-more 1.1s ease-out .1s; }
+[data-lively] .mf-frustrated { animation: mf-shake .45s linear; }
+[data-lively] .mf-overwhelmed { animation: mf-wobble .8s ease-in-out; }
+[data-lively] .mf-sweat { animation: mf-sweat .8s ease-in; }
+[data-lively] .mf-sad { animation: mf-sink .9s ease-in-out; transform-origin: 50% 100%; }
+[data-lively] .mf-tear { animation: mf-tear .9s ease-in; }
+@keyframes mf-shine { 30% { transform: rotate(-7deg) scale(1.04); } 70% { transform: rotate(5deg) scale(1.03); } }
+@keyframes mf-spark { 0% { opacity: 0; transform: scale(.2) rotate(-30deg); } 45% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0; transform: scale(.5) rotate(25deg); } }
+@keyframes mf-bounce { 0%, 100% { transform: none; } 12% { transform: scale(1.05, .93); } 36% { transform: translateY(-6px) scale(.98, 1.03); } 60% { transform: scale(1.03, .96); } 78% { transform: translateY(-2px); } }
+@keyframes mf-nod { 25% { transform: rotate(-7deg); } 55% { transform: rotate(6deg); } 80% { transform: rotate(-2deg); } }
+@keyframes mf-blink { 0%, 20%, 45%, 65%, 100% { transform: none; } 32%, 55% { transform: scaleY(.1); } }
+@keyframes mf-drowse { 45% { transform: rotate(5deg) translateY(1.5px); } 62% { transform: rotate(5deg) translateY(1.5px); } }
+@keyframes mf-z { 0% { transform: none; } 55% { opacity: .9; transform: translate(3px, -5px); } 75% { opacity: 0; transform: translate(4px, -8px); } 76% { opacity: 0; transform: translate(-2px, 3px); } }
+@keyframes mf-z-more { 0% { opacity: 0; transform: translate(-5px, 6px) scale(.6); } 45% { opacity: .9; } 100% { opacity: 0; transform: translate(1px, -4px); } }
+@keyframes mf-shake { 15%, 45%, 75% { transform: translateX(-2px); } 30%, 60%, 90% { transform: translateX(2px); } }
+@keyframes mf-wobble { 15% { transform: rotate(-3deg) scale(1.02, .98); } 32% { transform: rotate(3deg) scale(.98, 1.02); } 50% { transform: rotate(-2.5deg) scale(1.02, .98); } 68% { transform: rotate(2deg); } 85% { transform: rotate(-1deg); } }
+@keyframes mf-sweat { 0%, 20% { transform: none; } 70% { opacity: 1; transform: translateY(7px); } 85% { opacity: 0; transform: translateY(10px); } 86% { opacity: 0; transform: none; } }
+@keyframes mf-sink { 40%, 65% { transform: translateY(.5px) scale(1.02, .96); } }
+@keyframes mf-tear { 0% { transform: none; } 65% { opacity: 1; transform: translateY(8px); } 80% { opacity: 0; transform: translateY(11px); } 81% { opacity: 0; transform: scale(.4); } }
+
+/* Chosen: a small hop, a ring in its colour that opens once, and a tick that stays. */
+[data-lively="chosen"] .mood-drawing { animation: mood-picked .5s cubic-bezier(.3, 1.8, .5, 1); }
+[data-lively="chosen"]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 2px solid var(--mood); pointer-events: none; animation: mood-ring .6s ease-out both; }
+[data-lively="chosen"] .mood-tick { animation: mood-tick .38s cubic-bezier(.3, 1.8, .5, 1) .12s both; }
+@keyframes mood-picked { 0% { transform: scale(.84); } 55% { transform: scale(1.14); } 100% { transform: none; } }
+@keyframes mood-ring { from { opacity: .9; transform: none; } to { opacity: 0; transform: scale(1.28); } }
+@keyframes mood-tick { from { opacity: 0; transform: scale(.2); } }
 @keyframes reaction-pop { 0% { transform: scale(.82); } 55% { transform: scale(1.14); } 100% { transform: none; } }
-.mood-picked { animation: mood-picked .45s cubic-bezier(.3, 1.8, .5, 1); }
-@keyframes mood-picked { 0% { transform: scale(.8) rotate(-8deg); } 60% { transform: scale(1.12) rotate(4deg); } 100% { transform: none; } }
 /* Grows from the start of the row once; a picture of the page shows it full. */
 .result-bar { transform-origin: left; animation: result-bar .7s cubic-bezier(.2, .8, .3, 1) backwards; }
 @keyframes result-bar { from { transform: scaleX(0); } }
@@ -336,11 +372,12 @@
   .design-play { display: none; }
   .design-playing > .design-art,
   .ra *,
-  .mood-picked,
+  [data-lively] *,
   .reaction-pop,
   .result-bar { animation: none !important; }
   .mood-drawing { transition: none; }
   .mood-choice:hover .mood-drawing { transform: none; }
+  [data-lively]::after { content: none !important; }
   .live-float::before, .live-float::after { content: none; }
   .live-float { animation: live-still 1.6s linear both; }
   @keyframes live-still { 0%, 100% { opacity: 0; } 15%, 75% { opacity: 1; } }
@@ -403,38 +440,54 @@
 }
 
 
-/* ---- one word for the sprint ------------------------------------------------ */
-/* The place of a bubble never changes; only what is painted in it grows. */
-.word-bubble {
-  position: absolute;
-  inset: 2px 0;
-  z-index: -1;
-  border-radius: 999px;
-  background: oklch(.86 .085 var(--word-hue) / .75);
-  /* A flat pill, wide enough for its word, that swells into a round bubble. */
-  transform: scale(calc(.75 + .25 * var(--word-size)), var(--word-size));
-  transition: transform .24s cubic-bezier(.3, 1.3, .5, 1), background-color .16s;
+/* ---- the rocket's way ---------------------------------------------------------- */
+/* Everything that moves is a transform or an opacity, once for each step: the browser
+   moves it by itself, without React. `--at` is how far along the way it is, 0 to 1. */
+.journey {
+  --start: 24px; --dock: 62px; --rocket: 48px;
+  --way: color-mix(in oklab, var(--foreground) 26%, transparent);
+  position: relative; flex-shrink: 0; width: 100%; height: 44px; margin: -6px 0 10px;
+  contain: layout style; pointer-events: none; user-select: none;
 }
-.word-count { transform: scale(var(--count-size)); transform-origin: 50% 15%; transition: transform .24s cubic-bezier(.3, 1.3, .5, 1); }
-.dark .word-bubble { background: oklch(.5 .1 var(--word-hue) / .6); }
-.word-free:hover .word-bubble { background: oklch(.8 .115 var(--word-hue) / .85); }
-.dark .word-free:hover .word-bubble { background: oklch(.56 .12 var(--word-hue) / .75); }
-.word[aria-pressed="true"] .word-bubble { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); }
+@media (min-width: 640px) { .journey { --start: 30px; --dock: 80px; --rocket: 60px; height: 56px; margin: -14px 0 12px; } }
+.dark .journey { --way: color-mix(in oklab, var(--foreground) 38%, transparent); }
+.journey-sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+.journey-star { fill: #8b7cf6; opacity: .5; }
+.journey-star-warm { fill: #f5a524; opacity: .75; }
+.dark .journey-star { fill: #c4bcff; opacity: .6; }
+.dark .journey-star-warm { fill: #ffd27a; opacity: .75; }
+.journey-path { position: absolute; left: var(--start); right: var(--dock); top: 50%; height: 0; }
+.journey-path > * { position: absolute; }
+.journey-ahead { inset: -1.5px 0; background: radial-gradient(circle, var(--way) 1.1px, transparent 1.5px) 0 50% / 10px 3px repeat-x; }
+.journey-trail, .journey-glow { left: 0; right: 0; background: linear-gradient(90deg, #14c8c4, #4f8df5 45%, #9b4df0); transform: scaleX(var(--at)); transform-origin: left; }
+.journey-trail { top: -1.5px; height: 3px; border-radius: 2px; }
+.journey-glow { top: -6px; height: 12px; opacity: .28; mask-image: linear-gradient(transparent, #000 50%, transparent); }
+.dark .journey-glow { opacity: .42; }
+.journey-dot { top: -4px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; border: 2px solid var(--way); background: var(--background); }
+/* The colour of the way lies over it, so that only its opacity changes. */
+.journey-dot::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; background: radial-gradient(circle, #fff 26%, #6f6cf3 32%); opacity: 0; transform: scale(.4); }
+.journey-passed::after { opacity: 1; transform: none; }
+.journey-carrier { left: 0; top: 0; width: 100%; height: 0; transform: translateX(calc(var(--at) * 100%)); }
+.journey-rocket { width: var(--rocket); aspect-ratio: 64 / 34; margin: calc(var(--rocket) * -.2656) 0 0 calc(var(--rocket) * -.58); }
+.journey-flame { transform-box: fill-box; transform-origin: 100% 50%; transform: scaleX(.72); }
+.journey[data-step="4"] .journey-flame { transform: scale(.4, .6); }
+.journey-planet { position: absolute; right: 0; top: 50%; width: 52px; height: auto; translate: 0 -50%; }
+@media (min-width: 640px) { .journey-planet { width: 66px; } }
+.journey-globe, .journey-spark { transform-box: fill-box; transform-origin: center; }
 
-/* ---- the rocket -------------------------------------------------------------- */
-.build { background: linear-gradient(#2b2a55, #6a5f9e); }
-.build[data-step="4"] .build-rocket { transform: translateY(-4px); }
-/* Comes down onto the pad and settles: small, but seen without looking for it. */
-.build-new { animation: build-part .46s ease-out; }
-.build-lifts { animation: build-lift 1.1s cubic-bezier(.5, 0, .3, 1); }
-@keyframes build-part { 0% { opacity: 0; transform: translateY(-20px); } 30% { opacity: 1; } 62% { transform: translateY(1.5px); } 80% { transform: translateY(-1px); } 100% { transform: none; } }
-@keyframes build-lift { 0% { transform: none; } 14%, 22% { transform: translateY(1px); } 60% { transform: translateY(-22px); } 100% { transform: translateY(-4px); } }
+.journey-flies { --flight: .9s cubic-bezier(.6, .02, .25, 1); }
+.journey-flies :is(.journey-carrier, .journey-trail, .journey-glow) { transition: transform var(--flight); }
+.journey-flies .journey-passed::after { transition: opacity .2s ease-out .35s, transform .35s cubic-bezier(.3, 1.8, .5, 1) .35s; }
+.journey-flies .journey-flame { animation: journey-burn 1.05s ease-in-out; }
+@keyframes journey-burn { 0% { transform: scaleX(.72); } 28% { transform: scale(1.75, 1.12); } 45% { transform: scale(1.5, 1.05); } 60% { transform: scale(1.7, 1.1); } }
+/* It has arrived: the planet nods and a few sparks go off beside it, once. */
+.journey-flies[data-step="4"] .journey-globe { animation: journey-welcome .6s ease-out .82s; }
+.journey-flies[data-step="4"] .journey-spark { animation: journey-spark .85s ease-out calc(.86s + var(--i) * .07s); }
+@keyframes journey-welcome { 35% { transform: scale(1.1) rotate(-4deg); } 70% { transform: scale(.98) rotate(1deg); } }
+@keyframes journey-spark { 0% { opacity: 0; transform: scale(.2) rotate(-40deg); } 40% { opacity: 1; transform: scale(1.15); } 100% { opacity: 0; transform: scale(.4) rotate(30deg); } }
+@media (prefers-reduced-motion: reduce) { .journey-flies, .journey-flies *, .journey-flies *::after { transition: none !important; animation: none !important; } }
 
 /* ---- thought bubbles ---------------------------------------------------------- */
 .thought { position: absolute; inset: 0; z-index: -1; border: 1px dashed var(--border); border-radius: 9999px; background: var(--card); }
 .thought::after { content: ""; position: absolute; left: 22px; bottom: -7px; width: 7px; height: 7px; border: 1px solid var(--border); border-radius: 50%; background: var(--card); }
 
-@media (prefers-reduced-motion: reduce) {
-  .word-bubble, .word-count { transition: none; }
-  .build-new, .build-lifts { animation: none; }
-}

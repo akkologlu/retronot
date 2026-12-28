@@ -379,7 +379,6 @@ export default function WritePhase() {
               phase="write"
             />
           )}
-          <BuildTogether />
         </div>
         <div className="flex items-center gap-4">
           <div className="text-sm text-muted-foreground">
@@ -388,6 +387,8 @@ export default function WritePhase() {
           <PhaseControls retro={retro} isModerator={!!isOwner} />
         </div>
       </div>
+
+      <BuildTogether />
 
       <div className="grid h-full grid-cols-1 gap-6 md:grid-cols-3">
         {columns.map((column, at) => (

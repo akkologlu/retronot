@@ -2,8 +2,6 @@
 
 import { useRetroStore } from '@/lib/store/retro-store'
 import { usePresenceStore } from '@/lib/store/presence-store'
-import { useEngagementStore } from '@/lib/engagement/store'
-import { cn } from '@/lib/utils'
 import { shownParticipants } from '@/lib/participants'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -16,7 +14,6 @@ import { use, useState, useEffect } from 'react'
 import { createInviteLink } from '@/app/actions/team'
 import { LastTime } from '@/components/retro/engagement/last-time'
 import { MoodCheckIn } from '@/components/retro/engagement/mood-check-in'
-import { OneWord } from '@/components/retro/engagement/one-word'
 import { ParticipantCount } from '@/components/retro/participant-count'
 import { PhaseControls } from '@/components/retro/phase-controls'
 import { Loader2, Play, UserPlus, QrCode, Copy } from 'lucide-react'
@@ -42,7 +39,6 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
   }, [])
 
   const known = usePresenceStore((s) => s.presence) === 'synced'
-  const twoQuestions = useEngagementStore((s) => !!s.mood?.open && !!s.words?.open)
   const isOwner = user && retro && (retro.moderator_id ?? retro.created_by) === user.id
 
 
@@ -81,10 +77,7 @@ export default function LobbyPage({ params }: { params: Promise<{ id: string }> 
       </motion.div>
 
       <LastTime />
-      <div className={cn('grid w-full shrink-0 items-start gap-4 empty:hidden', twoQuestions ? 'lobby-pair max-w-3xl lg:max-w-5xl lg:grid-cols-2' : 'max-w-3xl')}>
-        <MoodCheckIn />
-        <OneWord />
-      </div>
+      <MoodCheckIn />
 
       {/* min-h-0 lets the card shrink to the screen, so a long participant list scrolls inside it. */}
       <Card className="w-full max-w-2xl min-h-56">
