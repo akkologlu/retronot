@@ -73,14 +73,13 @@ export function MoodCheckIn() {
             style={{ '--mood': MOOD_COLOURS[id] } as CSSProperties}
             className="mood-choice flex min-w-0 flex-col items-center gap-2 rounded-2xl px-0.5 pb-2.5 pt-3 max-[359px]:px-0 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            <span className="relative">
-              <MoodFace mood={id} className={cn('mood-drawing size-13 md:size-15', mine && mine !== id && 'opacity-75')} />
-              {mine === id && (
-                <span className="mood-tick absolute -right-1.5 -top-1 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background" aria-hidden="true">
-                  <Check className="size-3" strokeWidth={3.5} />
-                </span>
-              )}
-            </span>
+            <MoodFace mood={id} className={cn('mood-drawing size-13 md:size-15', mine && mine !== id && 'opacity-75')} />
+            {/* In the corner of the button: some faces have a Z or a drop in their own corner. */}
+            {mine === id && (
+              <span className="mood-tick absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background" aria-hidden="true">
+                <Check className="size-3" strokeWidth={3.5} />
+              </span>
+            )}
             <span className="text-center text-xs font-medium leading-tight tracking-tight max-[359px]:text-[11px] max-[359px]:tracking-tighter">{MOODS[id]}</span>
           </button>
         ))}
